@@ -1,0 +1,8 @@
+{
+  "name": "DispatchFlow HVAC",
+  "description": "HVAC install scheduling and priority service dispatch dashboard for 13 field technicians (8 lead installers, 3 install helpers, and 2 service/install workers) with crew availability and live travel routes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

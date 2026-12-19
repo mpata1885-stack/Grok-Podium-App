@@ -1,0 +1,897 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "HVAC company dispatch workspace configuration and headquarters location.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "hqAddress": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "hqLat": {
+          "type": "number"
+        },
+        "hqLng": {
+          "type": "number"
+        },
+        "hqPlaceId": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Permanent Google Place ID for Shop HQ."
+        },
+        "hqCoordsCachedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO-8601 timestamp when hqLat/hqLng were cached from Google Places (30-day ToS cache window)."
+        },
+        "hasHq": {
+          "type": "boolean"
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "jasonPastSalesImportKey": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Idempotency marker recording the latest completed one-time Jason's past sales import batch."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "companyName",
+        "hqAddress",
+        "hqLat",
+        "hqLng",
+        "hasHq",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Verified Google user membership record granting shared access to the common company workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member"]
+        },
+        "legacyMigrated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "workspaceId",
+        "role",
+        "legacyMigrated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Technician": {
+      "title": "Technician",
+      "description": "HVAC lead installer, install helper, or emergency install tech with skills, truck details, base coordinates, and days off.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["install", "helper", "emergency", "service"]
+        },
+        "vanLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "on_job", "en_route", "off_duty"]
+        },
+        "skills": {
+          "type": "array",
+          "description": "Up to 10 HVAC certification tags."
+        },
+        "baseAddress": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "baseLat": {
+          "type": "number"
+        },
+        "baseLng": {
+          "type": "number"
+        },
+        "hasBaseLocation": {
+          "type": "boolean"
+        },
+        "daysOff": {
+          "type": "array",
+          "description": "Up to 31 YYYY-MM-DD date strings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "role",
+        "vanLabel",
+        "phone",
+        "color",
+        "status",
+        "skills",
+        "baseAddress",
+        "baseLat",
+        "baseLng",
+        "hasBaseLocation",
+        "daysOff",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstallJob": {
+      "title": "InstallJob",
+      "description": "Multi-day HVAC installation job requiring specific certifications, crew size, and urgency.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "placeId": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Permanent Google Place ID for this install address."
+        },
+        "coordsCachedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO-8601 timestamp when lat/lng were cached from Google Places (30-day ToS cache window)."
+        },
+        "jobType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "requiredSkills": {
+          "type": "array",
+          "description": "Up to 10 required HVAC certifications."
+        },
+        "crewSize": {
+          "type": "integer"
+        },
+        "durationDays": {
+          "type": "number",
+          "description": "Install duration in days (0 when left blank, otherwise 0.05 to 14, up to 2 decimal places)."
+        },
+        "urgency": {
+          "type": "string",
+          "enum": ["emergency", "urgent", "high", "standard"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unscheduled", "scheduled", "in_progress", "completed", "cancelled"]
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "enum": ["", "8AM", "1PM"],
+          "description": "Scheduled install arrival time (8AM or 1PM)."
+        },
+        "assignedTechIds": {
+          "type": "array",
+          "description": "Up to 8 assigned install technician IDs."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "estimateNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "soldBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "soldDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "saleAmount": {
+          "type": "number"
+        },
+        "serviceTitanUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https://.*$"
+        },
+        "acceptedEquipment": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Accepted HVAC equipment, model numbers, and scope items from ServiceTitan."
+        },
+        "depositDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Date deposit was received (YYYY-MM-DD) or empty string if none."
+        },
+        "depositAmount": {
+          "type": "number",
+          "description": "Deposit amount paid in USD (0 if none)."
+        },
+        "isFinanced": {
+          "type": "boolean",
+          "description": "True if customer financed the install (counts as having a deposit)."
+        },
+        "electrical": {
+          "type": "string",
+          "enum": ["", "Yes", "No", "NA", "?"],
+          "description": "Whether electrical work is needed/ready."
+        },
+        "gotUtilities": {
+          "type": "string",
+          "enum": ["", "Yes", "No", "NA"],
+          "description": "Whether utilities clearance/check is complete."
+        },
+        "preferredTimingNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Customer notes on when they would like the install scheduled."
+        },
+        "neededByDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Optional deadline date (YYYY-MM-DD) when the install needs to be done by."
+        },
+        "hasMassSaveRebate": {
+          "type": "boolean",
+          "description": "True if the install includes a Mass Save rebate."
+        },
+        "massSaveRebateAmount": {
+          "type": "number",
+          "description": "Mass Save rebate dollar amount in USD (0 if none)."
+        },
+        "photoCount": {
+          "type": "integer",
+          "description": "Count of uploaded photos attached to this install job."
+        },
+        "gaveSchedule": {
+          "type": "boolean",
+          "description": "Manual checkbox on Sold Estimates card indicating customer was given their schedule. Never auto-checked."
+        },
+        "electricChecked": {
+          "type": "boolean",
+          "description": "Manual checkbox on Sold Estimates card for Electric confirmation. Never auto-checked."
+        },
+        "jasonHotWaterOrGenerator": {
+          "type": "boolean",
+          "description": "True if this completed Jason sale is a hot water heater or generator job."
+        },
+        "jasonEquipmentType": {
+          "type": "string",
+          "enum": ["", "Hot Water Heater", "Generator"],
+          "description": "Optional dropdown selection on Jason's Sales (blank unless Hot Water Heater or Generator is chosen)."
+        },
+        "jasonPaidInFull": {
+          "type": "boolean",
+          "description": "True if customer has paid in full (turns Jason's Sales card light green)."
+        },
+        "jasonCommissionPaid": {
+          "type": "boolean",
+          "description": "True if Jason's commission has been paid (turns Jason's Sales card dark green)."
+        },
+        "jasonNeedsReview": {
+          "type": "boolean",
+          "description": "True if this Jason sale needs review (highlights Needs Review box orange)."
+        },
+        "jasonLowerMargin": {
+          "type": "boolean",
+          "description": "True if this Jason sale is flagged as Lower Margin."
+        },
+        "jasonSalesNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Commission and payout review notes on Jason's Sales page."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "customerPhone",
+        "address",
+        "lat",
+        "lng",
+        "jobType",
+        "requiredSkills",
+        "crewSize",
+        "durationDays",
+        "urgency",
+        "status",
+        "startDate",
+        "assignedTechIds",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServiceCall": {
+      "title": "ServiceCall",
+      "description": "HVAC service call prioritized and routed across the 2 service workers by driving distance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "issueType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["emergency", "urgent", "standard", "maintenance"]
+        },
+        "estimatedMinutes": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "dispatched", "en_route", "in_progress", "completed", "cancelled"]
+        },
+        "scheduledDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "timeWindow": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "assignedTechId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "routeOrder": {
+          "type": "integer"
+        },
+        "distanceMeters": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "customerPhone",
+        "address",
+        "lat",
+        "lng",
+        "issueType",
+        "priority",
+        "estimatedMinutes",
+        "status",
+        "scheduledDate",
+        "timeWindow",
+        "assignedTechId",
+        "routeOrder",
+        "distanceMeters",
+        "durationSeconds",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SalesLead": {
+      "title": "SalesLead",
+      "description": "CRM record for unsold HVAC sales leads and their associated ServiceTitan estimates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "estimatePageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https://.*$"
+        },
+        "estimates": {
+          "type": "array",
+          "description": "Up to 25 unsold estimate objects with id, title, amount, serviceTitanUrl, and optional estimateNumber."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "follow_up", "won", "lost"]
+        },
+        "salesRep": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "called": {
+          "type": "boolean"
+        },
+        "texted": {
+          "type": "boolean"
+        },
+        "voicemail": {
+          "type": "boolean"
+        },
+        "emailed": {
+          "type": "boolean"
+        },
+        "followUpDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "leadTag": {
+          "type": "string",
+          "enum": ["", "no_reply", "no_estimate", "needs_time", "has_questions"]
+        },
+        "isHot": {
+          "type": "boolean"
+        },
+        "hasMassSaveRebate": {
+          "type": "boolean",
+          "description": "True if the sales lead includes a Mass Save discount or rebate."
+        },
+        "massSaveRebateAmount": {
+          "type": "number",
+          "description": "Mass Save discount/rebate dollar amount in USD (0 if none)."
+        },
+        "photoCount": {
+          "type": "integer",
+          "description": "Count of uploaded photos attached to this sales lead."
+        },
+        "soldEstimateIds": {
+          "type": "array",
+          "description": "IDs of specific estimates within this lead that have been marked sold and sent to Install Schedule."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "createdDate",
+        "notes",
+        "address",
+        "customerPhone",
+        "estimatePageUrl",
+        "estimates",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlumbingLead": {
+      "title": "PlumbingLead",
+      "description": "Plumbing customer lead imported from ServiceTitan with contact info, job summary, notes, and needed-by date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "serviceTitanUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https://.*$"
+        },
+        "jobSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "neededByDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "scheduled", "completed"]
+        },
+        "isUrgent": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "address",
+        "serviceTitanUrl",
+        "jobSummary",
+        "notes",
+        "createdDate",
+        "neededByDate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeadPhoto": {
+      "title": "LeadPhoto",
+      "description": "Compressed job-site or equipment photo attached to any Sales Lead or Install Job.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["lead", "job"]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 950000
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Number of chunk documents storing base64 segments for PDFs larger than a single Firestore document (0 if stored inline)."
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based index on chunk documents storing a segment of a large PDF."
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "uploadedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "entityType",
+        "entityId",
+        "entityKey",
+        "fileName",
+        "caption",
+        "mimeType",
+        "dataUrl",
+        "width",
+        "height",
+        "sizeBytes",
+        "uploadedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Shared Monomoy Mechanical workspace (monomoy_mechanical_shared) or legacy per-user workspace."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Verified Google account membership records for the shared company workspace."
+    },
+    "/workspaces/{workspaceId}/technicians/{techId}": {
+      "schema": { "$ref": "#/entities/Technician" },
+      "description": "Lead install technicians, install helpers, and emergency install techs belonging to the workspace."
+    },
+    "/workspaces/{workspaceId}/installJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/InstallJob" },
+      "description": "Multi-day HVAC install jobs and sold estimates scheduled across install technicians."
+    },
+    "/workspaces/{workspaceId}/serviceCalls/{callId}": {
+      "schema": { "$ref": "#/entities/ServiceCall" },
+      "description": "Priority service calls routed to service technicians with driving distance metadata."
+    },
+    "/workspaces/{workspaceId}/salesLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/SalesLead" },
+      "description": "Sales CRM leads and unsold ServiceTitan estimates shared across the Monomoy Mechanical team."
+    },
+    "/workspaces/{workspaceId}/plumbingLeads/{plumbingId}": {
+      "schema": { "$ref": "#/entities/PlumbingLead" },
+      "description": "Plumbing leads and ServiceTitan job summaries shared across the Monomoy Mechanical team."
+    },
+    "/workspaces/{workspaceId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/LeadPhoto" },
+      "description": "Compressed site/equipment photos attached to any Sales Lead or Install Job in the shared workspace."
+    }
+  }
+}
