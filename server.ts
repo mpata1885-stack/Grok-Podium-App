@@ -1,12 +1,12 @@
 import 'dotenv/config';
 import crypto from 'crypto';
-import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import express from 'express';
 import { GenerateContentResponse, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getIdentity } from './cursor/identity.ts';
+import { openStore } from './server/store.ts';
+import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -86,52 +86,34 @@ interface ParsedSalesLeadDraft {
 }
 
 // ---------------------------------------------------------------------------
-// Firebase Admin Auth (Token Verification Only — Requires Zero IAM)
+// Grok Build app identity — private app, signed-in owner is full admin
 // ---------------------------------------------------------------------------
-function getFirebaseProjectId(): string | null {
-  try {
-    const configPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return null;
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: string };
-    if (!raw.projectId || raw.projectId === 'remixed-project-id') return null;
-    return raw.projectId;
-  } catch {
-    return null;
-  }
-}
-
-function getAdminAuth() {
-  const projectId = getFirebaseProjectId();
-  if (!projectId) {
-    throw new Error('Firebase configuration is missing or not provisioned.');
-  }
-  const adminApp = getApps().length > 0 ? getApp() : initializeApp({ projectId });
-  return getAuth(adminApp);
-}
-
-async function requireVerifiedFirebaseUser(
+async function requireAppIdentity(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
 ): Promise<void> {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required. Please sign in.' });
-    return;
-  }
-  const token = header.slice('Bearer '.length).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Invalid authentication token.' });
-    return;
-  }
   try {
-    const decoded = await getAdminAuth().verifyIdToken(token);
-    (req as express.Request & { userUid?: string; userEmail?: string }).userUid = decoded.uid;
-    (req as express.Request & { userUid?: string; userEmail?: string }).userEmail = decoded.email;
+    const identity = await getIdentity(req);
+    if (!identity.verified) {
+      res.status(401).json({ error: 'Sign in with Grok Build to open DispatchFlow HVAC.' });
+      return;
+    }
+    if (identity.kind !== 'person') {
+      res.status(403).json({ error: 'This private app requires a signed-in owner session.' });
+      return;
+    }
+    const actor: AppActor = {
+      uid: identity.sub,
+      email: identity.email,
+      name: identity.name || identity.email || 'Dispatcher',
+      role: 'admin',
+    };
+    (req as express.Request & { actor: AppActor }).actor = actor;
     next();
   } catch (err) {
-    console.error('Firebase token verification failed:', err instanceof Error ? err.message : err);
-    res.status(401).json({ error: 'Session expired or invalid token. Please refresh and sign in again.' });
+    console.error('App identity verification failed:', err instanceof Error ? err.message : err);
+    res.status(401).json({ error: 'Unable to verify the signed-in Grok Build session.' });
   }
 }
 
@@ -1227,12 +1209,32 @@ ${contextSummary ? `LIVE DISPATCH WORKSPACE SNAPSHOT (JSON):\n${contextSummary}`
 // Express App & API Routes
 // ---------------------------------------------------------------------------
 async function startServer() {
+  openStore();
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '20mb' }));
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, storage: 'sqlite' });
+  });
+
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') {
+      next();
+      return;
+    }
+    void requireAppIdentity(req, res, next);
+  });
+  registerWorkspaceRoutes(app);
 
   // Parse pasted Gemini notes, ServiceTitan screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
-  app.post('/api/servicetitan/parse', requireVerifiedFirebaseUser, async (req, res) => {
+  app.post('/api/servicetitan/parse', requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1301,7 +1303,7 @@ async function startServer() {
   });
 
   // Parse Sales Lead & Unsold Estimates from ServiceTitan text, screenshot, or PDF (Authenticated)
-  app.post('/api/servicetitan/parse-lead', requireVerifiedFirebaseUser, async (req, res) => {
+  app.post('/api/servicetitan/parse-lead', requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1365,7 +1367,7 @@ async function startServer() {
   });
 
   // Parse Plumbing Customer & Job Info from ServiceTitan text, screenshot, or PDF (Authenticated)
-  app.post('/api/servicetitan/parse-plumbing', requireVerifiedFirebaseUser, async (req, res) => {
+  app.post('/api/servicetitan/parse-plumbing', requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1429,7 +1431,7 @@ async function startServer() {
   });
 
   // Multi-turn Dispatch Assistant Chat (Authenticated)
-  app.post('/api/chat', requireVerifiedFirebaseUser, async (req, res) => {
+  app.post('/api/chat', requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         mode?: unknown;

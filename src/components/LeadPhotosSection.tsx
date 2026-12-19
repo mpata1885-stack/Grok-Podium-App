@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertCircle,
   Camera,
@@ -14,17 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import {
-  auth,
   deleteEntityPhoto,
+  fetchSessionUser,
+  listEntityPhotos,
   loadEntityPhotoDataUrl,
-  makePhotoEntityKey,
-  mapPhotoDoc,
   SHARED_WORKSPACE_ID,
   syncEntityPhotoCount,
   updateEntityPhotoCaption,
   uploadEntityPhoto,
-  workspaceCollection,
-} from '../firebase';
+} from '../dataClient';
 import { LeadPhoto, PhotoEntityType, VALIDATION_LIMITS } from '../types/hvac';
 import {
   dataUrlToBlob,
@@ -56,6 +53,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
 
   const [photos, setPhotos] = useState<LeadPhoto[]>([]);
   const [loading, setLoading] = useState(Boolean(entityId));
+  const [reloadKey, setReloadKey] = useState(0);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [error, setError] = useState('');
   const [dragActive, setDragActive] = useState(false);
@@ -80,23 +78,14 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
 
     setLoading(true);
     setError('');
-    const entityKey = makePhotoEntityKey(entityType, entityId);
-    const q = query(
-      workspaceCollection(SHARED_WORKSPACE_ID, 'photos'),
-      where('workspaceId', '==', SHARED_WORKSPACE_ID),
-      where('entityKey', '==', entityKey)
-    );
+    let active = true;
 
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list = snap.docs.map((docSnap) =>
-          mapPhotoDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
-        );
-        list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const loadPhotos = async () => {
+      try {
+        const list = await listEntityPhotos(entityType, entityId);
+        if (!active) return;
         setPhotos(list);
         setLoading(false);
-
         if (
           reportedPhotoCount !== undefined &&
           list.length !== reportedPhotoCount &&
@@ -105,8 +94,8 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
           lastSyncedCountRef.current = list.length;
           void syncEntityPhotoCount(SHARED_WORKSPACE_ID, entityType, entityId, list.length);
         }
-      },
-      (err) => {
+      } catch (err) {
+        if (!active) return;
         console.error('Failed loading attachments:', err);
         setError(
           isDocumentsMode
@@ -115,10 +104,18 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
         );
         setLoading(false);
       }
-    );
+    };
 
-    return () => unsub();
-  }, [entityType, entityId, reportedPhotoCount, isDocumentsMode]);
+    void loadPhotos();
+    const timer = window.setInterval(() => {
+      void loadPhotos();
+    }, 2500);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [entityType, entityId, reportedPhotoCount, isDocumentsMode, reloadKey]);
 
   const activePhoto = lightboxIndex !== null ? photos[lightboxIndex] || null : null;
   const activeIsPdf = activePhoto?.mimeType === 'application/pdf';
@@ -196,8 +193,10 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
 
   const handleFilesSelected = async (fileList: FileList | File[] | null) => {
     if (!entityId || !fileList || fileList.length === 0) return;
-    const user = auth.currentUser;
-    if (!user) {
+    let user;
+    try {
+      user = await fetchSessionUser();
+    } catch {
       setError(
         isDocumentsMode
           ? 'You must be signed in to upload documents.'
@@ -239,6 +238,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
       const nextCount = photos.length + successCount;
       lastSyncedCountRef.current = nextCount;
       void syncEntityPhotoCount(SHARED_WORKSPACE_ID, entityType, entityId, nextCount);
+      setReloadKey((k) => k + 1);
     }
     if (failures.length > 0) {
       setError(failures[0]);
@@ -254,6 +254,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
       const nextCount = Math.max(0, photos.length - 1);
       lastSyncedCountRef.current = nextCount;
       void syncEntityPhotoCount(SHARED_WORKSPACE_ID, entityType, entityId, nextCount);
+      setReloadKey((k) => k + 1);
       if (lightboxIndex !== null) {
         if (nextCount === 0) {
           setLightboxIndex(null);

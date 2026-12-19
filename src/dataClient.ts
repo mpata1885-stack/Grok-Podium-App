@@ -1,0 +1,313 @@
+import type {
+  AttachmentMimeType,
+  InstallJob,
+  LeadPhoto,
+  PhotoEntityType,
+  PlumbingLead,
+  SalesLead,
+  Technician,
+  Workspace,
+} from './types/hvac';
+
+export const DEFAULT_COMPANY_NAME = 'Monomoy Mechanical';
+export const SHARED_WORKSPACE_ID = 'monomoy_mechanical_shared';
+
+export interface AppUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'admin';
+  getIdToken: () => Promise<string>;
+}
+
+export interface WorkspaceSnapshot {
+  workspace: Workspace;
+  technicians: Technician[];
+  installJobs: InstallJob[];
+  salesLeads: SalesLead[];
+  plumbingLeads: PlumbingLead[];
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Request failed (${res.status})`);
+  }
+  return payload;
+}
+
+export async function fetchSessionUser(): Promise<AppUser> {
+  const me = await api<{ uid: string; email: string; displayName: string; role: 'admin' }>('/api/me');
+  return {
+    uid: me.uid,
+    email: me.email,
+    displayName: me.displayName,
+    role: 'admin',
+    getIdToken: async () => '',
+  };
+}
+
+export async function ensureWorkspaceAndRoster(_uid: string): Promise<{ migratedJobsCount: number }> {
+  return api<{ migratedJobsCount: number }>('/api/workspace/bootstrap', { method: 'POST', body: '{}' });
+}
+
+export async function fetchWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
+  return api<WorkspaceSnapshot>('/api/workspace/snapshot');
+}
+
+export async function updateWorkspaceProfile(
+  _workspaceId: string,
+  updates: Partial<
+    Pick<
+      Workspace,
+      | 'companyName'
+      | 'hqAddress'
+      | 'hqLat'
+      | 'hqLng'
+      | 'hqPlaceId'
+      | 'hqCoordsCachedAt'
+      | 'hasHq'
+      | 'seeded'
+      | 'jasonPastSalesImportKey'
+    >
+  >
+): Promise<void> {
+  await api('/api/workspace', { method: 'PATCH', body: JSON.stringify(updates) });
+}
+
+export async function createTechnician(
+  _creatorUid: string,
+  input: Omit<Technician, 'id' | 'ownerId'>,
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<string> {
+  const result = await api<{ id: string }>('/api/technicians', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.id;
+}
+
+export async function updateTechnician(
+  _workspaceId: string,
+  techId: string,
+  updates: Partial<Omit<Technician, 'id' | 'ownerId'>>
+): Promise<void> {
+  await api(`/api/technicians/${encodeURIComponent(techId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function removeTechnician(_workspaceId: string, techId: string): Promise<void> {
+  await api(`/api/technicians/${encodeURIComponent(techId)}`, { method: 'DELETE' });
+}
+
+export async function createInstallJob(
+  _creatorUid: string,
+  input: Omit<InstallJob, 'id' | 'ownerId'>,
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<string> {
+  const result = await api<{ id: string }>('/api/install-jobs', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.id;
+}
+
+export async function updateInstallJob(
+  _workspaceId: string,
+  jobId: string,
+  updates: Partial<Omit<InstallJob, 'id' | 'ownerId'>>
+): Promise<void> {
+  await api(`/api/install-jobs/${encodeURIComponent(jobId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function removeInstallJob(_workspaceId: string, jobId: string): Promise<void> {
+  await api(`/api/install-jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+}
+
+export async function createSalesLead(
+  _creatorUid: string,
+  input: Omit<SalesLead, 'id' | 'ownerId'>,
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<string> {
+  const result = await api<{ id: string }>('/api/sales-leads', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.id;
+}
+
+export async function updateSalesLead(
+  _workspaceId: string,
+  leadId: string,
+  updates: Partial<Omit<SalesLead, 'id' | 'ownerId'>>
+): Promise<void> {
+  await api(`/api/sales-leads/${encodeURIComponent(leadId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function removeSalesLead(_workspaceId: string, leadId: string): Promise<void> {
+  await api(`/api/sales-leads/${encodeURIComponent(leadId)}`, { method: 'DELETE' });
+}
+
+export async function createPlumbingLead(
+  _creatorUid: string,
+  input: Omit<PlumbingLead, 'id' | 'ownerId'>,
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<string> {
+  const result = await api<{ id: string }>('/api/plumbing-leads', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.id;
+}
+
+export async function updatePlumbingLead(
+  _workspaceId: string,
+  plumbingId: string,
+  updates: Partial<Omit<PlumbingLead, 'id' | 'ownerId'>>
+): Promise<void> {
+  await api(`/api/plumbing-leads/${encodeURIComponent(plumbingId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function removePlumbingLead(_workspaceId: string, plumbingId: string): Promise<void> {
+  await api(`/api/plumbing-leads/${encodeURIComponent(plumbingId)}`, { method: 'DELETE' });
+}
+
+export function makePhotoEntityKey(entityType: PhotoEntityType, entityId: string): string {
+  return `${entityType}_${entityId}`;
+}
+
+export async function listEntityPhotos(
+  entityType: PhotoEntityType,
+  entityId: string
+): Promise<LeadPhoto[]> {
+  const params = new URLSearchParams({ entityType, entityId });
+  const result = await api<{ photos: LeadPhoto[] }>(`/api/photos?${params.toString()}`);
+  return result.photos;
+}
+
+export async function uploadEntityPhoto(
+  _creatorUid: string,
+  input: {
+    entityType: PhotoEntityType;
+    entityId: string;
+    fileName: string;
+    caption?: string;
+    mimeType: AttachmentMimeType;
+    dataUrl: string;
+    width: number;
+    height: number;
+    sizeBytes: number;
+    uploadedByEmail?: string;
+  },
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<string> {
+  const result = await api<{ id: string }>('/api/photos', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.id;
+}
+
+export async function loadEntityPhotoDataUrl(
+  _workspaceId: string,
+  photo: Pick<LeadPhoto, 'id' | 'dataUrl' | 'chunkCount'>
+): Promise<string> {
+  if (photo.dataUrl) return photo.dataUrl;
+  const result = await api<{ dataUrl: string }>(`/api/photos/${encodeURIComponent(photo.id)}/data`);
+  return result.dataUrl || '';
+}
+
+export async function updateEntityPhotoCaption(
+  _workspaceId: string,
+  photoId: string,
+  caption: string
+): Promise<void> {
+  await api(`/api/photos/${encodeURIComponent(photoId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ caption }),
+  });
+}
+
+export async function deleteEntityPhoto(
+  _workspaceId: string,
+  photoId: string,
+  _chunkCount: number = 0
+): Promise<void> {
+  await api(`/api/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' });
+}
+
+export async function syncEntityPhotoCount(
+  _workspaceId: string,
+  entityType: PhotoEntityType,
+  entityId: string,
+  count: number
+): Promise<void> {
+  await api('/api/photos/sync-count', {
+    method: 'POST',
+    body: JSON.stringify({ entityType, entityId, count }),
+  });
+}
+
+export async function copyLeadPhotosToJob(
+  _creatorUid: string,
+  leadId: string,
+  jobId: string,
+  _workspaceId: string = SHARED_WORKSPACE_ID
+): Promise<number> {
+  try {
+    const result = await api<{ copied: number }>('/api/photos/copy-lead-to-job', {
+      method: 'POST',
+      body: JSON.stringify({ leadId, jobId }),
+    });
+    return result.copied;
+  } catch (err) {
+    console.warn('Skipped copying lead photos to sold estimate:', err);
+    return 0;
+  }
+}
+
+export function mapPhotoDoc(id: string, d: Record<string, unknown>): LeadPhoto {
+  return {
+    id,
+    ownerId: String(d.ownerId || ''),
+    workspaceId: String(d.workspaceId || SHARED_WORKSPACE_ID),
+    entityType: d.entityType === 'job' ? 'job' : 'lead',
+    entityId: String(d.entityId || ''),
+    entityKey: String(d.entityKey || ''),
+    fileName: String(d.fileName || 'photo.jpg'),
+    caption: String(d.caption || ''),
+    mimeType:
+      d.mimeType === 'application/pdf' ||
+      d.mimeType === 'image/png' ||
+      d.mimeType === 'image/webp' ||
+      d.mimeType === 'image/jpeg'
+        ? d.mimeType
+        : 'image/jpeg',
+    dataUrl: String(d.dataUrl || ''),
+    chunkCount: 0,
+    width: Number(d.width || 0),
+    height: Number(d.height || 0),
+    sizeBytes: Number(d.sizeBytes || 0),
+    uploadedByEmail: String(d.uploadedByEmail || ''),
+    createdAtMs: typeof d.createdAtMs === 'number' ? d.createdAtMs : Date.now(),
+  };
+}

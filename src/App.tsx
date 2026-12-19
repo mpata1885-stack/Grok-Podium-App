@@ -1,18 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
-import {
-  doc,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
-import {
   BadgeDollarSign,
   CalendarRange,
   ClipboardList,
@@ -21,7 +9,6 @@ import {
   LayoutDashboard,
   Leaf,
   Loader2,
-  LogOut,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -32,18 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import {
-  auth,
   copyLeadPhotosToJob,
   createInstallJob,
   createPlumbingLead,
   createSalesLead,
   createTechnician,
-  db,
   DEFAULT_COMPANY_NAME,
   ensureWorkspaceAndRoster,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
+  fetchSessionUser,
+  fetchWorkspaceSnapshot,
   removeInstallJob,
   removePlumbingLead,
   removeSalesLead,
@@ -54,8 +38,8 @@ import {
   updateSalesLead,
   updateTechnician,
   updateWorkspaceProfile,
-  workspaceCollection,
-} from './firebase';
+  type AppUser,
+} from './dataClient';
 import {
   INSTALL_JOB_PRESETS,
   InstallJob,
@@ -145,7 +129,7 @@ const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) =
 };
 
 interface DispatchWorkspaceProps {
-  user: User;
+  user: AppUser;
   theme: ThemeMode;
   onChangeTheme: (mode: ThemeMode) => void;
   onSignOut: () => Promise<void>;
@@ -156,8 +140,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   user,
   theme,
   onChangeTheme,
-  onSignOut,
-  onSwitchAccount,
 }) => {
   const placesLib = useMapsLibrary('places');
 
@@ -216,340 +198,52 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     }, 3200);
   }, []);
 
-  // Bootstrap shared Monomoy Mechanical workspace + auto-migrate any legacy per-user estimates
+  // Bootstrap shared Monomoy Mechanical workspace from the independent server store
   useEffect(() => {
     let active = true;
-    const unsubs: Array<() => void> = [];
     setWorkspaceError(null);
     setInitializing(true);
     setInstallJobsLoaded(false);
 
-    const reportListenerError = (err: unknown, op: OperationType, path: string) => {
-      if (!active) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      setWorkspaceError(
-        `Unable to load shared Monomoy Mechanical data (${msg}). Click Retry or sign out and back in.`
-      );
-      setInitializing(false);
+    const applySnapshot = async (bootstrap: boolean) => {
       try {
-        handleFirestoreError(err, op, path);
-      } catch {
-        // Logged via handleFirestoreError; UI error banner surfaced via workspaceError state
-      }
-    };
-
-    const init = async () => {
-      try {
-        const { migratedJobsCount } = await ensureWorkspaceAndRoster(user.uid);
-        if (!active) return;
-
-        if (migratedJobsCount > 0) {
-          showToast(
-            `Merged ${migratedJobsCount} existing estimate${migratedJobsCount === 1 ? '' : 's'} into the shared Monomoy Mechanical workspace.`
-          );
+        if (bootstrap) {
+          const { migratedJobsCount } = await ensureWorkspaceAndRoster(user.uid);
+          if (!active) return;
+          if (migratedJobsCount > 0) {
+            showToast(
+              `Merged ${migratedJobsCount} existing estimate${migratedJobsCount === 1 ? '' : 's'} into the shared Monomoy Mechanical workspace.`
+            );
+          }
         }
+        const snap = await fetchWorkspaceSnapshot();
+        if (!active) return;
+        setWorkspace(snap.workspace);
+        setTechnicians(snap.technicians);
+        setInstallJobs(snap.installJobs);
+        setSalesLeads(snap.salesLeads);
+        setPlumbingLeads(snap.plumbingLeads);
+        setInstallJobsLoaded(true);
+        setInitializing(false);
+        setWorkspaceError(null);
       } catch (err) {
         if (!active) return;
         const msg = err instanceof Error ? err.message : String(err);
-        console.error('Workspace bootstrap warning:', err);
+        console.error('Workspace load error:', err);
         setWorkspaceError(
-          `Shared workspace setup hit a permission or connection issue (${msg}). Attempting live sync...`
+          `Unable to load shared Monomoy Mechanical data (${msg}). Click Retry.`
         );
+        setInitializing(false);
       }
-
-      if (!active) return;
-
-      const wsPath = `workspaces/${SHARED_WORKSPACE_ID}`;
-      unsubs.push(
-        onSnapshot(
-          doc(db, 'workspaces', SHARED_WORKSPACE_ID),
-          (snap) => {
-            if (!active) return;
-            setWorkspaceError(null);
-            if (snap.exists()) {
-              const d = snap.data();
-              setWorkspace({
-                id: snap.id,
-                ownerId: String(d.ownerId || user.uid),
-                companyName: String(d.companyName || DEFAULT_COMPANY_NAME),
-                hqAddress: String(d.hqAddress || ''),
-                hqLat: Number(d.hqLat || 0),
-                hqLng: Number(d.hqLng || 0),
-                hqPlaceId: d.hqPlaceId ? String(d.hqPlaceId) : undefined,
-                hqCoordsCachedAt: d.hqCoordsCachedAt ? String(d.hqCoordsCachedAt) : undefined,
-                hasHq: Boolean(d.hasHq),
-                seeded: Boolean(d.seeded),
-                jasonPastSalesImportKey: d.jasonPastSalesImportKey
-                  ? String(d.jasonPastSalesImportKey)
-                  : undefined,
-              });
-            }
-          },
-          (err) => reportListenerError(err, OperationType.GET, wsPath)
-        )
-      );
-
-      const techPath = `workspaces/${SHARED_WORKSPACE_ID}/technicians`;
-      unsubs.push(
-        onSnapshot(
-          query(
-            workspaceCollection(SHARED_WORKSPACE_ID, 'technicians'),
-            where('workspaceId', '==', SHARED_WORKSPACE_ID)
-          ),
-          (snap) => {
-            if (!active) return;
-            const list: Technician[] = snap.docs.map((docSnap) => {
-              const d = docSnap.data();
-              const rawRole = String(d.role || 'install');
-              return {
-                id: docSnap.id,
-                ownerId: String(d.ownerId || user.uid),
-                name: String(d.name || ''),
-                role:
-                  rawRole === 'emergency' || rawRole === 'service'
-                    ? 'emergency'
-                    : rawRole === 'helper'
-                      ? 'helper'
-                      : 'install',
-                vanLabel: String(d.vanLabel || ''),
-                phone: String(d.phone || ''),
-                color: String(d.color || '#1D4ED8'),
-                status: d.status || 'available',
-                skills: Array.isArray(d.skills) ? d.skills : [],
-                baseAddress: String(d.baseAddress || ''),
-                baseLat: Number(d.baseLat || 0),
-                baseLng: Number(d.baseLng || 0),
-                hasBaseLocation: Boolean(d.hasBaseLocation),
-                daysOff: Array.isArray(d.daysOff) ? d.daysOff : [],
-              };
-            });
-            list.sort((a, b) => a.vanLabel.localeCompare(b.vanLabel));
-            setTechnicians(list);
-            setInitializing(false);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, techPath)
-        )
-      );
-
-      const installPath = `workspaces/${SHARED_WORKSPACE_ID}/installJobs`;
-      unsubs.push(
-        onSnapshot(
-          query(
-            workspaceCollection(SHARED_WORKSPACE_ID, 'installJobs'),
-            where('workspaceId', '==', SHARED_WORKSPACE_ID)
-          ),
-          (snap) => {
-            if (!active) return;
-            setWorkspaceError(null);
-            const list: InstallJob[] = snap.docs.map((docSnap) => {
-              const d = docSnap.data();
-              return {
-                id: docSnap.id,
-                ownerId: String(d.ownerId || user.uid),
-                customerName: String(d.customerName || ''),
-                customerPhone: String(d.customerPhone || ''),
-                address: String(d.address || ''),
-                lat: Number(d.lat || 0),
-                lng: Number(d.lng || 0),
-                placeId: d.placeId ? String(d.placeId) : undefined,
-                coordsCachedAt: d.coordsCachedAt ? String(d.coordsCachedAt) : undefined,
-                jobType: String(d.jobType || ''),
-                requiredSkills: Array.isArray(d.requiredSkills) ? d.requiredSkills : [],
-                crewSize: Number(d.crewSize || 2),
-                durationDays:
-                  typeof d.durationDays === 'number' &&
-                  Number.isFinite(d.durationDays) &&
-                  d.durationDays >= 0
-                    ? d.durationDays
-                    : 0,
-                urgency: d.urgency || 'standard',
-                status: d.status || 'unscheduled',
-                startDate: String(d.startDate || ''),
-                startTime:
-                  d.startTime === '8AM' || d.startTime === '1PM' ? d.startTime : '',
-                assignedTechIds: Array.isArray(d.assignedTechIds) ? d.assignedTechIds : [],
-                notes: String(d.notes || ''),
-                estimateNumber: d.estimateNumber ? String(d.estimateNumber) : undefined,
-                soldBy: d.soldBy ? String(d.soldBy) : undefined,
-                soldDate: d.soldDate ? String(d.soldDate) : undefined,
-                saleAmount: typeof d.saleAmount === 'number' ? d.saleAmount : undefined,
-                serviceTitanUrl: d.serviceTitanUrl ? String(d.serviceTitanUrl) : undefined,
-                acceptedEquipment: d.acceptedEquipment ? String(d.acceptedEquipment) : undefined,
-                depositDate: d.depositDate ? String(d.depositDate) : undefined,
-                depositAmount: typeof d.depositAmount === 'number' ? d.depositAmount : undefined,
-                isFinanced: Boolean(d.isFinanced),
-                electrical:
-                  d.electrical === 'Yes' ||
-                  d.electrical === 'No' ||
-                  d.electrical === 'NA' ||
-                  d.electrical === '?'
-                    ? d.electrical
-                    : '',
-                gotUtilities:
-                  d.gotUtilities === 'Yes' ||
-                  d.gotUtilities === 'No' ||
-                  d.gotUtilities === 'NA'
-                    ? d.gotUtilities
-                    : '',
-                preferredTimingNotes: d.preferredTimingNotes
-                  ? String(d.preferredTimingNotes)
-                  : undefined,
-                neededByDate: d.neededByDate ? String(d.neededByDate) : undefined,
-                hasMassSaveRebate: Boolean(d.hasMassSaveRebate),
-                massSaveRebateAmount:
-                  typeof d.massSaveRebateAmount === 'number'
-                    ? d.massSaveRebateAmount
-                    : undefined,
-                photoCount: typeof d.photoCount === 'number' ? d.photoCount : 0,
-                gaveSchedule: Boolean(d.gaveSchedule),
-                electricChecked: Boolean(d.electricChecked),
-                jasonHotWaterOrGenerator: Boolean(d.jasonHotWaterOrGenerator),
-                jasonEquipmentType:
-                  d.jasonEquipmentType === 'Hot Water Heater' ||
-                  d.jasonEquipmentType === 'Generator'
-                    ? d.jasonEquipmentType
-                    : '',
-                jasonPaidInFull: Boolean(d.jasonPaidInFull),
-                jasonCommissionPaid: Boolean(d.jasonCommissionPaid),
-                jasonNeedsReview: Boolean(d.jasonNeedsReview),
-                jasonLowerMargin: Boolean(d.jasonLowerMargin),
-                jasonSalesNotes: d.jasonSalesNotes ? String(d.jasonSalesNotes) : '',
-              };
-            });
-            setInstallJobs(list);
-            setInstallJobsLoaded(true);
-            setInitializing(false);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, installPath)
-        )
-      );
-
-      const leadsPath = `workspaces/${SHARED_WORKSPACE_ID}/salesLeads`;
-      unsubs.push(
-        onSnapshot(
-          query(
-            workspaceCollection(SHARED_WORKSPACE_ID, 'salesLeads'),
-            where('workspaceId', '==', SHARED_WORKSPACE_ID)
-          ),
-          (snap) => {
-            if (!active) return;
-            const list: SalesLead[] = snap.docs.map((docSnap) => {
-              const d = docSnap.data();
-              const rawEstimates: SalesLeadEstimate[] = Array.isArray(d.estimates)
-                ? d.estimates
-                    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-                    .map((item, idx) => ({
-                      id: String(item.id || `est_${docSnap.id}_${idx}`),
-                      title: String(item.title || ''),
-                      amount: typeof item.amount === 'number' ? item.amount : Number(item.amount || 0),
-                      serviceTitanUrl: String(item.serviceTitanUrl || ''),
-                      estimateNumber: item.estimateNumber ? String(item.estimateNumber) : undefined,
-                    }))
-                : [];
-
-              const rawStatus = String(d.status || 'open');
-              const status =
-                rawStatus === 'follow_up' || rawStatus === 'won' || rawStatus === 'lost'
-                  ? rawStatus
-                  : 'open';
-
-              const hasExplicitTagField = typeof d.leadTag === 'string';
-              const rawTag = String(d.leadTag || '');
-              const leadTag =
-                rawTag === 'no_reply' ||
-                rawTag === 'no_estimate' ||
-                rawTag === 'needs_time' ||
-                rawTag === 'has_questions'
-                  ? rawTag
-                  : hasExplicitTagField && rawTag === ''
-                    ? ''
-                    : rawEstimates.length === 0
-                      ? 'no_estimate'
-                      : 'no_reply';
-
-              return {
-                id: docSnap.id,
-                ownerId: String(d.ownerId || user.uid),
-                customerName: String(d.customerName || ''),
-                createdDate: String(d.createdDate || ''),
-                notes: String(d.notes || ''),
-                address: String(d.address || ''),
-                lat: typeof d.lat === 'number' ? d.lat : 0,
-                lng: typeof d.lng === 'number' ? d.lng : 0,
-                customerPhone: String(d.customerPhone || ''),
-                estimatePageUrl: String(d.estimatePageUrl || ''),
-                estimates: rawEstimates,
-                status,
-                salesRep: d.salesRep ? String(d.salesRep) : undefined,
-                called: Boolean(d.called),
-                texted: Boolean(d.texted),
-                voicemail: Boolean(d.voicemail),
-                emailed: Boolean(d.emailed),
-                followUpDate: d.followUpDate ? String(d.followUpDate) : '',
-                leadTag,
-                isHot: Boolean(d.isHot),
-                hasMassSaveRebate: Boolean(d.hasMassSaveRebate),
-                massSaveRebateAmount:
-                  typeof d.massSaveRebateAmount === 'number'
-                    ? d.massSaveRebateAmount
-                    : 0,
-                photoCount: typeof d.photoCount === 'number' ? d.photoCount : 0,
-                soldEstimateIds: Array.isArray(d.soldEstimateIds)
-                  ? d.soldEstimateIds.filter((v): v is string => typeof v === 'string')
-                  : [],
-              };
-            });
-            setSalesLeads(list);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, leadsPath)
-        )
-      );
-
-      const plumbingPath = `workspaces/${SHARED_WORKSPACE_ID}/plumbingLeads`;
-      unsubs.push(
-        onSnapshot(
-          query(
-            workspaceCollection(SHARED_WORKSPACE_ID, 'plumbingLeads'),
-            where('workspaceId', '==', SHARED_WORKSPACE_ID)
-          ),
-          (snap) => {
-            if (!active) return;
-            const list: PlumbingLead[] = snap.docs.map((docSnap) => {
-              const d = docSnap.data();
-              const rawStatus = String(d.status || 'open');
-              const status =
-                rawStatus === 'scheduled' || rawStatus === 'completed'
-                  ? rawStatus
-                  : 'open';
-              return {
-                id: docSnap.id,
-                ownerId: String(d.ownerId || user.uid),
-                customerName: String(d.customerName || ''),
-                customerEmail: String(d.customerEmail || ''),
-                customerPhone: String(d.customerPhone || ''),
-                address: String(d.address || ''),
-                lat: typeof d.lat === 'number' ? d.lat : 0,
-                lng: typeof d.lng === 'number' ? d.lng : 0,
-                serviceTitanUrl: String(d.serviceTitanUrl || ''),
-                jobSummary: String(d.jobSummary || ''),
-                notes: String(d.notes || ''),
-                createdDate: String(d.createdDate || ''),
-                neededByDate: String(d.neededByDate || ''),
-                status,
-                isUrgent: Boolean(d.isUrgent),
-              };
-            });
-            setPlumbingLeads(list);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, plumbingPath)
-        )
-      );
     };
 
-    void init();
+    void applySnapshot(true);
+    const timer = window.setInterval(() => {
+      void applySnapshot(false);
+    }, 2500);
     return () => {
       active = false;
-      unsubs.forEach((u) => u());
+      window.clearInterval(timer);
     };
   }, [user.uid, showToast, retryKey]);
 
@@ -1282,15 +976,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               >
                 <PanelLeftOpen className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                title={`Sign out (${user.email || 'Account'})`}
-                aria-label="Sign out"
-                className="p-2 text-blue-200/80 hover:text-white hover:bg-blue-800/70 rounded-md transition-colors cursor-pointer"
+              <div
+                title={user.email || 'Signed in'}
+                className="p-2 text-blue-200/80"
               >
-                <LogOut className="w-4 h-4" />
-              </button>
+                <span className="text-[10px] font-semibold">GB</span>
+              </div>
             </>
           ) : (
             <>
@@ -1304,15 +995,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   </div>
                   <div className="text-[11px] text-blue-200/75 truncate">{user.email}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="p-1.5 text-blue-200/80 hover:text-white hover:bg-blue-800/70 rounded-md cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
+                <span className="text-[10px] font-semibold text-blue-200/80">Admin</span>
               </div>
             </>
           )}
@@ -1375,24 +1058,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               {user.email && (
                 <div className="text-[11px] text-blue-200/85 truncate px-1">{user.email}</div>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  void onSwitchAccount();
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-600 rounded-md cursor-pointer"
-              >
-                Switch Google Account
-              </button>
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-blue-50 bg-blue-800/60 hover:bg-blue-800 border border-blue-700 rounded-md cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
-              </button>
+              <div className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-blue-50 bg-blue-800/60 border border-blue-700 rounded-md">
+                Signed in with Grok Build
+              </div>
             </div>
           </div>
         </div>
@@ -1438,15 +1106,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {user.email && (
-              <button
-                type="button"
-                onClick={() => void onSwitchAccount()}
-                title={`Signed in as ${user.email} — click to switch Google account`}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-blue-900 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-md max-w-[220px] transition-colors cursor-pointer"
+              <div
+                title={`Signed in as ${user.email}`}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-md max-w-[220px]"
               >
                 <span className="truncate">{user.email}</span>
-                <span className="text-blue-700 font-semibold shrink-0">Switch</span>
-              </button>
+              </div>
             )}
             {activeNav !== 'intake' && (
               <button
@@ -1778,9 +1443,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 };
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -1812,38 +1476,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-    });
-    return () => unsub();
+    let active = true;
+    void fetchSessionUser()
+      .then((sessionUser) => {
+        if (!active) return;
+        setUser(sessionUser);
+        setAuthError(null);
+        setAuthReady(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setUser(null);
+        setAuthError(err instanceof Error ? err.message : 'Unable to verify the signed-in Grok Build session.');
+        setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleSignIn = async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Unable to sign in with Google right now.'
-      );
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
   const handleSignOut = async () => {
-    await signOut(auth);
+    // Private Grok Build apps keep the platform session; there is no in-app Google sign-out.
   };
 
   const handleSwitchAccount = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      // Ignore popup closed by user; otherwise log
-      console.warn('Account switch cancelled or failed:', err);
-    }
+    // Identity is provided by Grok Build sign-in for this private app.
   };
 
   return (
@@ -1866,6 +1523,12 @@ export default function App() {
         </div>
       )}
 
+      {!MAPS_API_KEY && (
+        <div className="bg-slate-50 border-b border-slate-200 text-slate-700 px-4 py-2 text-xs text-center">
+          Google Maps is not configured yet. Scheduling, CRM, and dispatch still work; map, Places, and Street View stay unavailable until a Maps key is added.
+        </div>
+      )}
+
       {!authReady ? (
         <div className="min-h-screen flex items-center justify-center bg-[#EEF4FA]">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
@@ -1874,83 +1537,22 @@ export default function App() {
           </div>
         </div>
       ) : !user ? (
-        /* Clean Utilitarian Install Scheduler Sign-In View */
         <div className="min-h-screen bg-[#EEF4FA] flex flex-col justify-center px-6 py-12">
-          <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm">
-            <div className="h-1 w-full flex" aria-hidden="true">
-              <div className="w-1/2 bg-sky-400" />
-              <div className="w-1/2 bg-brand-orange-500" />
-            </div>
-            <div className="px-8 py-6 bg-gradient-to-r from-blue-900 to-blue-700 text-white flex items-center gap-3.5">
-              <AppLogoMark size="lg" />
-              <div>
-                <h1 className="text-lg font-bold text-white">Monomoy Mechanical</h1>
-                <p className="text-xs text-blue-100">
-                  Cape Cod HVAC Install Crew Scheduler
-                </p>
+          <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm p-8 space-y-3">
+            <h1 className="text-lg font-bold text-blue-950">Monomoy Mechanical</h1>
+            <p className="text-sm text-slate-600">
+              This private DispatchFlow HVAC app uses Grok Build sign-in. Open it from your Grok Build account to continue.
+            </p>
+            {authError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+                {authError}
               </div>
-            </div>
-            <div className="p-8 space-y-6">
-              <div className="space-y-2.5 text-sm text-slate-600 leading-relaxed">
-                <p className="font-medium text-slate-900">
-                  Built for your 13 Cape Cod field technicians (8 lead installers, 3 install helpers, and 2 emergency install techs).
-                </p>
-                <ul className="space-y-1.5 text-xs text-slate-600">
-                  <li>
-                    · Schedule multi-day and half-day HVAC installs by job type, required skills, crew size, and urgency.
-                  </li>
-                  <li>
-                    · Track sold estimates from ServiceTitan across deposits, financing, electrical, and utility readiness.
-                  </li>
-                  <li>
-                    · View Cape Cod job sites and driving routes from your shop HQ synced securely in the cloud.
-                  </li>
-                </ul>
-              </div>
-
-              {authError && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-                  {authError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={signingIn}
-                onClick={() => void handleSignIn()}
-                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {signingIn && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Sign in with Google to Open Install Scheduler</span>
-              </button>
-
-              <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                This workspace integrates Google Maps features subject to the{' '}
-                <a
-                  href={GOOGLE_MAPS_TERMS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline hover:text-slate-700"
-                >
-                  Google Maps Additional Terms of Service
-                </a>{' '}
-                and{' '}
-                <a
-                  href={GOOGLE_PRIVACY_POLICY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline hover:text-slate-700"
-                >
-                  Google Privacy Policy
-                </a>
-                .
-              </p>
-            </div>
+            )}
           </div>
         </div>
       ) : (
         <APIProvider
-          apiKey={MAPS_API_KEY}
+          apiKey={MAPS_API_KEY || 'maps-key-not-configured'}
           libraries={['places', 'routes', 'marker', 'streetView']}
           language="en"
           region="US"

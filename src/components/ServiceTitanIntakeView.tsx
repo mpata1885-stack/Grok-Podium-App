@@ -521,7 +521,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
     [onUpdateExistingInstallJob, pendingSoldJobs]
   );
 
-  // Duplicate Estimate # check against existing Firestore installJobs (excluding current target)
+  // Duplicate Estimate # check against existing install jobs (excluding current target)
   const duplicateInstallJob = useMemo(() => {
     const cleaned = estimateNumber.trim().toLowerCase();
     if (!cleaned) return null;
