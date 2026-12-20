@@ -6,6 +6,7 @@ import express from 'express';
 import { GenerateContentResponse, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getIdentity } from './cursor/identity.ts';
 import { openStore } from './server/store.ts';
+import { isPublicPodiumPath, registerPodiumRoutes, type PodiumRequest } from './server/podium.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -1212,7 +1213,14 @@ async function startServer() {
   openStore();
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '20mb' }));
+  app.use(
+    express.json({
+      limit: '20mb',
+      verify: (req, _res, buf) => {
+        (req as PodiumRequest).rawBody = Buffer.from(buf);
+      },
+    })
+  );
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -1225,13 +1233,14 @@ async function startServer() {
   });
 
   app.use('/api', (req, res, next) => {
-    if (req.path === '/health') {
+    if (req.path === '/health' || isPublicPodiumPath(req.path)) {
       next();
       return;
     }
     void requireAppIdentity(req, res, next);
   });
   registerWorkspaceRoutes(app);
+  registerPodiumRoutes(app);
 
   // Parse pasted Gemini notes, ServiceTitan screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
   app.post('/api/servicetitan/parse', requireAppIdentity, async (req, res) => {

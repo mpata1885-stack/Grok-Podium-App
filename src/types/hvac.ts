@@ -249,9 +249,12 @@ export interface SalesLead {
   lat?: number;
   lng?: number;
   customerPhone: string;
+  customerEmail?: string;
   estimatePageUrl: string;
   estimates: SalesLeadEstimate[];
   status: SalesLeadStatus;
+  source?: string;
+  podiumContactUid?: string;
   salesRep?: string;
   called?: boolean;
   texted?: boolean;

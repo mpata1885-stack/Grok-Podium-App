@@ -1,0 +1,326 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Unplug,
+  X,
+} from 'lucide-react';
+import {
+  disconnectPodium,
+  fetchPodiumStatus,
+  syncPodiumNow,
+  type PodiumStatus,
+} from '../dataClient';
+
+interface PodiumIntegrationPanelProps {
+  open: boolean;
+  onClose: () => void;
+  onToast: (message: string) => void;
+}
+
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to textarea fallback.
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const CopyField: React.FC<{ label: string; value: string }> = ({ label, value }) => {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="space-y-1">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <code className="flex-1 min-w-0 break-all rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800">
+          {value || '—'}
+        </code>
+        <button
+          type="button"
+          onClick={() => {
+            void copyText(value).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+            });
+          }}
+          className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer shrink-0"
+        >
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+function formatWhen(value: string | null): string {
+  if (!value) return 'Never';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
+  open,
+  onClose,
+  onToast,
+}) => {
+  const [status, setStatus] = useState<PodiumStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<'sync' | 'disconnect' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await fetchPodiumStatus();
+      setStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Podium status.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadStatus();
+  }, [open, loadStatus]);
+
+  if (!open) return null;
+
+  const statusTone =
+    status?.statusLabel === 'Connected'
+      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      : status?.statusLabel === 'Ready to connect'
+        ? 'bg-amber-50 text-amber-900 border-amber-200'
+        : 'bg-slate-100 text-slate-700 border-slate-200';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="podium-panel-title"
+        className="w-full max-w-3xl rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-blue-700" />
+              <h2 id="podium-panel-title" className="text-sm font-bold text-blue-950">
+                Podium Integration
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Connect Podium OAuth 2, register webhooks, and sync HVAC leads into DispatchFlow.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+            aria-label="Close Podium panel"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-5 px-5 py-4">
+          {loading && !status ? (
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
+              Loading Podium status...
+            </div>
+          ) : null}
+
+          {error ? (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {error}
+            </div>
+          ) : null}
+
+          {status ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusTone}`}>
+                    {status.statusLabel}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Webhook: {status.webhookStatus}
+                    {status.webhookUid ? ` · ${status.webhookUid}` : ''}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {status.connected ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setBusy('sync');
+                          void syncPodiumNow()
+                            .then((result) => {
+                              onToast(
+                                `Podium sync complete: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`
+                              );
+                              return loadStatus();
+                            })
+                            .catch((err) => {
+                              onToast(err instanceof Error ? err.message : 'Podium sync failed.');
+                            })
+                            .finally(() => setBusy(null));
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+                      >
+                        {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        Sync Now
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setBusy('disconnect');
+                          void disconnectPodium()
+                            .then(() => {
+                              onToast('Podium disconnected.');
+                              return loadStatus();
+                            })
+                            .catch((err) => {
+                              onToast(err instanceof Error ? err.message : 'Could not disconnect Podium.');
+                            })
+                            .finally(() => setBusy(null));
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md disabled:opacity-60 cursor-pointer"
+                      >
+                        {busy === 'disconnect' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unplug className="w-3.5 h-3.5" />}
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!status.configured}
+                      onClick={() => {
+                        window.location.assign('/api/podium/auth');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 cursor-pointer"
+                    >
+                      Connect Podium
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {!status.configured ? (
+                <p className="text-xs text-slate-600">
+                  Set <code>PODIUM_CLIENT_ID</code> and <code>PODIUM_CLIENT_SECRET</code> on the server to enable Connect.
+                  The rest of DispatchFlow HVAC continues to run without those variables.
+                </p>
+              ) : null}
+
+              {status.webhookError ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                  Webhook registration: {status.webhookError}
+                </p>
+              ) : null}
+
+              <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+                <CopyField label="Redirect URI" value={status.redirectUri} />
+                <CopyField label="Webhook URL" value={status.webhookUrl} />
+                <CopyField label="Location UID" value={status.locationUid} />
+                <CopyField label="OAuth scopes" value={status.scopes.join(' ')} />
+              </div>
+
+              <div className="grid gap-3 grid-cols-1 sm:grid-cols-3 text-xs">
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-slate-500">Last sync</div>
+                  <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
+                </div>
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-slate-500">Webhook events</div>
+                  <div className="mt-0.5 font-medium text-slate-800">{status.recentEventCount}</div>
+                </div>
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-slate-500">Subscribed events</div>
+                  <div className="mt-0.5 font-medium text-slate-800">{status.eventTypes.length} types</div>
+                </div>
+              </div>
+
+              <section className="space-y-2">
+                <h3 className="text-xs font-bold text-blue-950">Recent Podium webhook events</h3>
+                {status.recentEvents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No webhook events stored yet.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded-md border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-[11px] text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Event</th>
+                          <th className="px-3 py-2 font-semibold">Received</th>
+                          <th className="px-3 py-2 font-semibold">Lead</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {status.recentEvents.map((event) => (
+                          <tr key={event.id}>
+                            <td className="px-3 py-2 font-medium text-slate-800">{event.eventType}</td>
+                            <td className="px-3 py-2 text-slate-600">{formatWhen(event.receivedAt)}</td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-600">
+                              {event.leadId || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="text-xs font-bold text-blue-950">Synced Podium leads</h3>
+                {status.syncedLeads.length === 0 ? (
+                  <p className="text-xs text-slate-500">No Podium-sourced leads in Sales CRM yet.</p>
+                ) : (
+                  <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                    {status.syncedLeads.map((lead) => (
+                      <li key={lead.id} className="px-3 py-2 text-xs">
+                        <div className="font-semibold text-slate-900">{lead.customerName || 'Podium Lead'}</div>
+                        <div className="text-slate-600">
+                          {[lead.customerPhone, lead.customerEmail].filter(Boolean).join(' · ') || 'No phone or email'}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

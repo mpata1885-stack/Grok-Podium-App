@@ -187,6 +187,7 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     lat: typeof d.lat === 'number' ? d.lat : 0,
     lng: typeof d.lng === 'number' ? d.lng : 0,
     customerPhone: String(d.customerPhone || ''),
+    customerEmail: d.customerEmail ? String(d.customerEmail) : undefined,
     estimatePageUrl: String(d.estimatePageUrl || ''),
     estimates: rawEstimates,
     status,
@@ -204,6 +205,8 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     soldEstimateIds: Array.isArray(d.soldEstimateIds)
       ? d.soldEstimateIds.filter((v): v is string => typeof v === 'string')
       : [],
+    source: d.source ? String(d.source) : undefined,
+    podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
   };
 }
 
@@ -743,6 +746,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       notes: clampStr(String(input.notes || ''), VALIDATION_LIMITS.leadNotesMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
+      customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
       estimatePageUrl: clampHttpsUrl(String(input.estimatePageUrl || ''), VALIDATION_LIMITS.serviceTitanUrlMax),
       estimates: sanitizedEstimates,
       status: clampSalesLeadStatus(String(input.status || 'open')),
@@ -784,6 +788,12 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (input.soldEstimateIds !== undefined) {
       payload.soldEstimateIds = sanitizeSoldEstimateIds(input.soldEstimateIds as string[]);
     }
+    if (typeof input.source === 'string' && input.source.trim()) {
+      payload.source = clampStr(input.source, 40);
+    }
+    if (typeof input.podiumContactUid === 'string' && input.podiumContactUid.trim()) {
+      payload.podiumContactUid = clampStr(input.podiumContactUid, 80);
+    }
     putDoc('salesLeads', id, payload);
     res.json({ id });
   });
@@ -804,6 +814,11 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
     if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
+    if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
+    if (updates.source !== undefined) payload.source = clampStr(String(updates.source), 40);
+    if (updates.podiumContactUid !== undefined) {
+      payload.podiumContactUid = clampStr(String(updates.podiumContactUid), 80);
+    }
     if (updates.estimatePageUrl !== undefined) {
       payload.estimatePageUrl = clampHttpsUrl(String(updates.estimatePageUrl), VALIDATION_LIMITS.serviceTitanUrlMax);
     }
