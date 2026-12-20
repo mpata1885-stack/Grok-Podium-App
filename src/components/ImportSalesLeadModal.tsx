@@ -64,7 +64,7 @@ interface ReviewEstimateRow {
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
 
-const GEMINI_LEAD_PROMPT = `Extract these fields from this ServiceTitan customer / unsold estimates page, one per line (leave blank if not listed):
+const GEMINI_LEAD_PROMPT = `Extract these fields from this Podium customer / unsold estimates page, one per line (leave blank if not listed):
 Customer Name:
 Created On:
 Phone:
@@ -73,7 +73,7 @@ Sales Rep:
 Mass Save Rebate:
 Estimate Page Link:
 Estimates:
-- <Estimate Title> | $<Amount> | <ServiceTitan Estimate Link>
+- <Estimate Title> | $<Amount> | <Podium Estimate Link>
 Notes:`;
 
 function makeReviewEstimateRow(est?: Partial<SalesLeadEstimate>): ReviewEstimateRow {
@@ -249,7 +249,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
 
       if (!trimmedText && !opts.file) {
         setParseError(
-          'Paste text from ServiceTitan, paste a screenshot (Ctrl+V), or upload an estimate PDF/image first.'
+          'Paste text from Podium, paste a screenshot (Ctrl+V), or upload an estimate PDF/image first.'
         );
         return;
       }
@@ -268,7 +268,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
       setParsing(true);
       try {
         const token = await getIdToken();
-        const res = await fetch('/api/servicetitan/parse-lead', {
+        const res = await fetch('/api/podium/parse-lead', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -602,7 +602,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                   className="text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5"
                 >
                   <Link2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>ServiceTitan Estimate Page Link (Optional)</span>
+                  <span>Podium Estimate Page Link (Optional)</span>
                 </label>
                 <input
                   id="import-lead-url"
@@ -610,12 +610,12 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                   maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
                   value={pageUrlInput}
                   onChange={(e) => setPageUrlInput(e.target.value)}
-                  placeholder="https://go.servicetitan.com/#/Customer/... or Estimates page URL"
+                  placeholder="https://app.podium.com/... or Estimates page URL"
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
               </div>
 
-              {/* Paste ServiceTitan Content or Gemini Summary */}
+              {/* Paste Podium Content or Gemini Summary */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <label
@@ -623,7 +623,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                     className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                   >
                     <Clipboard className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Paste from ServiceTitan (preserves estimate links) or Gemini Summary</span>
+                    <span>Paste from Podium (preserves estimate links) or Gemini Summary</span>
                   </label>
                   <button
                     type="button"
@@ -649,7 +649,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                   value={rawText}
                   onPaste={handleTextareaPaste}
                   onChange={(e) => setRawText(e.target.value)}
-                  placeholder="Copy & paste directly from a ServiceTitan customer/estimates page (Ctrl+A / Ctrl+C) — any clickable ServiceTitan estimate links in your selection are captured automatically — or paste a summary with Customer Name, Address, Phone, and Estimates..."
+                  placeholder="Copy & paste directly from a Podium customer/estimates page (Ctrl+A / Ctrl+C) — any clickable Podium estimate links in your selection are captured automatically — or paste a summary with Customer Name, Address, Phone, and Estimates..."
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
               </div>
@@ -721,7 +721,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                       <ImageIcon className="w-4 h-4 text-blue-700 shrink-0" />
                       <span>
                         Press <strong className="font-mono text-slate-800">Ctrl+V</strong> to paste
-                        a ServiceTitan screenshot, or drop a PDF / image here.
+                        a Podium screenshot, or drop a PDF / image here.
                       </span>
                     </div>
                     <button
@@ -887,7 +887,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 <div className="sm:col-span-8">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Estimate Page Link (ServiceTitan)
+                    Estimate Page Link (Podium)
                   </label>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -895,7 +895,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                       maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
                       value={estimatePageUrl}
                       onChange={(e) => setEstimatePageUrl(e.target.value)}
-                      placeholder="https://go.servicetitan.com/..."
+                      placeholder="https://app.podium.com/..."
                       className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                     />
                     {normalizeHttpsUrl(estimatePageUrl) && (
@@ -997,7 +997,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                       </div>
                       <div className="sm:col-span-4">
                         <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
-                          ServiceTitan Link
+                          Podium Link
                         </label>
                         <input
                           type="url"
@@ -1012,7 +1012,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                               )
                             )
                           }
-                          placeholder="https://go.servicetitan.com/..."
+                          placeholder="https://app.podium.com/..."
                           className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                         />
                       </div>

@@ -13,6 +13,13 @@ const SERVICETITAN_LINK_LABELS = new Set([
   'servicetitan page url',
   'servicetitan customer link',
   'servicetitan customer url',
+  'podium link',
+  'podium url',
+  'podium page',
+  'podium page link',
+  'podium page url',
+  'podium customer link',
+  'podium customer url',
   'customer link',
   'customer url',
   'customer page',
@@ -40,14 +47,14 @@ function normalizeLabelLine(rawLine: string): string {
 function extractFirstUrlFromValue(raw: string): string {
   if (!raw) return '';
   const mdMatch = raw.match(
-    /\[[^\]]*\]\((https?:\/\/[^\s)<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s)<>"]+)\)/i
+    /\[[^\]]*\]\((https?:\/\/[^\s)<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s)<>"]+)\)/i
   );
   if (mdMatch) {
     const safe = normalizeHttpsUrl(mdMatch[1]);
     if (safe) return safe;
   }
   const urlMatch = raw.match(
-    /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s\])<>"]+)/i
+    /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s\])<>"]+)/i
   );
   if (urlMatch) {
     const safe = normalizeHttpsUrl(urlMatch[0]);
@@ -79,7 +86,7 @@ function extractPhoneFromText(raw: string): string {
 }
 
 /**
- * Picks the best ServiceTitan customer/page URL from pasted text,
+ * Picks the best Podium customer/page URL from pasted text,
  * prioritizing customer/location/job pages over individual estimates.
  */
 export function extractBestPlumbingServiceTitanUrl(
@@ -90,7 +97,7 @@ export function extractBestPlumbingServiceTitanUrl(
   if (safeExplicit) return safeExplicit;
 
   const allUrls = extractUrlsFromText(rawText);
-  const stUrls = allUrls.filter((u) => /servicetitan\.com/i.test(u));
+  const stUrls = allUrls.filter((u) => /(?:servicetitan|podium)\.com/i.test(u));
   if (stUrls.length > 0) {
     const customerUrl = stUrls.find((u) => /\/Customer\/\d+/i.test(u));
     if (customerUrl) return customerUrl;
@@ -104,7 +111,7 @@ export function extractBestPlumbingServiceTitanUrl(
 
 /**
  * Instant 0ms local parser for structured labeled plumbing text (such as output from
- * the Copy Gemini Prompt template or structured ServiceTitan copies).
+ * the Copy Gemini Prompt template or structured Podium copies).
  * Returns null if unstructured so the caller falls back to the Gemini AI server endpoint.
  */
 export function tryParseStructuredPlumbingText(

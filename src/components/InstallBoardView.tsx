@@ -13,10 +13,14 @@ import {
 } from 'lucide-react';
 import {
   InstallJob,
+  PlumbingLead,
+  SalesLead,
   Technician,
   URGENCY_META,
   UrgencyLevel,
 } from '../types/hvac';
+import { buildCustomerDirectory } from '../utils/customerDirectory';
+import { PageCustomerLookup } from './PageCustomerLookup';
 import {
   addDays,
   extractTownFromAddress,
@@ -36,6 +40,8 @@ import { CopyNameButton } from './CopyNameButton';
 interface InstallBoardViewProps {
   technicians: Technician[];
   installJobs: InstallJob[];
+  salesLeads?: SalesLead[];
+  plumbingLeads?: PlumbingLead[];
   onOpenNewInstall: (defaultDate?: string) => void;
   onOpenSoldEstimates?: () => void;
   onEditInstall: (job: InstallJob) => void;
@@ -149,6 +155,8 @@ function formatMoney(amount: number | undefined): string {
 export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
   technicians,
   installJobs,
+  salesLeads = [],
+  plumbingLeads = [],
   onOpenNewInstall,
   onOpenSoldEstimates,
   onEditInstall,
@@ -158,6 +166,11 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
   const currentWeekMonday = useMemo(() => getMondayOfWeek(today), [today]);
   const [weekStart, setWeekStart] = useState(() => getMondayOfWeek(today));
   const [urgencyFilter, setUrgencyFilter] = useState<'all' | UrgencyLevel>('all');
+  const [customerQuery, setCustomerQuery] = useState('');
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ salesLeads, installJobs, plumbingLeads }),
+    [salesLeads, installJobs, plumbingLeads]
+  );
 
   // Order: lead installers first, then install helpers, then emergency install techs
   const installTechs = useMemo(() => {
@@ -310,6 +323,14 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
 
   return (
     <div className="space-y-5">
+      <PageCustomerLookup
+        directory={customerDirectory}
+        pageLabel="Dispatch"
+        query={customerQuery}
+        onQueryChange={setCustomerQuery}
+        placeholder="Type a customer name to pull dispatch details and Open Podium..."
+      />
+
       {/* Toolbar */}
       <div className="bg-white border border-blue-200/80 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">

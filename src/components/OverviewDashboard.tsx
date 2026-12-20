@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -12,10 +12,14 @@ import {
 } from 'lucide-react';
 import {
   InstallJob,
+  PlumbingLead,
+  SalesLead,
   Technician,
   URGENCY_META,
   Workspace,
 } from '../types/hvac';
+import { buildCustomerDirectory } from '../utils/customerDirectory';
+import { PageCustomerLookup } from './PageCustomerLookup';
 import {
   extractTownFromAddress,
   formatDurationDays,
@@ -35,6 +39,8 @@ interface OverviewDashboardProps {
   workspace: Workspace | null;
   technicians: Technician[];
   installJobs: InstallJob[];
+  salesLeads?: SalesLead[];
+  plumbingLeads?: PlumbingLead[];
   selectedDate: string;
   onDateChange: (date: string) => void;
   onPopulateSampleJobs: () => Promise<void>;
@@ -62,6 +68,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   workspace,
   technicians,
   installJobs,
+  salesLeads = [],
+  plumbingLeads = [],
   selectedDate,
   onDateChange,
   onPopulateSampleJobs,
@@ -162,8 +170,22 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       .slice(0, 8);
   }, [installJobs]);
 
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ salesLeads, installJobs, plumbingLeads }),
+    [salesLeads, installJobs, plumbingLeads]
+  );
+  const [customerQuery, setCustomerQuery] = useState('');
+
   return (
     <div className="space-y-5">
+      <PageCustomerLookup
+        directory={customerDirectory}
+        pageLabel="Overview"
+        query={customerQuery}
+        onQueryChange={setCustomerQuery}
+        placeholder="Type a customer name to pull overview details and Open Podium..."
+      />
+
       {/* Universal Search across Jobs, Estimates & Crew */}
       <UniversalSearchBar
         installJobs={installJobs}

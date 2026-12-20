@@ -16,8 +16,10 @@ import {
   VALIDATION_LIMITS,
 } from '../types/hvac';
 import { formatShortDate } from '../utils/scheduling';
-import { normalizeHttpsUrl } from '../utils/leadParser';
+import { resolvePodiumUrl } from '../utils/podium';
+import { buildCustomerDirectory } from '../utils/customerDirectory';
 import { CopyNameButton } from './CopyNameButton';
+import { PageCustomerLookup } from './PageCustomerLookup';
 
 interface JasonsSalesViewProps {
   installJobs: InstallJob[];
@@ -157,7 +159,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
   };
 
   const displayDate = getJobDate(job);
-  const safeStUrl = normalizeHttpsUrl(job.serviceTitanUrl);
+  const safeStUrl = resolvePodiumUrl(job.podiumUrl, job.serviceTitanUrl);
 
   return (
     <article
@@ -396,37 +398,21 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
         )}
       </div>
 
-      {/* Far Right: Open ServiceTitan Button */}
-      {safeStUrl ? (
-        <a
-          href={safeStUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`Open ${job.customerName} in ServiceTitan`}
-          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 ${
-            isCommissionPaid
-              ? 'bg-emerald-900/75 hover:bg-emerald-900 border-emerald-500 text-white'
-              : 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
-          }`}
-        >
-          <span>Open ST</span>
-          <ExternalLink className="w-3 h-3" />
-        </a>
-      ) : (
-        <button
-          type="button"
-          disabled
-          title="No ServiceTitan link saved — click the customer name to add one"
-          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 opacity-50 cursor-not-allowed ${
-            isCommissionPaid
-              ? 'bg-emerald-900/40 border-emerald-700 text-emerald-200'
-              : 'bg-slate-50 border-slate-200 text-slate-400'
-          }`}
-        >
-          <span>Open ST</span>
-          <ExternalLink className="w-3 h-3" />
-        </button>
-      )}
+      {/* Far Right: Open Podium Button */}
+      <a
+        href={safeStUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={`Open ${job.customerName} in Podium`}
+        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 ${
+          isCommissionPaid
+            ? 'bg-emerald-900/75 hover:bg-emerald-900 border-emerald-500 text-white'
+            : 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
+        }`}
+      >
+        <span>Open Podium</span>
+        <ExternalLink className="w-3 h-3" />
+      </a>
     </article>
   );
 };
@@ -437,6 +423,10 @@ export const JasonsSalesView: React.FC<JasonsSalesViewProps> = ({
   onEditInstall,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ installJobs }),
+    [installJobs]
+  );
   const [activeFilter, setActiveFilter] = useState<JasonFilter>('pending');
   const [sortBy, setSortBy] = useState<JasonSort>('date_desc');
 
@@ -567,14 +557,24 @@ export const JasonsSalesView: React.FC<JasonsSalesViewProps> = ({
 
       {/* Search, Filter & Sort Toolbar */}
       <div className="bg-white border border-blue-200/80 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="relative flex-1 min-w-[210px] max-w-sm">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search customer, address, notes..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+        <div className="flex-1 min-w-[220px]">
+          <PageCustomerLookup
+            directory={customerDirectory}
+            pageLabel="Jason's Sales"
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            placeholder="Type a customer name to pull sale details and Open Podium..."
+            onSave={async (payload, entry) => {
+              for (const jobId of entry.jobIds) {
+                await onUpdateJob(jobId, {
+                  address: payload.address,
+                  customerPhone: payload.customerPhone,
+                  customerEmail: payload.customerEmail,
+                  serviceTitanUrl: payload.podiumUrl,
+                  podiumUrl: payload.podiumUrl,
+                });
+              }
+            }}
           />
         </div>
 

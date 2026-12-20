@@ -52,12 +52,12 @@ interface AttachedBinaryFile {
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
 
-const GEMINI_PLUMBING_PROMPT = `Extract these fields from this ServiceTitan customer or plumbing job page, one per line (leave blank if not listed):
+const GEMINI_PLUMBING_PROMPT = `Extract these fields from this Podium customer or plumbing job page, one per line (leave blank if not listed):
 Name:
 Email:
 Address:
 Telephone:
-ServiceTitan Link:
+Podium Link:
 Job Summary:
 Need Job By:
 Notes:`;
@@ -172,7 +172,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
       const safeUrl = normalizeHttpsUrl(rawUrl);
 
       if (rawUrl && !safeUrl) {
-        setParseError('ServiceTitan page link must be a valid https:// URL.');
+        setParseError('Podium page link must be a valid https:// URL.');
         return;
       }
 
@@ -199,7 +199,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
 
       if (!trimmedText && !opts.file) {
         setParseError(
-          'Paste info from ServiceTitan, paste a screenshot (Ctrl+V), or upload a PDF/image first.'
+          'Paste info from Podium, paste a screenshot (Ctrl+V), or upload a PDF/image first.'
         );
         return;
       }
@@ -219,7 +219,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
       setParsing(true);
       try {
         const token = await getIdToken();
-        const response = await fetch('/api/servicetitan/parse-plumbing', {
+        const response = await fetch('/api/podium/parse-plumbing', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -400,7 +400,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
     const cleanUrl = serviceTitanUrl.trim();
     const safeUrl = cleanUrl ? normalizeHttpsUrl(cleanUrl) : '';
     if (cleanUrl && !safeUrl) {
-      setReviewError('ServiceTitan page link must be a valid https:// URL.');
+      setReviewError('Podium page link must be a valid https:// URL.');
       return;
     }
 
@@ -448,12 +448,12 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
           <div>
             <h2 className="text-base font-bold text-slate-900">
               {step === 'capture'
-                ? 'Import Plumbing Job from ServiceTitan'
+                ? 'Import Plumbing Job from Podium'
                 : 'Review Plumbing Lead Details'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {step === 'capture'
-                ? 'Copy & paste directly from ServiceTitan (links are captured automatically), paste a screenshot, or upload a PDF.'
+                ? 'Copy & paste directly from Podium (links are captured automatically), paste a screenshot, or upload a PDF.'
                 : parsedLocally
                   ? 'Parsed instantly — confirm details and save to Plumbing.'
                   : 'Extracted with AI — confirm details and save to Plumbing.'}
@@ -471,10 +471,10 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
 
         {step === 'capture' ? (
           <div className="p-5 overflow-y-auto space-y-4">
-            {/* ServiceTitan Customer Page Link */}
+            {/* Podium Customer Page Link */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                ServiceTitan Customer Page Link{' '}
+                Podium Customer Page Link{' '}
                 <span className="font-normal text-slate-400">(optional — auto-detected from paste)</span>
               </label>
               <div className="relative">
@@ -483,7 +483,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
                   type="url"
                   value={pageUrlInput}
                   onChange={(e) => setPageUrlInput(e.target.value)}
-                  placeholder="https://go.servicetitan.com/#/Customer/..."
+                  placeholder="https://app.podium.com/..."
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
               </div>
@@ -493,7 +493,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-slate-700">
-                  Paste ServiceTitan Customer &amp; Job Info
+                  Paste Podium Customer &amp; Job Info
                 </label>
                 <button
                   type="button"
@@ -518,7 +518,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 onPaste={handleTextareaPaste}
-                placeholder={`Paste directly from ServiceTitan or Gemini:\nName: Jane Doe\nEmail: jane@example.com\nAddress: 42 Main St, Chatham, MA 02633\nTelephone: (508) 555-1234\nServiceTitan Link: https://go.servicetitan.com/#/Customer/...\nJob Summary: Replace leaking 50-gal water heater in basement`}
+                placeholder={`Paste directly from Podium or Gemini:\nName: Jane Doe\nEmail: jane@example.com\nAddress: 42 Main St, Chatham, MA 02633\nTelephone: (508) 555-1234\nPodium Link: https://app.podium.com/...\nJob Summary: Replace leaking 50-gal water heater in basement`}
                 className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 font-normal leading-relaxed resize-y"
               />
             </div>
@@ -732,7 +732,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ServiceTitan Page Link
+                  Podium Page Link
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -740,7 +740,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
                     maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
                     value={serviceTitanUrl}
                     onChange={(e) => setServiceTitanUrl(e.target.value)}
-                    placeholder="https://go.servicetitan.com/#/Customer/..."
+                    placeholder="https://app.podium.com/..."
                     className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                   {safePreviewUrl && (
@@ -751,7 +751,7 @@ export const ImportPlumbingLeadModal: React.FC<ImportPlumbingLeadModalProps> = (
                       className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      Open ST
+                      Open Podium
                     </a>
                   )}
                 </div>
