@@ -106,6 +106,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
   const [lat, setLat] = useState(0);
   const [lng, setLng] = useState(0);
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [estimatePageUrl, setEstimatePageUrl] = useState('');
   const [status, setStatus] = useState<SalesLeadStatus>('open');
   const [salesRep, setSalesRep] = useState('');
@@ -150,7 +151,8 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
       setLat(typeof lead.lat === 'number' ? lead.lat : 0);
       setLng(typeof lead.lng === 'number' ? lead.lng : 0);
       setCustomerPhone(lead.customerPhone || '');
-      setEstimatePageUrl(lead.estimatePageUrl || '');
+      setCustomerEmail(lead.customerEmail || '');
+      setEstimatePageUrl(lead.podiumPageUrl || lead.estimatePageUrl || '');
       setStatus(lead.status || 'open');
       setSalesRep(lead.salesRep || '');
       setNotes(lead.notes || '');
@@ -189,6 +191,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
       setLat(0);
       setLng(0);
       setCustomerPhone('');
+      setCustomerEmail('');
       setEstimatePageUrl('');
       setStatus('open');
       setSalesRep('');
@@ -313,7 +316,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
       if (rawUrl && !normUrl) {
         return {
           valid: false,
-          errorMessage: `Estimate "${title || `#${i + 1}`}" link must be a valid https:// ServiceTitan URL.`,
+          errorMessage: `Estimate "${title || `#${i + 1}`}" link must be a valid https:// Podium URL.`,
           items: [],
         };
       }
@@ -412,7 +415,9 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
         lat: finalLat,
         lng: finalLng,
         customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim(),
         estimatePageUrl: safePageUrl,
+        podiumPageUrl: safePageUrl,
         estimates: estResult.items,
         status,
         salesRep: salesRep.trim(),
@@ -528,7 +533,9 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
         lat,
         lng,
         customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim(),
         estimatePageUrl: safePageUrl,
+        podiumPageUrl: safePageUrl,
         estimates: estResult.items,
         status: 'won',
         salesRep: salesRep.trim(),
@@ -655,7 +662,9 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
         lat,
         lng,
         customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim(),
         estimatePageUrl: safePageUrl,
+        podiumPageUrl: safePageUrl,
         estimates: estResult.items,
         status: 'won',
         salesRep: salesRep.trim(),
@@ -722,7 +731,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
               </h2>
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span>{isEditing ? `Created ${createdDate}` : 'Add lead & unsold ServiceTitan estimates'}</span>
+              <span>{isEditing ? `Created ${createdDate}` : 'Add lead & unsold Podium estimates'}</span>
               {estimates.length > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -950,6 +959,24 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                 </div>
               </div>
 
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="lead-modal-email"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Email
+                </label>
+                <input
+                  id="lead-modal-email"
+                  type="email"
+                  maxLength={VALIDATION_LIMITS.emailMax}
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+
               <div className="sm:col-span-3">
                 <label
                   htmlFor="lead-modal-date"
@@ -1027,7 +1054,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                   className="text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5"
                 >
                   <Link2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Estimate Page Link (ServiceTitan)</span>
+                  <span>Estimate Page Link (Podium)</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1036,7 +1063,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                     maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
                     value={estimatePageUrl}
                     onChange={(e) => setEstimatePageUrl(e.target.value)}
-                    placeholder="https://go.servicetitan.com/..."
+                    placeholder="https://app.podium.com/..."
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                   {normalizedPageUrl && (
@@ -1132,10 +1159,10 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-900 hover:underline truncate"
-                                title={`Open "${est.title || 'Estimate'}" in ServiceTitan`}
+                                title={`Open "${est.title || 'Estimate'}" in Podium`}
                               >
                                 <span className="truncate">
-                                  {est.title.trim() || 'Open Estimate in ServiceTitan'}
+                                  {est.title.trim() || 'Open Estimate in Podium'}
                                 </span>
                                 <ExternalLink className="w-3 h-3 shrink-0" />
                               </a>
@@ -1159,7 +1186,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded whitespace-nowrap transition-colors"
                               >
-                                <span>ServiceTitan</span>
+                                <span>Podium</span>
                                 <ExternalLink className="w-3 h-3" />
                               </a>
                             )}
@@ -1217,7 +1244,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Editable Fields for Estimate Title, Amount, and ServiceTitan Link */}
+                        {/* Editable Fields for Estimate Title, Amount, and Podium Link */}
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                           <div className="sm:col-span-5">
                             <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -1254,7 +1281,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
 
                           <div className="sm:col-span-4">
                             <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                              ServiceTitan Estimate Link
+                              Podium Estimate Link
                             </label>
                             <input
                               type="url"
@@ -1263,7 +1290,7 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
                               onChange={(e) =>
                                 handleUpdateEstimate(est.id, 'serviceTitanUrl', e.target.value)
                               }
-                              placeholder="https://go.servicetitan.com/..."
+                              placeholder="https://app.podium.com/..."
                               className={`w-full px-2.5 py-1.5 text-xs font-mono bg-white border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 ${
                                 est.serviceTitanUrl.trim() &&
                                 !isValidHttpsUrl(normalizeHttpsUrl(est.serviceTitanUrl))

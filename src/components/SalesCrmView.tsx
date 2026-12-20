@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  InstallJob,
+  PlumbingLead,
   SALES_LEAD_STATUS_META,
   SALES_LEAD_TAG_OPTIONS,
   SalesLead,
@@ -26,17 +28,34 @@ import {
   Workspace,
 } from '../types/hvac';
 import { formatShortDate } from '../utils/scheduling';
-import { normalizeHttpsUrl } from '../utils/leadParser';
 import { leadHasMassSaveDiscount } from '../utils/massSave';
+import { resolvePodiumUrl } from '../utils/podium';
+import {
+  buildCustomerDirectory,
+  CustomerDirectoryEntry,
+  findCustomerByName,
+} from '../utils/customerDirectory';
 import { SalesLeadModal } from './SalesLeadModal';
 import { ImportSalesLeadModal } from './ImportSalesLeadModal';
 import { StreetViewTarget } from './StreetViewModal';
 import { PhotoModalTarget } from './LeadPhotosModal';
 import { CopyNameButton } from './CopyNameButton';
+import { CustomerNameLookup } from './CustomerNameLookup';
+import { CustomerLookupPanel, CustomerLookupSavePayload } from './CustomerLookupPanel';
 
 interface SalesCrmViewProps {
   workspace: Workspace | null;
   salesLeads: SalesLead[];
+  installJobs?: InstallJob[];
+  plumbingLeads?: PlumbingLead[];
+  onUpdateJob?: (
+    jobId: string,
+    updates: Partial<Omit<InstallJob, 'id' | 'ownerId'>>
+  ) => Promise<void>;
+  onUpdatePlumbingLead?: (
+    leadId: string,
+    updates: Partial<Omit<PlumbingLead, 'id' | 'ownerId'>>
+  ) => Promise<void>;
   getIdToken: () => Promise<string>;
   onCreateLead: (data: Omit<SalesLead, 'id' | 'ownerId'>) => Promise<void>;
   onUpdateLead: (
@@ -122,24 +141,42 @@ const InlineNotesCell: React.FC<InlineNotesCellProps> = ({
   const [draft, setDraft] = useState(initialNotes);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const draftRef = useRef(initialNotes);
+  const savedRef = useRef(initialNotes);
 
   useEffect(() => {
     setDraft(initialNotes);
+    draftRef.current = initialNotes;
+    savedRef.current = initialNotes;
   }, [initialNotes]);
 
   const commitIfChanged = async () => {
-    const trimmedNext = draft.trim();
-    const trimmedPrev = initialNotes.trim();
+    const trimmedNext = draftRef.current.trim();
+    const trimmedPrev = savedRef.current.trim();
     if (trimmedNext === trimmedPrev) return;
     setSaving(true);
     try {
       await onSaveNotes(leadId, trimmedNext);
+      savedRef.current = trimmedNext;
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 1600);
     } finally {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void commitIfChanged();
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
+  useEffect(() => {
+    return () => {
+      void commitIfChanged();
+    };
+  }, []);
 
   return (
     <div
@@ -152,7 +189,10 @@ const InlineNotesCell: React.FC<InlineNotesCellProps> = ({
         aria-label="Lead notes"
         maxLength={VALIDATION_LIMITS.leadNotesMax}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          draftRef.current = e.target.value;
+          setDraft(e.target.value);
+        }}
         onBlur={() => void commitIfChanged()}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -160,10 +200,10 @@ const InlineNotesCell: React.FC<InlineNotesCellProps> = ({
           }
         }}
         placeholder="Notes..."
-        className={`w-full min-h-[64px] px-2.5 py-1.5 pr-14 text-xs leading-relaxed text-slate-800 border rounded resize-y focus:outline-none focus:ring-2 focus:ring-blue-600/15 focus:border-blue-500 transition-colors ${
+        className={`w-full min-h-[72px] px-2.5 py-1.5 pr-14 text-xs leading-relaxed text-slate-800 border rounded-md resize-y focus:outline-none focus:ring-2 focus:ring-blue-600/15 focus:border-blue-500 transition-colors ${
           mutedCard
-            ? 'bg-white/85 hover:bg-white focus:bg-white border-gray-300/90'
-            : 'bg-slate-50/70 hover:bg-white focus:bg-white border-slate-200/80 hover:border-slate-300'
+            ? 'bg-white/90 hover:bg-white focus:bg-white border-slate-300/90'
+            : 'bg-white hover:bg-white focus:bg-white border-slate-200 hover:border-slate-300'
         }`}
       />
       {(saving || savedFlash) && (
@@ -185,6 +225,8 @@ const InlineNotesCell: React.FC<InlineNotesCellProps> = ({
 export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   workspace,
   salesLeads,
+  installJobs = [],
+  plumbingLeads = [],
   getIdToken,
   onCreateLead,
   onUpdateLead,
@@ -192,8 +234,11 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   onConvertLeadToSoldEstimate,
   onUnsellLeadEstimate,
   onOpenStreetView,
+  onUpdateJob,
+  onUpdatePlumbingLead,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerDirectoryEntry | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
 
@@ -288,6 +333,61 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
     };
   }, [salesLeads]);
 
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ salesLeads, installJobs, plumbingLeads }),
+    [salesLeads, installJobs, plumbingLeads]
+  );
+
+  const handleSelectCustomer = (entry: CustomerDirectoryEntry) => {
+    setSelectedCustomer(entry);
+    setSearchQuery(entry.customerName);
+  };
+
+  const handleSaveCustomerLookup = async (payload: CustomerLookupSavePayload) => {
+    const entry = selectedCustomer;
+    if (!entry) return;
+    for (const leadId of entry.leadIds) {
+      const lead = salesLeads.find((l) => l.id === leadId);
+      if (!lead) continue;
+      const nextEstimates = lead.estimates.map((est) => {
+        const match = payload.estimateUrls.find((item) => item.id === est.id);
+        const nextUrl = match?.podiumUrl || est.podiumUrl || est.serviceTitanUrl;
+        return { ...est, serviceTitanUrl: nextUrl, podiumUrl: nextUrl };
+      });
+      await onUpdateLead(leadId, {
+        address: payload.address,
+        customerPhone: payload.customerPhone,
+        customerEmail: payload.customerEmail,
+        estimatePageUrl: payload.podiumUrl,
+        podiumPageUrl: payload.podiumUrl,
+        estimates: nextEstimates,
+      });
+    }
+    if (onUpdateJob) {
+      for (const jobId of entry.jobIds) {
+        const match = payload.estimateUrls.find((item) => item.jobId === jobId);
+        await onUpdateJob(jobId, {
+          address: payload.address,
+          customerPhone: payload.customerPhone,
+          customerEmail: payload.customerEmail,
+          serviceTitanUrl: match?.podiumUrl || payload.podiumUrl,
+          podiumUrl: match?.podiumUrl || payload.podiumUrl,
+        });
+      }
+    }
+    if (onUpdatePlumbingLead) {
+      for (const plumbingId of entry.plumbingIds) {
+        await onUpdatePlumbingLead(plumbingId, {
+          address: payload.address,
+          customerPhone: payload.customerPhone,
+          customerEmail: payload.customerEmail,
+          serviceTitanUrl: payload.podiumUrl,
+          podiumUrl: payload.podiumUrl,
+        });
+      }
+    }
+  };
+
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = salesLeads.filter((lead) => {
@@ -338,16 +438,17 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
       {/* Compact Top Toolbar: Search, Filter Tabs, and Primary CRM Actions */}
       <div className="bg-white border border-blue-200/80 rounded-lg px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search leads, notes, address, or estimates..."
-              className="w-full pl-8 pr-2.5 py-1 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            />
-          </div>
+          <CustomerNameLookup
+            directory={customerDirectory}
+            value={searchQuery}
+            onChange={(value) => {
+              setSearchQuery(value);
+              if (!value.trim()) setSelectedCustomer(null);
+            }}
+            onSelect={handleSelectCustomer}
+            placeholder="Type a customer name to pull lead details, estimates, and Open Podium..."
+            id="sales-crm-name-lookup"
+          />
 
           <div className="flex items-center gap-0.5 p-0.5 bg-blue-50/90 border border-blue-200/70 rounded-md overflow-x-auto">
             {(
@@ -399,6 +500,14 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
         </div>
       </div>
 
+      {selectedCustomer && (
+        <CustomerLookupPanel
+          entry={findCustomerByName(customerDirectory, selectedCustomer.customerName) || selectedCustomer}
+          pageLabel="Sales CRM"
+          onSave={handleSaveCustomerLookup}
+        />
+      )}
+
       {/* Condensed Master Leads Container */}
       <div className="bg-white border border-blue-200/80 rounded-lg overflow-hidden">
         <div className="px-3.5 py-2 bg-blue-50/80 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2">
@@ -435,7 +544,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
               {salesLeads.length === 0
-                ? 'Use Import Lead to paste directly from ServiceTitan (text, screenshot, or PDF) or add a lead manually to track unsold estimates and follow-up notes.'
+                ? 'Use Import Lead to paste directly from Podium (text, screenshot, or PDF) or add a lead manually to track unsold estimates and follow-up notes.'
                 : 'Try switching to All leads or clearing your search query.'}
             </p>
             <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
@@ -445,7 +554,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
               >
                 <Inbox className="w-3.5 h-3.5" />
-                <span>Import Lead from ServiceTitan</span>
+                <span>Import Lead from Podium</span>
               </button>
               <button
                 type="button"
@@ -464,34 +573,30 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
           <div className="p-2.5 space-y-1.5 bg-slate-50/50">
             {filteredLeads.map((lead) => {
               const summary = getLeadEstimateSummary(lead.estimates);
-              const safePageUrl =
-                normalizeHttpsUrl(lead.estimatePageUrl) ||
-                normalizeHttpsUrl(
-                  lead.estimates.find((e) => Boolean(normalizeHttpsUrl(e.serviceTitanUrl)))
-                    ?.serviceTitanUrl
-                );
+              const safePageUrl = resolvePodiumUrl(
+                lead.podiumPageUrl,
+                lead.estimatePageUrl,
+                lead.estimates.find((e) => Boolean(e.podiumUrl || e.serviceTitanUrl))?.podiumUrl,
+                lead.estimates.find((e) => Boolean(e.serviceTitanUrl))?.serviceTitanUrl
+              );
               const statusMeta =
                 SALES_LEAD_STATUS_META[lead.status] || SALES_LEAD_STATUS_META.open;
               const outreachCount = countOutreachChecked(lead);
-              const isMutedGreyCard = outreachCount >= 3;
               const isHot = Boolean(lead.isHot);
               const hasMassSave = leadHasMassSaveDiscount(lead);
               const followUpDate = (lead.followUpDate || '').trim();
               const isTintedCard =
                 lead.leadTag === 'has_questions' ||
                 lead.leadTag === 'needs_time' ||
-                lead.leadTag === 'no_reply' ||
-                isMutedGreyCard;
+                lead.leadTag === 'no_reply';
               const cardSurfaceClass =
                 lead.leadTag === 'has_questions'
-                  ? 'bg-red-100 border-red-300 hover:bg-red-100/80'
+                  ? 'bg-red-50 border-red-200 hover:bg-red-50/90'
                   : lead.leadTag === 'needs_time'
-                    ? 'bg-emerald-100 border-emerald-300 hover:bg-emerald-100/80'
-                    : lead.leadTag === 'no_reply' && outreachCount < 4
-                      ? 'bg-[#FFFFEB] border-[#e8e8c5] hover:bg-[#fbfbdf]'
-                      : isMutedGreyCard
-                        ? 'bg-gray-200/85 dark:bg-slate-800/90 border-gray-300 dark:border-slate-600 hover:bg-gray-200'
-                        : 'bg-white border-blue-200/80 hover:border-blue-300 hover:bg-blue-50/20';
+                    ? 'bg-emerald-50 border-emerald-200 hover:bg-emerald-50/90'
+                    : lead.leadTag === 'no_reply'
+                      ? 'bg-slate-100 border-slate-300 hover:bg-slate-100/90'
+                      : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/40';
 
               const openLeadCard = () => {
                 setCreatingNewLead(false);
@@ -510,7 +615,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                       openLeadCard();
                     }
                   }}
-                  className={`group rounded-md border px-3 py-2 transition-colors space-y-1.5 cursor-pointer ${cardSurfaceClass}`}
+                  className={`group rounded-xl border px-3.5 py-2.5 transition-colors space-y-2 cursor-pointer shadow-xs ${cardSurfaceClass}`}
                 >
                   {/* Compact Row 1: Identity + Metadata on Left, Controls on Right */}
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-1.5">
@@ -560,20 +665,18 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
 
                     {/* Right Compact Action Controls */}
                     <div className="flex flex-wrap items-center gap-1 shrink-0">
-                      {safePageUrl && (
-                        <a
-                          href={safePageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                          title={`Open ${lead.customerName} in ServiceTitan`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap transition-colors"
-                        >
-                          <span>Open ST</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
+                      <a
+                        href={safePageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        title={`Open ${lead.customerName} in Podium`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap transition-colors"
+                      >
+                        <span>Open Podium</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -780,7 +883,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                     Which estimate sold for {liveLead.customerName}?
                   </h3>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    Each sold estimate is added separately to Pending Estimate Import on Install Schedule so you can copy &amp; paste its ServiceTitan details.
+                    Each sold estimate is added separately to Pending Estimate Import on Install Schedule so you can copy &amp; paste its Podium details.
                   </p>
                 </div>
                 <button

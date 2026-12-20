@@ -44,6 +44,21 @@ import {
   SHARED_WORKSPACE_ID,
 } from './store.ts';
 
+function readStoredUrl(d: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = d[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function incomingUrl(input: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    if (input[key] !== undefined) return String(input[key] || '');
+  }
+  return undefined;
+}
+
 export interface AppActor {
   uid: string;
   email: string;
@@ -99,6 +114,7 @@ function mapInstallJob(id: string, d: Record<string, unknown>, fallbackOwner: st
     ownerId: String(d.ownerId || fallbackOwner),
     customerName: String(d.customerName || ''),
     customerPhone: String(d.customerPhone || ''),
+    customerEmail: d.customerEmail ? String(d.customerEmail) : '',
     address: String(d.address || ''),
     lat: Number(d.lat || 0),
     lng: Number(d.lng || 0),
@@ -121,7 +137,8 @@ function mapInstallJob(id: string, d: Record<string, unknown>, fallbackOwner: st
     soldBy: d.soldBy ? String(d.soldBy) : undefined,
     soldDate: d.soldDate ? String(d.soldDate) : undefined,
     saleAmount: typeof d.saleAmount === 'number' ? d.saleAmount : undefined,
-    serviceTitanUrl: d.serviceTitanUrl ? String(d.serviceTitanUrl) : undefined,
+    serviceTitanUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl') || undefined,
+    podiumUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl') || undefined,
     acceptedEquipment: d.acceptedEquipment ? String(d.acceptedEquipment) : undefined,
     depositDate: d.depositDate ? String(d.depositDate) : undefined,
     depositAmount: typeof d.depositAmount === 'number' ? d.depositAmount : undefined,
@@ -160,7 +177,8 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
           id: String(item.id || `est_${id}_${idx}`),
           title: String(item.title || ''),
           amount: typeof item.amount === 'number' ? item.amount : Number(item.amount || 0),
-          serviceTitanUrl: String(item.serviceTitanUrl || ''),
+          serviceTitanUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
+          podiumUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
           estimateNumber: item.estimateNumber ? String(item.estimateNumber) : undefined,
         }))
     : [];
@@ -187,7 +205,9 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     lat: typeof d.lat === 'number' ? d.lat : 0,
     lng: typeof d.lng === 'number' ? d.lng : 0,
     customerPhone: String(d.customerPhone || ''),
-    estimatePageUrl: String(d.estimatePageUrl || ''),
+    customerEmail: d.customerEmail ? String(d.customerEmail) : '',
+    estimatePageUrl: readStoredUrl(d, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl', 'serviceTitanUrl'),
+    podiumPageUrl: readStoredUrl(d, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl', 'serviceTitanUrl'),
     estimates: rawEstimates,
     status,
     salesRep: d.salesRep ? String(d.salesRep) : undefined,
@@ -218,7 +238,8 @@ function mapPlumbingLead(id: string, d: Record<string, unknown>, fallbackOwner: 
     address: String(d.address || ''),
     lat: typeof d.lat === 'number' ? d.lat : 0,
     lng: typeof d.lng === 'number' ? d.lng : 0,
-    serviceTitanUrl: String(d.serviceTitanUrl || ''),
+    serviceTitanUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl'),
+    podiumUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl'),
     jobSummary: String(d.jobSummary || ''),
     notes: String(d.notes || ''),
     createdDate: String(d.createdDate || ''),
@@ -538,6 +559,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       workspaceId: SHARED_WORKSPACE_ID,
       customerName: clampStr(String(input.customerName || ''), VALIDATION_LIMITS.nameMax),
       customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
+      customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       lat: clampCoord(Number(input.lat || 0), -90, 90),
       lng: clampCoord(Number(input.lng || 0), -180, 180),
@@ -574,9 +596,15 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (typeof input.saleAmount === 'number' && Number.isFinite(input.saleAmount) && input.saleAmount >= 0) {
       payload.saleAmount = Math.min(10000000, Math.round(input.saleAmount * 100) / 100);
     }
-    if (input.serviceTitanUrl !== undefined) {
-      const safeUrl = clampHttpsUrl(String(input.serviceTitanUrl || ''), VALIDATION_LIMITS.serviceTitanUrlMax);
-      if (safeUrl) payload.serviceTitanUrl = safeUrl;
+    {
+      const incoming = incomingUrl(input, 'podiumUrl', 'serviceTitanUrl');
+      if (incoming !== undefined) {
+        const safeUrl = clampHttpsUrl(incoming, VALIDATION_LIMITS.podiumUrlMax);
+        if (safeUrl) {
+          payload.podiumUrl = safeUrl;
+          payload.serviceTitanUrl = safeUrl;
+        }
+      }
     }
     if (typeof input.acceptedEquipment === 'string' && input.acceptedEquipment.trim()) {
       payload.acceptedEquipment = clampStr(input.acceptedEquipment, VALIDATION_LIMITS.acceptedEquipmentMax);
@@ -637,6 +665,7 @@ export function registerWorkspaceRoutes(app: Express): void {
     const payload: Record<string, unknown> = {};
     if (updates.customerName !== undefined) payload.customerName = clampStr(String(updates.customerName), VALIDATION_LIMITS.nameMax);
     if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
+    if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
     if (updates.address !== undefined) payload.address = clampStr(String(updates.address), VALIDATION_LIMITS.addressMax);
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
@@ -668,8 +697,13 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.saleAmount !== undefined && Number.isFinite(Number(updates.saleAmount)) && Number(updates.saleAmount) >= 0) {
       payload.saleAmount = Math.min(10000000, Math.round(Number(updates.saleAmount) * 100) / 100);
     }
-    if (updates.serviceTitanUrl !== undefined) {
-      payload.serviceTitanUrl = clampHttpsUrl(String(updates.serviceTitanUrl), VALIDATION_LIMITS.serviceTitanUrlMax);
+    {
+      const incoming = incomingUrl(updates, 'podiumUrl', 'serviceTitanUrl');
+      if (incoming !== undefined) {
+        const safeUrl = clampHttpsUrl(incoming, VALIDATION_LIMITS.podiumUrlMax);
+        payload.podiumUrl = safeUrl;
+        payload.serviceTitanUrl = safeUrl;
+      }
     }
     if (updates.acceptedEquipment !== undefined) {
       payload.acceptedEquipment = clampStr(String(updates.acceptedEquipment), VALIDATION_LIMITS.acceptedEquipmentMax);
@@ -743,7 +777,15 @@ export function registerWorkspaceRoutes(app: Express): void {
       notes: clampStr(String(input.notes || ''), VALIDATION_LIMITS.leadNotesMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
-      estimatePageUrl: clampHttpsUrl(String(input.estimatePageUrl || ''), VALIDATION_LIMITS.serviceTitanUrlMax),
+      customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
+      estimatePageUrl: clampHttpsUrl(
+        String(incomingUrl(input, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl') || ''),
+        VALIDATION_LIMITS.podiumUrlMax
+      ),
+      podiumPageUrl: clampHttpsUrl(
+        String(incomingUrl(input, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl') || ''),
+        VALIDATION_LIMITS.podiumUrlMax
+      ),
       estimates: sanitizedEstimates,
       status: clampSalesLeadStatus(String(input.status || 'open')),
       createdAt: ts,
@@ -804,8 +846,14 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
     if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
-    if (updates.estimatePageUrl !== undefined) {
-      payload.estimatePageUrl = clampHttpsUrl(String(updates.estimatePageUrl), VALIDATION_LIMITS.serviceTitanUrlMax);
+    if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
+    {
+      const incoming = incomingUrl(updates, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl');
+      if (incoming !== undefined) {
+        const safeUrl = clampHttpsUrl(incoming, VALIDATION_LIMITS.podiumUrlMax);
+        payload.estimatePageUrl = safeUrl;
+        payload.podiumPageUrl = safeUrl;
+      }
     }
     if (updates.estimates !== undefined) payload.estimates = sanitizeSalesEstimates(updates.estimates);
     if (updates.status !== undefined) payload.status = clampSalesLeadStatus(String(updates.status));
@@ -863,7 +911,14 @@ export function registerWorkspaceRoutes(app: Express): void {
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       lat: typeof input.lat === 'number' && Number.isFinite(input.lat) ? clampCoord(input.lat, -90, 90) : 0,
       lng: typeof input.lng === 'number' && Number.isFinite(input.lng) ? clampCoord(input.lng, -180, 180) : 0,
-      serviceTitanUrl: clampHttpsUrl(String(input.serviceTitanUrl || ''), VALIDATION_LIMITS.serviceTitanUrlMax),
+      serviceTitanUrl: clampHttpsUrl(
+        String(incomingUrl(input, 'podiumUrl', 'serviceTitanUrl') || ''),
+        VALIDATION_LIMITS.podiumUrlMax
+      ),
+      podiumUrl: clampHttpsUrl(
+        String(incomingUrl(input, 'podiumUrl', 'serviceTitanUrl') || ''),
+        VALIDATION_LIMITS.podiumUrlMax
+      ),
       jobSummary: clampStr(String(input.jobSummary || ''), VALIDATION_LIMITS.jobSummaryMax),
       notes: clampStr(String(input.notes || ''), VALIDATION_LIMITS.leadNotesMax),
       createdDate: clampDateStr(String(input.createdDate || '')) || defaultTodayStr(),
@@ -888,8 +943,13 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.address !== undefined) payload.address = clampStr(String(updates.address), VALIDATION_LIMITS.addressMax);
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
-    if (updates.serviceTitanUrl !== undefined) {
-      payload.serviceTitanUrl = clampHttpsUrl(String(updates.serviceTitanUrl), VALIDATION_LIMITS.serviceTitanUrlMax);
+    {
+      const incoming = incomingUrl(updates, 'podiumUrl', 'serviceTitanUrl');
+      if (incoming !== undefined) {
+        const safeUrl = clampHttpsUrl(incoming, VALIDATION_LIMITS.podiumUrlMax);
+        payload.serviceTitanUrl = safeUrl;
+        payload.podiumUrl = safeUrl;
+      }
     }
     if (updates.jobSummary !== undefined) payload.jobSummary = clampStr(String(updates.jobSummary), VALIDATION_LIMITS.jobSummaryMax);
     if (updates.notes !== undefined) payload.notes = clampStr(String(updates.notes), VALIDATION_LIMITS.leadNotesMax);

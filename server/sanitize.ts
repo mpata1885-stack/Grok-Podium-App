@@ -94,20 +94,25 @@ export function sanitizeSalesEstimates(arr: unknown): SalesLeadEstimate[] {
       Number.isFinite(numAmount) && numAmount >= 0
         ? Math.min(10000000, Math.round(numAmount * 100) / 100)
         : 0;
-    const serviceTitanUrl = clampHttpsUrl(
-      typeof item.serviceTitanUrl === 'string' ? item.serviceTitanUrl : '',
-      VALIDATION_LIMITS.serviceTitanUrlMax
+    const podiumUrl = clampHttpsUrl(
+      typeof item.podiumUrl === 'string' && item.podiumUrl.trim()
+        ? item.podiumUrl
+        : typeof item.serviceTitanUrl === 'string'
+          ? item.serviceTitanUrl
+          : '',
+      VALIDATION_LIMITS.podiumUrlMax
     );
     const estimateNumber = clampStr(
       String(item.estimateNumber || '').replace(/^#+/, ''),
       VALIDATION_LIMITS.estimateNumberMax
     );
-    if (!title && amount === 0 && !serviceTitanUrl && !estimateNumber) continue;
+    if (!title && amount === 0 && !podiumUrl && !estimateNumber) continue;
     const cleanEstimate: SalesLeadEstimate = {
       id: rawId,
       title: title || (estimateNumber ? `Estimate #${estimateNumber}` : 'Untitled Estimate'),
       amount,
-      serviceTitanUrl,
+      serviceTitanUrl: podiumUrl,
+      podiumUrl,
     };
     if (estimateNumber) cleanEstimate.estimateNumber = estimateNumber;
     results.push(cleanEstimate);

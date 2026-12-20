@@ -104,6 +104,7 @@ export const VALIDATION_LIMITS = {
   estimateNumberMax: 40,
   soldByMax: 80,
   serviceTitanUrlMax: 500,
+  podiumUrlMax: 500,
   acceptedEquipmentMax: 500,
   preferredTimingNotesMax: 500,
   maxSkills: 10,
@@ -158,6 +159,7 @@ export interface InstallJob {
   ownerId: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   address: string;
   lat: number;
   lng: number;
@@ -178,6 +180,7 @@ export interface InstallJob {
   soldDate?: string; // '' or YYYY-MM-DD
   saleAmount?: number;
   serviceTitanUrl?: string;
+  podiumUrl?: string;
   acceptedEquipment?: string;
   depositDate?: string; // '' or YYYY-MM-DD
   depositAmount?: number;
@@ -200,7 +203,7 @@ export interface InstallJob {
   jasonSalesNotes?: string;
 }
 
-export interface ServiceTitanEstimateDraft {
+export interface PodiumEstimateDraft {
   id: string;
   source: 'paste' | 'screenshot' | 'file';
   receivedAt: string;
@@ -219,6 +222,7 @@ export interface ServiceTitanEstimateDraft {
   electrical?: ElectricalStatus;
   gotUtilities?: UtilitiesStatus;
   serviceTitanUrl: string;
+  podiumUrl?: string;
   suggestedJobType: string;
   suggestedSkills: HvacSkill[];
   suggestedDurationDays: number;
@@ -236,8 +240,12 @@ export interface SalesLeadEstimate {
   title: string;
   amount: number;
   serviceTitanUrl: string;
+  podiumUrl?: string;
   estimateNumber?: string;
 }
+
+/** @deprecated Use PodiumEstimateDraft. Kept so older imports continue to type-check. */
+export type ServiceTitanEstimateDraft = PodiumEstimateDraft;
 
 export interface SalesLead {
   id: string;
@@ -249,7 +257,9 @@ export interface SalesLead {
   lat?: number;
   lng?: number;
   customerPhone: string;
+  customerEmail?: string;
   estimatePageUrl: string;
+  podiumPageUrl?: string;
   estimates: SalesLeadEstimate[];
   status: SalesLeadStatus;
   salesRep?: string;
@@ -302,7 +312,9 @@ export interface SalesLeadImportDraft {
   notes: string;
   address: string;
   customerPhone: string;
+  customerEmail?: string;
   estimatePageUrl: string;
+  podiumPageUrl?: string;
   salesRep: string;
   estimates: SalesLeadEstimate[];
   hasMassSaveRebate?: boolean;
@@ -345,6 +357,7 @@ export interface PlumbingLead {
   lat: number;
   lng: number;
   serviceTitanUrl: string;
+  podiumUrl?: string;
   jobSummary: string;
   notes: string;
   createdDate: string; // YYYY-MM-DD (Date Added)
@@ -362,6 +375,7 @@ export interface PlumbingLeadImportDraft {
   customerPhone: string;
   address: string;
   serviceTitanUrl: string;
+  podiumUrl?: string;
   jobSummary: string;
   createdDate: string;
   neededByDate?: string;

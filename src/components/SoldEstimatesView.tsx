@@ -16,9 +16,19 @@ import {
 } from 'lucide-react';
 import {
   InstallJob,
+  PlumbingLead,
+  SalesLead,
   SOLD_BY_OPTIONS,
   Technician,
 } from '../types/hvac';
+import { resolvePodiumUrl } from '../utils/podium';
+import {
+  buildCustomerDirectory,
+  CustomerDirectoryEntry,
+  findCustomerByName,
+} from '../utils/customerDirectory';
+import { CustomerNameLookup } from './CustomerNameLookup';
+import { CustomerLookupPanel, CustomerLookupSavePayload } from './CustomerLookupPanel';
 import {
   extractTownFromAddress,
   formatDurationDays,
@@ -32,6 +42,16 @@ import { CopyNameButton } from './CopyNameButton';
 interface SoldEstimatesViewProps {
   technicians: Technician[];
   installJobs: InstallJob[];
+  salesLeads?: SalesLead[];
+  plumbingLeads?: PlumbingLead[];
+  onUpdateLead?: (
+    leadId: string,
+    updates: Partial<Omit<SalesLead, 'id' | 'ownerId'>>
+  ) => Promise<void>;
+  onUpdatePlumbingLead?: (
+    leadId: string,
+    updates: Partial<Omit<PlumbingLead, 'id' | 'ownerId'>>
+  ) => Promise<void>;
   onEditInstall: (job: InstallJob) => void;
   onImportEstimateForJob?: (job: InstallJob) => void;
   onQuickAssignInstall: (
@@ -131,6 +151,10 @@ function formatSubtotal(jobs: InstallJob[]): string {
 export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
   technicians,
   installJobs,
+  salesLeads = [],
+  plumbingLeads = [],
+  onUpdateLead,
+  onUpdatePlumbingLead,
   onEditInstall,
   onImportEstimateForJob,
   onMarkCompleted,
@@ -139,6 +163,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
   onOpenStreetView,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerDirectoryEntry | null>(null);
   const [soldByFilter, setSoldByFilter] = useState<string>('all');
   const [emergencyOnly, setEmergencyOnly] = useState(false);
   const [completingJobId, setCompletingJobId] = useState<string | null>(null);
@@ -178,6 +203,56 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
     }
     return Array.from(set);
   }, [installJobs]);
+
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ salesLeads, installJobs, plumbingLeads }),
+    [salesLeads, installJobs, plumbingLeads]
+  );
+
+  const handleSaveCustomerLookup = async (payload: CustomerLookupSavePayload) => {
+    const entry = selectedCustomer;
+    if (!entry) return;
+    for (const jobId of entry.jobIds) {
+      const match = payload.estimateUrls.find((item) => item.jobId === jobId);
+      await onUpdateJob(jobId, {
+        address: payload.address,
+        customerPhone: payload.customerPhone,
+        customerEmail: payload.customerEmail,
+        serviceTitanUrl: match?.podiumUrl || payload.podiumUrl,
+        podiumUrl: match?.podiumUrl || payload.podiumUrl,
+      });
+    }
+    if (onUpdateLead) {
+      for (const leadId of entry.leadIds) {
+        const lead = salesLeads.find((l) => l.id === leadId);
+        if (!lead) continue;
+        const nextEstimates = lead.estimates.map((est) => {
+          const match = payload.estimateUrls.find((item) => item.id === est.id);
+          const nextUrl = match?.podiumUrl || est.podiumUrl || est.serviceTitanUrl;
+          return { ...est, serviceTitanUrl: nextUrl, podiumUrl: nextUrl };
+        });
+        await onUpdateLead(leadId, {
+          address: payload.address,
+          customerPhone: payload.customerPhone,
+          customerEmail: payload.customerEmail,
+          estimatePageUrl: payload.podiumUrl,
+          podiumPageUrl: payload.podiumUrl,
+          estimates: nextEstimates,
+        });
+      }
+    }
+    if (onUpdatePlumbingLead) {
+      for (const plumbingId of entry.plumbingIds) {
+        await onUpdatePlumbingLead(plumbingId, {
+          address: payload.address,
+          customerPhone: payload.customerPhone,
+          customerEmail: payload.customerEmail,
+          serviceTitanUrl: payload.podiumUrl,
+          podiumUrl: payload.podiumUrl,
+        });
+      }
+    }
+  };
 
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -394,7 +469,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
           {
             key: 'pending_import' as SectionKey,
             title: 'Pending Estimate Import',
-            subtitle: 'Marked Sold in Sales CRM · Click Import Estimate to copy & paste the approved ServiceTitan data',
+            subtitle: 'Marked Sold in Sales CRM · Click Import Estimate to copy & paste the approved Podium data',
             volumeLabel: 'Awaiting Import',
             volumeToneClass: 'text-orange-800',
             headerBgClass: 'bg-orange-50/80 hover:bg-orange-50 border-orange-200',
@@ -790,18 +865,17 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
             </label>
           )}
 
-          {isSafeHttpsUrl(job.serviceTitanUrl) && (
-            <a
-              href={job.serviceTitanUrl!.trim()}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={`Open ${job.customerName} estimate in ServiceTitan`}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap transition-colors"
-            >
-              <span>ServiceTitan</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
+          <a
+            href={resolvePodiumUrl(job.podiumUrl, job.serviceTitanUrl)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={`Open ${job.customerName} estimate in Podium`}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap transition-colors"
+          >
+            <span>Open Podium</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
           {opts.showImportEstimateButton && onImportEstimateForJob && (
             <button
               type="button"
@@ -877,19 +951,31 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
         </div>
       </div>
 
+      {selectedCustomer && (
+        <CustomerLookupPanel
+          entry={findCustomerByName(customerDirectory, selectedCustomer.customerName) || selectedCustomer}
+          pageLabel="Install Schedule & Estimates"
+          onSave={handleSaveCustomerLookup}
+        />
+      )}
+
       {/* Filter & Action Toolbar */}
       <div className="bg-white border border-blue-200/80 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search customer, address, equipment, Est #..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            />
-          </div>
+          <CustomerNameLookup
+            directory={customerDirectory}
+            value={searchQuery}
+            onChange={(value) => {
+              setSearchQuery(value);
+              if (!value.trim()) setSelectedCustomer(null);
+            }}
+            onSelect={(entry) => {
+              setSelectedCustomer(entry);
+              setSearchQuery(entry.customerName);
+            }}
+            placeholder="Type a customer name to pull address, phone, email, Open Podium, and all estimates..."
+            id="estimates-name-lookup"
+          />
 
           <select
             aria-label="Filter by Sold By"

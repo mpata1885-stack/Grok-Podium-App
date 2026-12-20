@@ -27,15 +27,20 @@ import {
   formatShortDate,
   toDateString,
 } from '../utils/scheduling';
-import { normalizeHttpsUrl } from '../utils/leadParser';
+import { resolvePodiumUrl } from '../utils/podium';
+import { buildCustomerDirectory } from '../utils/customerDirectory';
 import { ImportPlumbingLeadModal } from './ImportPlumbingLeadModal';
 import { PlumbingLeadModal } from './PlumbingLeadModal';
 import { StreetViewTarget } from './StreetViewModal';
 import { CopyNameButton } from './CopyNameButton';
+import { PageCustomerLookup } from './PageCustomerLookup';
+import { InstallJob, SalesLead } from '../types/hvac';
 
 interface PlumbingViewProps {
   workspace: Workspace | null;
   plumbingLeads: PlumbingLead[];
+  salesLeads?: SalesLead[];
+  installJobs?: InstallJob[];
   getIdToken: () => Promise<string>;
   onCreateLead: (data: Omit<PlumbingLead, 'id' | 'ownerId'>) => Promise<void>;
   onUpdateLead: (
@@ -135,6 +140,8 @@ const InlinePlumbingNotes: React.FC<InlinePlumbingNotesProps> = ({
 export const PlumbingView: React.FC<PlumbingViewProps> = ({
   workspace,
   plumbingLeads,
+  salesLeads = [],
+  installJobs = [],
   getIdToken,
   onCreateLead,
   onUpdateLead,
@@ -142,6 +149,10 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
   onOpenStreetView,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ salesLeads, installJobs, plumbingLeads }),
+    [salesLeads, installJobs, plumbingLeads]
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [sortBy, setSortBy] = useState<SortKey>('added_desc');
 
@@ -255,25 +266,25 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
-            <div className="relative flex-1 min-w-[200px] max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, town, phone, summary, or notes..."
-                className="w-full pl-9 pr-8 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/15 focus:border-blue-500 transition-colors"
+            <div className="flex-1 min-w-[220px]">
+              <PageCustomerLookup
+                directory={customerDirectory}
+                pageLabel="Plumbing"
+                query={searchQuery}
+                onQueryChange={setSearchQuery}
+                placeholder="Type a customer name to pull plumbing contact info and Open Podium..."
+                onSave={async (payload, entry) => {
+                  for (const plumbingId of entry.plumbingIds) {
+                    await onUpdateLead(plumbingId, {
+                      address: payload.address,
+                      customerPhone: payload.customerPhone,
+                      customerEmail: payload.customerEmail,
+                      serviceTitanUrl: payload.podiumUrl,
+                      podiumUrl: payload.podiumUrl,
+                    });
+                  }
+                }}
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -310,7 +321,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
             >
               <Inbox className="w-3.5 h-3.5" />
-              Import from ServiceTitan
+              Import from Podium
             </button>
           </div>
         </div>
@@ -366,7 +377,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
           </h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
             {plumbingLeads.length === 0
-              ? 'Copy and paste customer info straight from ServiceTitan to add your first plumbing lead.'
+              ? 'Copy and paste customer info straight from Podium to add your first plumbing lead.'
               : 'Try adjusting your search or status filter.'}
           </p>
           {plumbingLeads.length === 0 && (
@@ -376,7 +387,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
               className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
             >
               <Inbox className="w-3.5 h-3.5" />
-              Import from ServiceTitan
+              Import from Podium
             </button>
           )}
         </div>
@@ -384,7 +395,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
         <div className="space-y-2.5">
           {filteredLeads.map((lead) => {
             const town = extractTownFromAddress(lead.address);
-            const safeStUrl = normalizeHttpsUrl(lead.serviceTitanUrl);
+            const safeStUrl = resolvePodiumUrl(lead.podiumUrl, lead.serviceTitanUrl);
             const isOverdue =
               lead.status !== 'completed' &&
               Boolean(lead.neededByDate) &&
@@ -418,7 +429,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
                         : 'bg-white border-slate-200 hover:border-blue-300'
                 }`}
               >
-                {/* Top Row: Name, Town, Phone, Date Added, Need By Picker, Open ST, Status */}
+                {/* Top Row: Name, Town, Phone, Date Added, Need By Picker, Open Podium, Status */}
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                   {/* Left: Identity & Contact */}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
@@ -473,7 +484,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
                     </span>
                   </div>
 
-                  {/* Right: Urgent Toggle + Need Job By Date Picker + Open ST + Status */}
+                  {/* Right: Urgent Toggle + Need Job By Date Picker + Open Podium + Status */}
                   <div
                     className="flex flex-wrap items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
@@ -527,17 +538,15 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
                       )}
                     </label>
 
-                    {safeStUrl && (
-                      <a
-                        href={safeStUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Open ST
-                      </a>
-                    )}
+                    <a
+                      href={safeStUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Podium
+                    </a>
 
                     <select
                       aria-label={`Status for ${lead.customerName}`}
