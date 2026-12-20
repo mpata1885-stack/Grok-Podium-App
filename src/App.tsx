@@ -74,7 +74,7 @@ import { PlumbingView } from './components/PlumbingView';
 import { MassSaveView } from './components/MassSaveView';
 import { isJasonsCompletedSale, JasonsSalesView } from './components/JasonsSalesView';
 import { SettingsView, ThemeMode } from './components/SettingsView';
-import { ServiceTitanIntakeView } from './components/ServiceTitanIntakeView';
+import { PodiumIntakeView } from './components/ServiceTitanIntakeView';
 import { DispatchChatView } from './components/DispatchChatView';
 import { DrawerMode, JobDrawerModal } from './components/JobDrawerModal';
 import { StreetViewModal, StreetViewTarget } from './components/StreetViewModal';
@@ -856,10 +856,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     installs: 'Dispatch — Multi-Day Crew Schedule',
     estimates: 'Install Schedule & Deposits',
     sales: 'Sales CRM — Leads & Unsold Estimates',
-    plumbing: 'Plumbing — ServiceTitan Intake & Jobs',
+    plumbing: 'Plumbing — Podium Intake & Jobs',
     mass_save: 'Mass Save Discounts & Rebates',
     jasons_sales: "Jason's Sales",
-    intake: 'ServiceTitan Sold-Estimate Intake',
+    intake: 'Podium Sold-Estimate Intake',
     chat: 'HVAC Dispatch Assistant Chat',
     settings: 'Settings, Theme & Crew Roster',
   };
@@ -1210,6 +1210,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   workspace={workspace}
                   technicians={technicians}
                   installJobs={installJobs}
+                  salesLeads={salesLeads}
+                  plumbingLeads={plumbingLeads}
                   selectedDate={selectedDate}
                   onDateChange={setSelectedDate}
                   onPopulateSampleJobs={handlePopulateSampleJobs}
@@ -1237,6 +1239,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <InstallBoardView
                   technicians={technicians}
                   installJobs={installJobs}
+                  salesLeads={salesLeads}
+                  plumbingLeads={plumbingLeads}
                   onOpenNewInstall={(defaultDate) => setDrawerMode({ defaultDate })}
                   onOpenSoldEstimates={() => setActiveNav('estimates')}
                   onEditInstall={(job) => setDrawerMode({ job })}
@@ -1256,6 +1260,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <SoldEstimatesView
                   technicians={technicians}
                   installJobs={installJobs}
+                  salesLeads={salesLeads}
+                  plumbingLeads={plumbingLeads}
+                  onUpdateLead={handleUpdateLead}
+                  onUpdatePlumbingLead={handleUpdatePlumbingLead}
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onImportEstimateForJob={(job) => {
                     setIntakeTargetJobId(job.id);
@@ -1295,6 +1303,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <SalesCrmView
                   workspace={workspace}
                   salesLeads={salesLeads}
+                  installJobs={installJobs}
+                  plumbingLeads={plumbingLeads}
+                  onUpdateJob={async (jobId, updates) => {
+                    await updateInstallJob(SHARED_WORKSPACE_ID, jobId, updates);
+                  }}
+                  onUpdatePlumbingLead={handleUpdatePlumbingLead}
                   getIdToken={() => user.getIdToken()}
                   onCreateLead={async (data) => {
                     await createSalesLead(user.uid, data);
@@ -1313,6 +1327,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <PlumbingView
                   workspace={workspace}
                   plumbingLeads={plumbingLeads}
+                  salesLeads={salesLeads}
+                  installJobs={installJobs}
                   getIdToken={() => user.getIdToken()}
                   onCreateLead={handleCreatePlumbingLead}
                   onUpdateLead={handleUpdatePlumbingLead}
@@ -1347,7 +1363,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               )}
 
               {activeNav === 'intake' && (
-                <ServiceTitanIntakeView
+                <PodiumIntakeView
                   workspace={workspace}
                   installJobs={installJobs}
                   initialTargetJobId={intakeTargetJobId}

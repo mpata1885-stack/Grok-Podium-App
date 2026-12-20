@@ -56,7 +56,7 @@ interface ServiceTitanIntakeViewProps {
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024; // 6 MB
 
-const GEMINI_QUICK_PROMPT = `Extract these fields from this ServiceTitan sold estimate, one per line (leave blank if not listed):
+const GEMINI_QUICK_PROMPT = `Extract these fields from this Podium sold estimate, one per line (leave blank if not listed):
 Customer Name:
 Phone:
 Street Address:
@@ -103,7 +103,7 @@ interface AttachedBinaryFile {
   fromClipboard?: boolean;
 }
 
-export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
+export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
   workspace,
   installJobs,
   initialTargetJobId,
@@ -712,7 +712,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
       const trimmedUrl = opts.url.trim();
 
       if (trimmedUrl && !isSafeHttpsUrl(trimmedUrl)) {
-        setParseError('ServiceTitan link must be a valid https:// URL.');
+        setParseError('Podium link must be a valid https:// URL.');
         return;
       }
 
@@ -745,7 +745,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
 
       if (!trimmedText && !opts.file) {
         setParseError(
-          'Paste a summary from Gemini, paste directly from ServiceTitan (text or screenshot), or drop an Estimate PDF.'
+          'Paste a summary from Gemini, paste directly from Podium (text or screenshot), or drop an Estimate PDF.'
         );
         return;
       }
@@ -765,7 +765,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
       setParsing(true);
       try {
         const token = await getIdToken();
-        const res = await fetch('/api/servicetitan/parse', {
+        const res = await fetch('/api/podium/parse', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -798,7 +798,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
         const isHighDemand = /\b503\b|UNAVAILABLE|high demand|overloaded/i.test(rawMessage);
         setParseError(
           isHighDemand
-            ? 'AI image/PDF extraction is temporarily busy due to high demand. Paste text from ServiceTitan or Gemini for instant local parsing (no AI needed), or click Fill Out Manually.'
+            ? 'AI image/PDF extraction is temporarily busy due to high demand. Paste text from Podium or Gemini for instant local parsing (no AI needed), or click Fill Out Manually.'
             : rawMessage
         );
       } finally {
@@ -857,7 +857,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
         lower.endsWith('.webp');
 
       if (!isSupported) {
-        setParseError('Supported files: ServiceTitan Estimate PDF or PNG/JPG/WEBP screenshots.');
+        setParseError('Supported files: Podium Estimate PDF or PNG/JPG/WEBP screenshots.');
         return;
       }
 
@@ -932,7 +932,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
       event.preventDefault();
       triggerPasteFlash();
 
-      // If it's strictly a single HTTPS URL, slot it into the ServiceTitan Link input
+      // If it's strictly a single HTTPS URL, slot it into the Podium Link input
       if (!pastedText.includes('\n') && isSafeHttpsUrl(pastedText)) {
         setServiceTitanUrlInput(pastedText);
         return;
@@ -1005,7 +1005,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
     }
     const cleanUrl = serviceTitanUrl.trim();
     if (cleanUrl && !isSafeHttpsUrl(cleanUrl)) {
-      reportReviewError('ServiceTitan link must start with https://');
+      reportReviewError('Podium link must start with https://');
       return;
     }
 
@@ -1505,7 +1505,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
               </div>
               <div>
                 <label htmlFor="review-st-url" className="block text-xs font-semibold text-slate-700 mb-1">
-                  ServiceTitan Link (Optional)
+                  Podium Link (Optional)
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -1521,7 +1521,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                         if (found) setEstimateNumber(found);
                       }
                     }}
-                    placeholder="https://go.servicetitan.com/..."
+                    placeholder="https://app.podium.com/..."
                     className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                   {isSafeHttpsUrl(serviceTitanUrl) && (
@@ -1529,7 +1529,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                       href={serviceTitanUrl.trim()}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Open in ServiceTitan"
+                      title="Open in Podium"
                       className="p-2 text-blue-700 hover:bg-blue-50 border border-slate-300 rounded-md shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -1985,7 +1985,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
           {/* Concise Workflow Strip (Flat, no nested cards) */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs text-slate-600">
             <span>
-              <strong>Fastest (Zero Wait):</strong> Click <strong>Copy Prompt for Gemini</strong> and paste Gemini&apos;s labeled reply here for instant parsing. You can also paste raw ServiceTitan text, press <span className="font-mono text-slate-800">Ctrl+V</span> with a screenshot, or drop an Estimate PDF.
+              <strong>Fastest (Zero Wait):</strong> Click <strong>Copy Prompt for Gemini</strong> and paste Gemini&apos;s labeled reply here for instant parsing. You can also paste raw Podium text, press <span className="font-mono text-slate-800">Ctrl+V</span> with a screenshot, or drop an Estimate PDF.
             </span>
           </div>
 
@@ -2047,10 +2047,10 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                         href={activeTargetJob.serviceTitanUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={`Open ${activeTargetJob.customerName} in ServiceTitan`}
+                        title={`Open ${activeTargetJob.customerName} in Podium`}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md whitespace-nowrap transition-colors"
                       >
-                        <span>ServiceTitan</span>
+                        <span>Podium</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
@@ -2065,7 +2065,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                 htmlFor="st-universal-text"
                 className="text-xs font-semibold text-slate-700"
               >
-                Pasted Notes from Gemini or Copied ServiceTitan Estimate Text
+                Pasted Notes from Gemini or Copied Podium Estimate Text
               </label>
               <span className="text-[11px] text-slate-500">
                 Extracts Name · Street Address · Amount ($) · Accepted Equipment · Salesperson
@@ -2162,7 +2162,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                       <Upload className="w-4 h-4" />
                     </div>
                     <span>
-                      Press <strong className="font-mono text-slate-800">Ctrl+V</strong> to paste a ServiceTitan screenshot, or drag &amp; drop an Estimate PDF
+                      Press <strong className="font-mono text-slate-800">Ctrl+V</strong> to paste a Podium screenshot, or drag &amp; drop an Estimate PDF
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -2180,7 +2180,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
             </div>
           </div>
 
-          {/* Optional ServiceTitan Link */}
+          {/* Optional Podium Link */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <label
@@ -2188,7 +2188,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
               >
                 <Link2 className="w-3.5 h-3.5 text-slate-400" />
-                <span>ServiceTitan Estimate Link (Optional — saves a 1-click shortcut on the job)</span>
+                <span>Podium Estimate Link (Optional — saves a 1-click shortcut on the job)</span>
               </label>
               {detectedLinkEstimateNum && (
                 <span className="text-[11px] font-mono text-blue-700 font-semibold">
@@ -2202,7 +2202,7 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
               maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
               value={serviceTitanUrlInput}
               onChange={(e) => setServiceTitanUrlInput(e.target.value)}
-              placeholder="https://go.servicetitan.com/#/Estimate/48219"
+              placeholder="https://app.podium.com/..."
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
           </div>
@@ -2248,3 +2248,6 @@ export const ServiceTitanIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
     </div>
   );
 };
+
+/** @deprecated Use PodiumIntakeView. */
+export const ServiceTitanIntakeView = PodiumIntakeView;

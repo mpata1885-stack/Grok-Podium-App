@@ -66,6 +66,16 @@ const ESTIMATE_PAGE_LINK_LABELS = new Set([
   'servicetitan page url',
   'servicetitan estimate page link',
   'servicetitan estimate page url',
+  'podium link',
+  'podium url',
+  'podium estimate link',
+  'podium estimate url',
+  'podium page link',
+  'podium page url',
+  'podium estimate page link',
+  'podium estimate page url',
+  'podium customer link',
+  'podium customer url',
   'customer link',
   'customer url',
   'customer page link',
@@ -83,14 +93,14 @@ const ESTIMATE_PAGE_LINK_LABELS = new Set([
 function extractFirstUrlFromValue(raw: string): string {
   if (!raw) return '';
   // Prefer markdown link target: [text](url)
-  const mdMatch = raw.match(/\[[^\]]*\]\((https?:\/\/[^\s)<>"]+|(?:go|app)\.servicetitan\.com\/[^\s)<>"]+)\)/i);
+  const mdMatch = raw.match(/\[[^\]]*\]\((https?:\/\/[^\s)<>"]+|(?:go|app)\.(?:servicetitan|podium)\.com\/[^\s)<>"]+)\)/i);
   if (mdMatch) {
     const safe = normalizeHttpsUrl(mdMatch[1]);
     if (safe) return safe;
   }
-  // Match full http(s):// URL or bare ServiceTitan domain URL
+  // Match full http(s):// URL or bare Podium domain URL
   const urlMatch = raw.match(
-    /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s\])<>"]+)/i
+    /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s\])<>"]+)/i
   );
   if (urlMatch) {
     const safe = normalizeHttpsUrl(urlMatch[0]);
@@ -103,7 +113,7 @@ export function extractUrlsFromText(text: string): string[] {
   if (!text) return [];
   const matches =
     text.match(
-      /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s\])<>"]+)/gi
+      /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s\])<>"]+)/gi
     ) || [];
   const seen = new Set<string>();
   const results: string[] = [];
@@ -127,8 +137,8 @@ function normalizeLabelLine(rawLine: string): string {
 }
 
 /**
- * Finds the best ServiceTitan Estimate Page URL from pasted text (labeled lines,
- * next-line values, ServiceTitan page links, or fallback estimate links).
+ * Finds the best Podium Estimate Page URL from pasted text (labeled lines,
+ * next-line values, Podium page links, or fallback estimate links).
  */
 export function extractBestEstimatePageUrl(
   rawText: string,
@@ -158,9 +168,9 @@ export function extractBestEstimatePageUrl(
     }
   }
 
-  // 2. Look for ServiceTitan URLs anywhere in the pasted text
+  // 2. Look for Podium URLs anywhere in the pasted text
   const allUrls = extractUrlsFromText(rawText);
-  const stUrls = allUrls.filter((u) => /servicetitan\.com/i.test(u));
+  const stUrls = allUrls.filter((u) => /(?:servicetitan|podium)\.com/i.test(u));
   if (stUrls.length > 0) {
     const pageLevel = stUrls.find(
       (u) =>
@@ -203,8 +213,8 @@ function normalizeServiceTitanHref(rawHref: string): string {
 }
 
 /**
- * Converts pasted HTML (e.g. copied directly from ServiceTitan estimates table or Gemini)
- * into plain text while preserving every https:// (and ServiceTitan hash) anchor href
+ * Converts pasted HTML (e.g. copied directly from Podium estimates table or Gemini)
+ * into plain text while preserving every https:// (and Podium hash) anchor href
  * inline as [https://...] so AI & local parsers recover links automatically.
  */
 export function extractTextWithLinksFromHtml(html: string): string {
@@ -312,7 +322,7 @@ function parseEstimateLine(line: string, idx: number): SalesLeadEstimate | null 
   // Extract markdown link [label](url) first if present
   let serviceTitanUrl = '';
   const mdLinkMatch = working.match(
-    /\[([^\]]*)\]\((https?:\/\/[^\s)<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s)<>"]+)\)/i
+    /\[([^\]]*)\]\((https?:\/\/[^\s)<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s)<>"]+)\)/i
   );
   if (mdLinkMatch) {
     serviceTitanUrl = normalizeHttpsUrl(mdLinkMatch[2]);
@@ -320,7 +330,7 @@ function parseEstimateLine(line: string, idx: number): SalesLeadEstimate | null 
   } else {
     // Extract any http(s):// or bare servicetitan.com URL (either inside [...] or standalone)
     const urlMatch = working.match(
-      /\[?(https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s\])<>"]+)\]?/i
+      /\[?(https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s\])<>"]+)\]?/i
     );
     if (urlMatch) {
       serviceTitanUrl = normalizeHttpsUrl(urlMatch[1]);

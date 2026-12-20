@@ -125,7 +125,7 @@ function stripHtmlToPlainText(input: string): string {
   return input
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    // Preserve markdown/plain angle-bracket autolinks like <https://go.servicetitan.com/...>
+    // Preserve markdown/plain angle-bracket autolinks like <https://app.podium.com/...>
     .replace(/<(https?:\/\/[^>\s]+)>/gi, ' $1 ')
     // Preserve href URLs on anchor tags before stripping HTML tags
     .replace(/<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '$2 [$1]')
@@ -168,7 +168,7 @@ function sanitizeHttpsUrl(rawUrl: string | undefined): string {
 function extractFallbackEstimatePageUrl(text: string, estimateUrls: string[]): string {
   const matches =
     text.match(
-      /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*servicetitan\.com\/[^\s\])<>"]+)/gi
+      /(?:https?:\/\/[^\s\])<>"]+|(?:[a-z0-9-]+\.)*(?:servicetitan|podium)\.com\/[^\s\])<>"]+)/gi
     ) || [];
   const validUrls: string[] = [];
   for (const m of matches) {
@@ -177,7 +177,7 @@ function extractFallbackEstimatePageUrl(text: string, estimateUrls: string[]): s
       validUrls.push(safe);
     }
   }
-  const stUrls = validUrls.filter((u) => /servicetitan\.com/i.test(u));
+  const stUrls = validUrls.filter((u) => /(?:servicetitan|podium)\.com/i.test(u));
   if (stUrls.length > 0) {
     const pageLevel = stUrls.find(
       (u) =>
@@ -362,10 +362,10 @@ async function parseServiceTitanEstimate(params: {
 
   const systemInstruction = `You are an HVAC dispatch intake parser for a residential and light commercial heating, ductwork, and plumbing/gas company.
 Extract sold-estimate job details from whichever input the dispatcher provides:
-1. A conversational Q&A summary or bullet list gathered by Gemini from ServiceTitan, OR
-2. Raw copied text from a ServiceTitan estimate screen (Ctrl+A / Ctrl+C), OR
-3. A clipboard screenshot of a ServiceTitan sold estimate, OR
-4. A ServiceTitan Estimate PDF.
+1. A conversational Q&A summary or bullet list gathered by Gemini from Podium, OR
+2. Raw copied text from a Podium estimate screen (Ctrl+A / Ctrl+C), OR
+3. A clipboard screenshot of a Podium sold estimate, OR
+4. A Podium Estimate PDF.
 
 Return strictly valid JSON matching the schema.
 
@@ -376,7 +376,7 @@ Rules:
 - saleAmount: Total sold/accepted dollar amount as a plain number (e.g. 14250.50). Prefer the final Total / Grand Total / Accepted Amount over individual line-item subtotals. Return 0 if unknown.
 - acceptedEquipment: A clean, concise list of the exact HVAC equipment, model numbers, tonnage/BTU ratings, furnaces, boilers, coils, air handlers, water heaters, thermostats, ductwork, or gas piping items accepted on this sold estimate (separated by "; " or ", ", max 500 chars). Exclude declined/unselected options if the text shows multiple options. If only an estimate title is present, summarize the accepted equipment from it.
 - soldBy: Salesperson, comfort advisor, estimator, or technician who sold the estimate. If the name matches one of the shop reps ("Jason", "Office", "Matt", "Chris", "Paul", "Dave"), return that exact short name; otherwise return the name as written or empty string if absent.
-- estimateNumber: ServiceTitan estimate # (digits/code without leading #). Empty string if absent.
+- estimateNumber: Podium estimate # (digits/code without leading #). Empty string if absent.
 - soldDate: Sold/accepted date in YYYY-MM-DD format if present, else empty string.
 - depositDate: Date deposit was paid in YYYY-MM-DD format ONLY if explicitly stated, else empty string.
 - depositAmount: Deposit payment dollar amount as a plain number ONLY if explicitly stated, else 0.
@@ -412,8 +412,8 @@ Rules:
   }
 
   const textContext = [
-    safeUrl ? `ServiceTitan URL: ${safeUrl}` : '',
-    cleanedBody ? `Pasted Notes / ServiceTitan Estimate Content:\n${cleanedBody}` : '',
+    safeUrl ? `Podium URL: ${safeUrl}` : '',
+    cleanedBody ? `Pasted Notes / Podium Estimate Content:\n${cleanedBody}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -421,7 +421,7 @@ Rules:
   promptParts.push({
     text:
       textContext ||
-      'Extract Customer Name, full job site street address, total sold dollar amount, exact accepted equipment/models, salesperson (Sold By), estimate #, sold date, and any deposit/financing details from the attached ServiceTitan estimate.',
+      'Extract Customer Name, full job site street address, total sold dollar amount, exact accepted equipment/models, salesperson (Sold By), estimate #, sold date, and any deposit/financing details from the attached Podium estimate.',
   });
 
   const responseSchema = {
@@ -430,8 +430,8 @@ Rules:
       customerName: { type: Type.STRING, description: 'Customer or account name' },
       customerPhone: { type: Type.STRING, description: 'Phone number if present, else empty string' },
       address: { type: Type.STRING, description: 'Full job site street address if present, else empty string' },
-      estimateTitle: { type: Type.STRING, description: 'ServiceTitan estimate title or summary' },
-      estimateNumber: { type: Type.STRING, description: 'ServiceTitan estimate number without #' },
+      estimateTitle: { type: Type.STRING, description: 'Podium estimate title or summary' },
+      estimateNumber: { type: Type.STRING, description: 'Podium estimate number without #' },
       soldBy: { type: Type.STRING, description: 'Salesperson, comfort advisor, or tech who sold the estimate' },
       soldDate: { type: Type.STRING, description: 'Sold date in YYYY-MM-DD format if present' },
       saleAmount: { type: Type.NUMBER, description: 'Total sold estimate dollar amount' },
@@ -654,10 +654,10 @@ async function parseServiceTitanLead(params: {
 
   const systemInstruction = `You are an HVAC sales CRM intake parser for Monomoy Mechanical, a residential and light commercial HVAC company.
 Extract sales lead details and ALL unsold / open estimates from whichever input the user provides:
-1. A structured summary or bullet list gathered from ServiceTitan, OR
-2. Raw copied text (possibly with inline [https://...] links extracted from ServiceTitan HTML), OR
-3. A clipboard screenshot of a ServiceTitan customer, job, or estimates screen, OR
-4. A ServiceTitan Estimate PDF.
+1. A structured summary or bullet list gathered from Podium, OR
+2. Raw copied text (possibly with inline [https://...] links extracted from Podium HTML), OR
+3. A clipboard screenshot of a Podium customer, job, or estimates screen, OR
+4. A Podium Estimate PDF.
 
 Return strictly valid JSON matching the schema.
 
@@ -666,14 +666,14 @@ Rules:
 - createdDate: Date the lead or estimate was created in YYYY-MM-DD format if present, otherwise empty string "".
 - address: Full street address including city, state, and ZIP if present (prefer Service Location over Billing Address). Empty string if absent; NEVER invent an address.
 - customerPhone: Customer phone number if present, otherwise empty string "".
-- estimatePageUrl: Main ServiceTitan URL for the customer/job estimates page (https://...) if provided or found in text, otherwise empty string "".
+- estimatePageUrl: Main Podium URL for the customer/job estimates page (https://...) if provided or found in text, otherwise empty string "".
 - salesRep: Salesperson, comfort advisor, or estimator name if present. If it matches one of the shop reps ("Jason", "Office", "Matt", "Chris", "Paul", "Dave"), return that exact short name; otherwise return as written or empty string "".
 - notes: Concise sales follow-up notes, customer preferences, equipment interest, or objections if mentioned (max 2000 chars). Do not just dump raw UI chrome.
 - estimates: Extract EVERY estimate / proposal option shown for this lead (up to 25 items). For each estimate:
   - title: Concise estimate name/title (e.g. "Option 1 - Carrier 96% Gas Furnace + AC", "Boiler Replacement", etc., max 160 chars). If no title is given, summarize the equipment or use "Estimate #<number>".
   - amount: Total dollar amount for that estimate as a plain number (e.g. 14250.50). Return 0 if unknown.
-  - estimateNumber: ServiceTitan estimate # (digits/code without leading #) if shown, else empty string "".
-  - serviceTitanUrl: Direct https:// ServiceTitan URL for that specific estimate if present in the input (for example inside [https://...]), else empty string "". NEVER invent a URL.
+  - estimateNumber: Podium estimate # (digits/code without leading #) if shown, else empty string "".
+  - serviceTitanUrl: Direct https:// Podium URL for that specific estimate if present in the input (for example inside [https://...]), else empty string "". NEVER invent a URL.
 - hasMassSaveRebate: true if any estimate, line item, discount, or note mentions Mass Save / MassSave rebate, discount, or incentive, otherwise false.
 - massSaveRebateAmount: ALWAYS return 0 if any estimate title or line mentions Mass Save (the dollar figure on an estimate line is the estimate total price, NOT the rebate amount). Never copy an estimate's total price into massSaveRebateAmount. Only return a positive dollar amount if a separate explicit Mass Save rebate/discount figure is stated independently of estimate prices; otherwise return 0.`;
 
@@ -689,8 +689,8 @@ Rules:
   }
 
   const textContext = [
-    safePageUrl ? `ServiceTitan Estimate Page URL: ${safePageUrl}` : '',
-    cleanedBody ? `Pasted Lead / ServiceTitan Estimates Content:\n${cleanedBody}` : '',
+    safePageUrl ? `Podium Estimate Page URL: ${safePageUrl}` : '',
+    cleanedBody ? `Pasted Lead / Podium Estimates Content:\n${cleanedBody}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -698,7 +698,7 @@ Rules:
   promptParts.push({
     text:
       textContext ||
-      'Extract Customer Name, Created Date, Address, Phone Number, Estimate Page URL, Notes, and ALL estimates (each with Title, Amount, Estimate #, and ServiceTitan URL if visible) from the attached ServiceTitan lead/estimates view.',
+      'Extract Customer Name, Created Date, Address, Phone Number, Estimate Page URL, Notes, and ALL estimates (each with Title, Amount, Estimate #, and Podium URL if visible) from the attached Podium lead/estimates view.',
   });
 
   const responseSchema = {
@@ -708,7 +708,7 @@ Rules:
       createdDate: { type: Type.STRING, description: 'Created date in YYYY-MM-DD format if present, else empty string' },
       address: { type: Type.STRING, description: 'Full street address if present, else empty string' },
       customerPhone: { type: Type.STRING, description: 'Customer phone number if present, else empty string' },
-      estimatePageUrl: { type: Type.STRING, description: 'Main ServiceTitan estimates page URL (https://...) if present, else empty string' },
+      estimatePageUrl: { type: Type.STRING, description: 'Main Podium estimates page URL (https://...) if present, else empty string' },
       salesRep: { type: Type.STRING, description: 'Salesperson / estimator name if present, else empty string' },
       notes: { type: Type.STRING, description: 'Concise sales notes and follow-up context' },
       estimates: {
@@ -720,7 +720,7 @@ Rules:
             title: { type: Type.STRING, description: 'Estimate title or option summary' },
             amount: { type: Type.NUMBER, description: 'Estimate total dollar amount as plain number' },
             estimateNumber: { type: Type.STRING, description: 'Estimate number without # if present' },
-            serviceTitanUrl: { type: Type.STRING, description: 'Direct https:// ServiceTitan URL for this estimate if present, else empty string' },
+            serviceTitanUrl: { type: Type.STRING, description: 'Direct https:// Podium URL for this estimate if present, else empty string' },
           },
           required: ['title', 'amount', 'serviceTitanUrl'],
         },
@@ -917,10 +917,10 @@ async function parseServiceTitanPlumbing(params: {
 
   const systemInstruction = `You are a plumbing intake parser for Monomoy Mechanical, a Cape Cod HVAC and plumbing company.
 Extract plumbing customer and job request details from whichever input the user provides:
-1. A structured summary or bullet list gathered from ServiceTitan, OR
-2. Raw copied text from a ServiceTitan customer or job page (possibly with inline [https://...] links extracted from HTML), OR
-3. A clipboard screenshot of a ServiceTitan customer or job screen, OR
-4. A ServiceTitan PDF.
+1. A structured summary or bullet list gathered from Podium, OR
+2. Raw copied text from a Podium customer or job page (possibly with inline [https://...] links extracted from HTML), OR
+3. A clipboard screenshot of a Podium customer or job screen, OR
+4. A Podium PDF.
 
 Return strictly valid JSON matching the schema.
 
@@ -929,7 +929,7 @@ Rules:
 - customerEmail: Customer email address if present, otherwise empty string "".
 - customerPhone: Customer telephone number if present, otherwise empty string "".
 - address: Full street address including city/town, state, and ZIP if present (prefer Service Location over Billing Address). Empty string if absent; NEVER invent an address.
-- serviceTitanUrl: Direct https:// ServiceTitan URL for the customer's page (e.g. /Customer/..., /Location/..., or /Job/...) if provided or found in text (for example inside [https://...]), else empty string "". NEVER invent a URL.
+- serviceTitanUrl: Direct https:// Podium URL for the customer's page (e.g. /Customer/..., /Location/..., or /Job/...) if provided or found in text (for example inside [https://...]), else empty string "". NEVER invent a URL.
 - jobSummary: Clear, concise summary of the plumbing work requested or reported issue (max 2000 chars). Do not dump raw browser UI chrome or navigation menus.
 - createdDate: Date the job/request was created in YYYY-MM-DD format if explicitly shown, otherwise empty string "".
 - neededByDate: Target date the customer needs the plumbing job done by in YYYY-MM-DD format if explicitly mentioned, otherwise empty string "".
@@ -947,8 +947,8 @@ Rules:
   }
 
   const textContext = [
-    safePageUrl ? `ServiceTitan Customer Page URL: ${safePageUrl}` : '',
-    cleanedBody ? `Pasted ServiceTitan Plumbing Info:\n${cleanedBody}` : '',
+    safePageUrl ? `Podium Customer Page URL: ${safePageUrl}` : '',
+    cleanedBody ? `Pasted Podium Plumbing Info:\n${cleanedBody}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -956,7 +956,7 @@ Rules:
   promptParts.push({
     text:
       textContext ||
-      'Extract Customer Name, Email, Address, Telephone Number, ServiceTitan Page Link, Job Summary, Needed By Date, Created Date, and Notes from the attached ServiceTitan plumbing screen or document.',
+      'Extract Customer Name, Email, Address, Telephone Number, Podium Page Link, Job Summary, Needed By Date, Created Date, and Notes from the attached Podium plumbing screen or document.',
   });
 
   const responseSchema = {
@@ -966,7 +966,7 @@ Rules:
       customerEmail: { type: Type.STRING, description: 'Customer email address if present, else empty string' },
       customerPhone: { type: Type.STRING, description: 'Customer telephone number if present, else empty string' },
       address: { type: Type.STRING, description: 'Full service street address including town/city, state, and ZIP if present' },
-      serviceTitanUrl: { type: Type.STRING, description: 'ServiceTitan customer/job page URL (https://...) if present, else empty string' },
+      serviceTitanUrl: { type: Type.STRING, description: 'Podium customer/job page URL (https://...) if present, else empty string' },
       jobSummary: { type: Type.STRING, description: 'Summary of the plumbing job or issue requested' },
       createdDate: { type: Type.STRING, description: 'Date added/created in YYYY-MM-DD format if shown, else empty string' },
       neededByDate: { type: Type.STRING, description: 'Date the customer needs the job by in YYYY-MM-DD format if mentioned, else empty string' },
@@ -1242,8 +1242,8 @@ async function startServer() {
   registerWorkspaceRoutes(app);
   registerPodiumRoutes(app);
 
-  // Parse pasted Gemini notes, ServiceTitan screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
-  app.post('/api/servicetitan/parse', requireAppIdentity, async (req, res) => {
+  // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
+  app.post(['/api/servicetitan/parse', '/api/podium/parse'], requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1266,7 +1266,7 @@ async function startServer() {
 
       if (!rawText.trim() && !fileBase64.trim()) {
         res.status(400).json({
-          error: 'Paste notes from Gemini or ServiceTitan, paste a screenshot, or drop an Estimate PDF first.',
+          error: 'Paste notes from Gemini or Podium, paste a screenshot, or drop an Estimate PDF first.',
         });
         return;
       }
@@ -1274,7 +1274,7 @@ async function startServer() {
       if (fileBase64) {
         if (!ALLOWED_MIME_TYPES.has(fileMimeType)) {
           res.status(400).json({
-            error: 'Unsupported file type. Use a ServiceTitan Estimate PDF or PNG/JPG/WEBP screenshot.',
+            error: 'Unsupported file type. Use a Podium Estimate PDF or PNG/JPG/WEBP screenshot.',
           });
           return;
         }
@@ -1306,13 +1306,13 @@ async function startServer() {
         return;
       }
       const classified = classifyGeminiError(err);
-      console.error('Parse ServiceTitan error:', err instanceof Error ? err.message : err);
+      console.error('Parse Podium error:', err instanceof Error ? err.message : err);
       res.status(classified.status).json({ error: classified.friendlyMessage });
     }
   });
 
-  // Parse Sales Lead & Unsold Estimates from ServiceTitan text, screenshot, or PDF (Authenticated)
-  app.post('/api/servicetitan/parse-lead', requireAppIdentity, async (req, res) => {
+  // Parse Sales Lead & Unsold Estimates from Podium text, screenshot, or PDF (Authenticated)
+  app.post(['/api/servicetitan/parse-lead', '/api/podium/parse-lead'], requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1330,7 +1330,7 @@ async function startServer() {
 
       if (!rawText.trim() && !fileBase64.trim()) {
         res.status(400).json({
-          error: 'Paste lead details from ServiceTitan, paste a screenshot, or drop a PDF/image first.',
+          error: 'Paste lead details from Podium, paste a screenshot, or drop a PDF/image first.',
         });
         return;
       }
@@ -1370,13 +1370,13 @@ async function startServer() {
         return;
       }
       const classified = classifyGeminiError(err);
-      console.error('Parse ServiceTitan lead error:', err instanceof Error ? err.message : err);
+      console.error('Parse Podium lead error:', err instanceof Error ? err.message : err);
       res.status(classified.status).json({ error: classified.friendlyMessage });
     }
   });
 
-  // Parse Plumbing Customer & Job Info from ServiceTitan text, screenshot, or PDF (Authenticated)
-  app.post('/api/servicetitan/parse-plumbing', requireAppIdentity, async (req, res) => {
+  // Parse Plumbing Customer & Job Info from Podium text, screenshot, or PDF (Authenticated)
+  app.post(['/api/servicetitan/parse-plumbing', '/api/podium/parse-plumbing'], requireAppIdentity, async (req, res) => {
     try {
       const body = (req.body || {}) as {
         rawText?: unknown;
@@ -1394,7 +1394,7 @@ async function startServer() {
 
       if (!rawText.trim() && !fileBase64.trim()) {
         res.status(400).json({
-          error: 'Paste plumbing details from ServiceTitan, paste a screenshot, or drop a PDF/image first.',
+          error: 'Paste plumbing details from Podium, paste a screenshot, or drop a PDF/image first.',
         });
         return;
       }
@@ -1434,7 +1434,7 @@ async function startServer() {
         return;
       }
       const classified = classifyGeminiError(err);
-      console.error('Parse ServiceTitan plumbing error:', err instanceof Error ? err.message : err);
+      console.error('Parse Podium plumbing error:', err instanceof Error ? err.message : err);
       res.status(classified.status).json({ error: classified.friendlyMessage });
     }
   });

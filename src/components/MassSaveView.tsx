@@ -11,8 +11,10 @@ import {
 } from 'lucide-react';
 import { InstallJob } from '../types/hvac';
 import { formatShortDate, hasEstimateDeposit } from '../utils/scheduling';
-import { normalizeHttpsUrl } from '../utils/leadParser';
+import { resolvePodiumUrl } from '../utils/podium';
+import { buildCustomerDirectory } from '../utils/customerDirectory';
 import { jobHasMassSaveDiscount } from '../utils/massSave';
+import { PageCustomerLookup } from './PageCustomerLookup';
 import { StreetViewTarget } from './StreetViewModal';
 import { PhotoModalTarget } from './LeadPhotosModal';
 import { CopyNameButton } from './CopyNameButton';
@@ -120,6 +122,10 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
   onOpenPhotos,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory({ installJobs }),
+    [installJobs]
+  );
   const [filter, setFilter] = useState<MassSaveFilter>('all');
   const [sortMode, setSortMode] = useState<MassSaveSort>('date_desc');
 
@@ -154,7 +160,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
         salesRep: job.soldBy || '',
         summaryText: job.acceptedEquipment?.trim() || '',
         notes: job.notes || '',
-        serviceTitanUrl: normalizeHttpsUrl(job.serviceTitanUrl),
+        serviceTitanUrl: resolvePodiumUrl(job.podiumUrl, job.serviceTitanUrl),
         photoCount: job.photoCount || 0,
         job,
       });
@@ -231,14 +237,13 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
       {/* Toolbar: Search, Status Category Filter, and Sort */}
       <div className="bg-white border border-emerald-200/90 rounded-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search sold Mass Save estimates, addresses, equipment, rep..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+          <div className="flex-1 min-w-[220px]">
+            <PageCustomerLookup
+              directory={customerDirectory}
+              pageLabel="Mass Save"
+              query={searchQuery}
+              onQueryChange={setSearchQuery}
+              placeholder="Type a customer name to pull Mass Save details and Open Podium..."
             />
           </div>
 
@@ -421,19 +426,17 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
                       </button>
                     )}
 
-                    {item.serviceTitanUrl && (
-                      <a
-                        href={item.serviceTitanUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                        title="Open in ServiceTitan"
-                        className="p-1.5 text-blue-700 hover:bg-blue-50 border border-blue-200/70 rounded-md transition-colors"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
+                    <a
+                      href={item.serviceTitanUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      title="Open in Podium"
+                      className="p-1.5 text-blue-700 hover:bg-blue-50 border border-blue-200/70 rounded-md transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
 
                     <button
                       type="button"

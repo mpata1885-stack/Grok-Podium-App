@@ -111,7 +111,7 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
     const rawUrl = serviceTitanUrl.trim();
     const safeUrl = rawUrl ? normalizeHttpsUrl(rawUrl) : '';
     if (rawUrl && !safeUrl) {
-      setError('ServiceTitan page link must be a valid https:// URL.');
+      setError('Podium page link must be a valid https:// URL.');
       return;
     }
 
@@ -183,7 +183,7 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                Open ST
+                Open Podium
               </a>
             )}
             <button
@@ -329,17 +329,17 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
             />
           </div>
 
-          {/* ServiceTitan Link */}
+          {/* Podium Link */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              ServiceTitan Customer Page Link
+              Podium Customer Page Link
             </label>
             <input
               type="url"
               maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
               value={serviceTitanUrl}
               onChange={(e) => setServiceTitanUrl(e.target.value)}
-              placeholder="https://go.servicetitan.com/#/Customer/..."
+              placeholder="https://app.podium.com/..."
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
           </div>

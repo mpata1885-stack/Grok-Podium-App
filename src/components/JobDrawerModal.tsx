@@ -411,7 +411,7 @@ export const JobDrawerModal: React.FC<JobDrawerModalProps> = ({
           validHttps = false;
         }
         if (!validHttps) {
-          reportFormError('ServiceTitan link must be a valid https:// URL.');
+          reportFormError('Podium link must be a valid https:// URL.');
           setSaving(false);
           return;
         }
@@ -1247,11 +1247,11 @@ export const JobDrawerModal: React.FC<JobDrawerModalProps> = ({
               </div>
             </div>
 
-            {/* Optional ServiceTitan Estimate Metadata */}
+            {/* Optional Podium Estimate Metadata */}
             <div className="pt-3 border-t border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700">
-                  ServiceTitan Sold Estimate Reference (Optional)
+                  Podium Sold Estimate Reference (Optional)
                 </span>
                 {isSafeHttpsUrl(serviceTitanUrl) && (
                   <a
@@ -1260,7 +1260,7 @@ export const JobDrawerModal: React.FC<JobDrawerModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
                   >
-                    <span>Open in ServiceTitan</span>
+                    <span>Open in Podium</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
@@ -1310,7 +1310,7 @@ export const JobDrawerModal: React.FC<JobDrawerModalProps> = ({
               </div>
               <div>
                 <label htmlFor="drawer-st-url" className="block text-[11px] font-medium text-slate-600 mb-1">
-                  ServiceTitan Estimate Link
+                  Podium Estimate Link
                 </label>
                 <input
                   id="drawer-st-url"
@@ -1318,7 +1318,7 @@ export const JobDrawerModal: React.FC<JobDrawerModalProps> = ({
                   maxLength={VALIDATION_LIMITS.serviceTitanUrlMax}
                   value={serviceTitanUrl}
                   onChange={(e) => setServiceTitanUrl(e.target.value)}
-                  placeholder="https://go.servicetitan.com/#/Estimate/..."
+                  placeholder="https://app.podium.com/..."
                   className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                 />
               </div>

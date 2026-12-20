@@ -395,13 +395,13 @@ function buildDraftFromFields(
 }
 
 /**
- * Deterministic instant parser for text pasted from Gemini or ServiceTitan.
+ * Deterministic instant parser for text pasted from Gemini or Podium.
  * Supports:
  *  1. Labeled lines (`Customer Name: ...`, `- **Address:** ...`)
  *  2. Markdown tables (`| Customer Name | John Smith |`)
- *  3. Tab-separated spreadsheet/ServiceTitan rows (`Customer Name\tJohn Smith`)
- *  4. Two-line ServiceTitan UI pairs (`Service Location\n412 Main St, Hyannis, MA 02601`)
- *  5. Free-form / raw ServiceTitan text containing recognizable MA/Cape Cod address,
+ *  3. Tab-separated spreadsheet/Podium rows (`Customer Name\tJohn Smith`)
+ *  4. Two-line Podium UI pairs (`Service Location\n412 Main St, Hyannis, MA 02601`)
+ *  5. Free-form / raw Podium text containing recognizable MA/Cape Cod address,
  *     dollar totals, equipment models, phone numbers, or shop sales reps.
  *
  * Returns null only if the text contains almost no recognizable estimate fields.
@@ -488,7 +488,7 @@ export function tryParseStructuredEstimateText(
       }
     }
 
-    // 4. Two-line ServiceTitan UI format: Label alone on one line, value on the next line
+    // 4. Two-line Podium UI format: Label alone on one line, value on the next line
     const standaloneKey = normalizeLabelKey(stripped);
     if (standaloneKey && i + 1 < lines.length) {
       const nextLine = lines[i + 1].trim();
@@ -516,7 +516,7 @@ export function tryParseStructuredEstimateText(
     }
   }
 
-  // Fallback pattern-fill for any missing fields from raw pasted text (ServiceTitan screen copy / casual notes)
+  // Fallback pattern-fill for any missing fields from raw pasted text (Podium screen copy / casual notes)
   if (!fields.address) {
     const maAddressMatch =
       normalized.match(
@@ -602,7 +602,7 @@ export function tryParseStructuredEstimateText(
     }
   }
 
-  // If Customer Name is still missing on raw ServiceTitan copy, try the first short clean line that looks like a person/account name
+  // If Customer Name is still missing on raw Podium copy, try the first short clean line that looks like a person/account name
   if (!fields.customerName) {
     const firstNonEmpty = lines
       .map((l) => l.replace(/^[-*•]+\s*/, '').replace(/\*\*/g, '').trim())
