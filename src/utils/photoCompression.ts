@@ -9,7 +9,7 @@ export interface CompressedPhotoResult {
   sizeBytes: number;
 }
 
-const TARGET_MAX_DATA_URL_LEN = 540_000; // Comfortably inside Firestore's per-document limit
+const TARGET_MAX_DATA_URL_LEN = 540_000; // Keep compressed photos small enough for fast local persistence
 
 export function isPdfFile(file: File): boolean {
   return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
@@ -109,8 +109,8 @@ function renderToCanvasDataUrl(
 
 /**
  * Compresses any uploaded photo (including large mobile camera images) client-side
- * so it uploads fast, looks crisp on desktop & mobile, and stays safely under
- * Firestore's per-document size limit.
+ * so it uploads fast, looks crisp on desktop & mobile, and stays compact for
+ * the app's independent server-side store.
  */
 export async function compressPhotoFile(file: File): Promise<CompressedPhotoResult> {
   if (!isImageFile(file)) {
@@ -156,7 +156,7 @@ export async function compressPhotoFile(file: File): Promise<CompressedPhotoResu
 
 /**
  * Prepares either a picture (compressed to JPEG) or a PDF document (up to 10 MB)
- * for storage in Firestore.
+ * for storage on the DispatchFlow server.
  */
 export async function prepareAttachmentFile(
   file: File,
