@@ -57,7 +57,7 @@ import {
   syncPodiumProducts,
   upsertLeadFromPodium,
 } from './podium.ts';
-import { localLeadRecencyMs, PODIUM_CONTACT_SYNC_LIMIT } from './podiumContactSync.ts';
+import { localLeadRecencyMs, podiumRecordRecencyMs, PODIUM_CONTACT_SYNC_LIMIT } from './podiumContactSync.ts';
 import {
   buildEstimateEmailHtml,
   defaultEstimateEmailSubject,
@@ -514,8 +514,8 @@ function customerMatchesQuery(hit: CustomerSearchHit, query: string): boolean {
   return Boolean(digits && phoneDigits(hit.customerPhone).includes(digits));
 }
 
-function newestEstimateCustomers(limit = PODIUM_CONTACT_SYNC_LIMIT): Array<CustomerSearchHit & { recencyMs?: number }> {
-  return sortCustomerHitsNewestFirst(mergeCustomerHits(collectCustomerHits())).slice(0, Math.max(0, limit));
+function mergedEstimateCustomersNewestFirst(): Array<CustomerSearchHit & { recencyMs?: number }> {
+  return sortCustomerHitsNewestFirst(mergeCustomerHits(collectCustomerHits()));
 }
 
 function mappedLiveContactToHit(contact: Record<string, unknown>, leadId: string): CustomerSearchHit | null {
@@ -539,8 +539,11 @@ export async function searchCustomers(
   limit = PODIUM_CONTACT_SYNC_LIMIT
 ): Promise<CustomerSearchHit[]> {
   const q = query.trim().toLowerCase();
-  const newest = newestEstimateCustomers(PODIUM_CONTACT_SYNC_LIMIT).filter((hit) => customerMatchesQuery(hit, q));
-  const results: Array<CustomerSearchHit & { recencyMs?: number }> = [...newest];
+  const merged = mergedEstimateCustomersNewestFirst();
+  const matched = q
+    ? merged.filter((hit) => customerMatchesQuery(hit, q))
+    : merged.slice(0, PODIUM_CONTACT_SYNC_LIMIT);
+  const results: Array<CustomerSearchHit & { recencyMs?: number }> = [...matched];
 
   if (query.trim() && podiumQueryLooksLikeIdentifier(query)) {
     try {
@@ -559,6 +562,7 @@ export async function searchCustomers(
           email: mapped.email || mappedEmail,
           address: mapped.address || mappedAddress,
           note: 'Discovered via live Podium identifier lookup.',
+          podiumRecencyMs: podiumRecordRecencyMs(live),
         });
         const liveHit = mappedLiveContactToHit(live, upserted.leadId);
         if (liveHit) {
