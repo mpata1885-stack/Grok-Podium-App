@@ -147,7 +147,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              Connect Podium OAuth 2, register webhooks, sync contacts, and refresh the HVAC Pricebook.
+              Connect Podium OAuth 2, register webhooks, sync the 50 most recent contacts, and refresh the HVAC Pricebook.
             </p>
           </div>
           {variant === 'modal' ? (
@@ -199,7 +199,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                           void syncPodiumNow()
                             .then((result) => {
                               onToast(
-                                `Podium sync complete: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`
+                                `Podium sync complete for the 50 most recent contacts: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`
                               );
                               return loadStatus();
                             })
@@ -209,9 +209,10 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                             .finally(() => setBusy(null));
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+                        title="Sync the 50 most recent Podium contacts"
                       >
                         {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                        Sync Contacts
+                        Sync 50 recent
                       </button>
                       <button
                         type="button"
@@ -337,9 +338,10 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Last contact sync</div>
                   <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
+                  <div className="mt-1 text-[11px] text-slate-500">Adds and updates the 50 most recent Podium contacts.</div>
                   {status.syncInProgress ? (
                     <div className="mt-1 text-[11px] text-blue-800">
-                      Syncing… {status.syncContactsProcessed ?? 0} contacts across {status.syncPagesProcessed ?? 0} pages
+                      Syncing the 50 most recent contacts… {status.syncContactsProcessed ?? 0} of 50
                     </div>
                   ) : null}
                   {status.syncError ? (

@@ -13,6 +13,12 @@ import {
   type PodiumSendChannel,
 } from '../src/utils/phone.ts';
 import { podiumContactUrl } from '../src/utils/podium.ts';
+import {
+  PODIUM_CONTACT_SYNC_LIMIT,
+  podiumContactSyncKey,
+  podiumRecordRecencyMs,
+  selectMostRecentPodiumContacts,
+} from './podiumContactSync.ts';
 import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   clearPodiumConnection,
@@ -99,7 +105,7 @@ const PODIUM_API_BASE = 'https://api.podium.com/v4';
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 60 * 60 * 1000;
 const SYSTEM_OWNER_ID = 'podium';
-const CONTACT_SYNC_MAX_PAGES = 500;
+const CONTACT_SYNC_MAX_PAGES = 1;
 const CONTACT_PAGE_DELAY_MS = 80;
 const PODIUM_429_MAX_RETRIES = 5;
 const LIVE_SEARCH_HYDRATE_LIMIT = 10;
@@ -1345,6 +1351,7 @@ function nextCursor(payload: JsonRecord): string {
 
 interface PaginateOptions {
   delayMs?: number;
+  maxItems?: number;
   onPage?: (info: { page: number; pageCount: number; total: number; cursor: string }) => void;
 }
 
@@ -1357,6 +1364,7 @@ async function paginatePodium(
   let cursor = '';
   const seenCursors = new Set<string>();
   let previousPageKey = '';
+  const maxItems = options.maxItems && options.maxItems > 0 ? options.maxItems : 0;
   for (let page = 0; page < maxPages; page += 1) {
     const url = cursor
       ? `${path}${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(cursor)}`
@@ -1378,6 +1386,7 @@ async function paginatePodium(
     items.push(...pageItems);
     const next = nextCursor(result.json);
     options.onPage?.({ page: page + 1, pageCount: pageItems.length, total: items.length, cursor: next });
+    if (maxItems && items.length >= maxItems) break;
     if (!next || pageItems.length === 0) break;
     if (seenCursors.has(next)) {
       console.warn(`Podium pagination for ${path} repeated cursor ${next}; stopping.`);
@@ -1389,7 +1398,36 @@ async function paginatePodium(
       await sleep(options.delayMs);
     }
   }
-  return items;
+  return maxItems ? items.slice(0, maxItems) : items;
+}
+
+async function fetchPodiumContactsForSync(): Promise<JsonRecord[]> {
+  const attempts = [
+    `/contacts?limit=${PODIUM_CONTACT_SYNC_LIMIT}&order=desc`,
+    `/contacts?limit=${PODIUM_CONTACT_SYNC_LIMIT}`,
+  ];
+  let lastError: unknown;
+  for (const path of attempts) {
+    try {
+      return await paginatePodium(path, CONTACT_SYNC_MAX_PAGES, {
+        delayMs: CONTACT_PAGE_DELAY_MS,
+        maxItems: PODIUM_CONTACT_SYNC_LIMIT,
+        onPage: ({ page, total }) => {
+          podiumSyncProgress.syncPagesProcessed = page;
+          podiumSyncProgress.syncContactsProcessed = Math.min(total, PODIUM_CONTACT_SYNC_LIMIT);
+        },
+      });
+    } catch (err) {
+      lastError = err;
+      const message = err instanceof Error ? err.message : '';
+      if (path.includes('order=desc') && /\b(400|404|422)\b/.test(message)) {
+        console.warn(`Podium contact list rejected order=desc; retrying without sort. ${message}`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Podium contact sync failed.');
 }
 
 export interface PodiumSyncProgress {
@@ -1437,15 +1475,48 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   podiumSyncProgress.syncLeadsCreated = 0;
   podiumSyncProgress.syncLeadsUpdated = 0;
 
-  const contacts = await paginatePodium('/contacts?limit=100', CONTACT_SYNC_MAX_PAGES, {
-    delayMs: CONTACT_PAGE_DELAY_MS,
-    onPage: ({ page, total }) => {
-      podiumSyncProgress.syncPagesProcessed = page;
-      podiumSyncProgress.syncContactsProcessed = total;
-    },
-  });
-  for (const contact of contacts) {
-    const mapped = contactFromUnknown(contact);
+  const listedContacts = await fetchPodiumContactsForSync();
+  const conversations = await paginatePodium(
+    `/conversations?limit=${PODIUM_CONTACT_SYNC_LIMIT}&locationUid=${encodeURIComponent(locationUid)}&order=desc`,
+    CONTACT_SYNC_MAX_PAGES,
+    { delayMs: CONTACT_PAGE_DELAY_MS, maxItems: PODIUM_CONTACT_SYNC_LIMIT }
+  );
+
+  type SyncCandidate = {
+    kind: 'contact' | 'conversation';
+    contact: JsonRecord;
+    conversation: JsonRecord | null;
+  };
+  const rankedCandidates: Array<{ key: string; recencyMs: number; value: SyncCandidate }> = [
+    ...listedContacts.map((contact) => {
+      const mapped = contactFromUnknown(contact);
+      return {
+        key: podiumContactSyncKey(mapped),
+        recencyMs: podiumRecordRecencyMs(contact),
+        value: { kind: 'contact' as const, contact, conversation: null },
+      };
+    }),
+    ...conversations.map((conversation) => {
+      const mapped = contactFromConversation(conversation);
+      return {
+        key: podiumContactSyncKey(mapped),
+        recencyMs: podiumRecordRecencyMs(conversation),
+        value: { kind: 'conversation' as const, contact: conversation, conversation },
+      };
+    }),
+  ];
+  const recentContacts = selectMostRecentPodiumContacts(rankedCandidates, PODIUM_CONTACT_SYNC_LIMIT);
+  const recentKeys = new Set(recentContacts.map((item) => item.key));
+  const recentUids = new Set<string>();
+  podiumSyncProgress.syncContactsProcessed = recentContacts.length;
+
+  for (const candidate of recentContacts) {
+    const mapped =
+      candidate.value.kind === 'conversation'
+        ? contactFromConversation(candidate.value.conversation || candidate.value.contact)
+
+        : contactFromUnknown(candidate.value.contact);
+    if (mapped.uid) recentUids.add(mapped.uid);
     if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
     const result = upsertLeadFromPodium({
       contactUid: mapped.uid,
@@ -1461,13 +1532,13 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
   }
 
-  const conversations = await paginatePodium(
-    `/conversations?limit=50&locationUid=${encodeURIComponent(locationUid)}&order=desc`,
-    20,
-    { delayMs: CONTACT_PAGE_DELAY_MS }
-  );
   for (const conversation of conversations) {
     let contact = contactFromConversation(conversation);
+    const conversationKey = podiumContactSyncKey(contact);
+    const inRecentBatch =
+      (conversationKey && recentKeys.has(conversationKey)) ||
+      (contact.uid && recentUids.has(contact.uid));
+    if (!inRecentBatch) continue;
     if (!contact.email || !contact.address || !contact.uid) {
       const hydrated = await fetchPodiumContactDetails({
         contactUid: contact.uid,
@@ -1533,8 +1604,8 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
 
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
   return {
-    contactsProcessed: contacts.length,
-    conversationsProcessed: conversations.length,
+    contactsProcessed: recentContacts.length,
+    conversationsProcessed: podiumSyncProgress.syncConversationsProcessed,
     leadsCreated,
     leadsUpdated,
   };
