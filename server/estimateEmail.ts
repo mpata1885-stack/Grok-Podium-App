@@ -1,10 +1,11 @@
 import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
-import { formatMoney, tierTotal } from '../src/utils/estimateMath.ts';
+import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../src/utils/financing.ts';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const CONTACT_PHONE = '(508) 987-4822';
 const CONTACT_EMAIL = 'mpatalano@monomoymechanical.com';
+export const EMAIL_DESCRIPTION_PREVIEW_CHARS = 150;
 
 export function isValidEmail(value: string): boolean {
   const email = value.trim();
@@ -31,6 +32,58 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function optionAnchorId(tier: Pick<EstimateTier, 'key'>): string {
+  return String(tier.key || 'option').trim() || 'option';
+}
+
+export function optionExpandUrl(proposalUrl: string, optionId: string): string {
+  const base = proposalUrl.trim();
+  const id = optionId.trim();
+  if (!base || !id) return base;
+  const encoded = encodeURIComponent(id);
+  const joiner = base.includes('?') ? '&' : '?';
+  return `${base}${joiner}expand=${encoded}#option-${encoded}`;
+}
+
+export function truncateAtWordBoundary(
+  value: string,
+  maxChars = EMAIL_DESCRIPTION_PREVIEW_CHARS
+): { preview: string; truncated: boolean } {
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text) return { preview: '', truncated: false };
+  if (text.length <= maxChars) return { preview: text, truncated: false };
+
+  const slice = text.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = (lastSpace >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice).replace(
+    /[.,;:!?-]+$/,
+    ''
+  );
+  return { preview: `${cut}…`, truncated: true };
+}
+
+function optionDescription(tier: EstimateTier): string {
+  const summary = (tier.summary || '').trim();
+  if (summary) return summary;
+  return tier.lineItems
+    .filter((item) => isLineIncluded(item) && item.kind !== 'discount')
+    .map((item) => (item.description || item.name || '').trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
+function optionHighlights(tier: EstimateTier): string[] {
+  const highlights: string[] = [];
+  if (tier.subtitle.trim()) highlights.push(tier.subtitle.trim());
+  for (const item of tier.lineItems) {
+    if (!isLineIncluded(item) || item.kind === 'discount') continue;
+    const name = item.name.trim();
+    if (name && !highlights.includes(name)) highlights.push(name);
+    if (highlights.length >= 4) break;
+  }
+  return highlights.slice(0, 4);
+}
+
 function optionTitle(tier: EstimateTier): string {
   const title = (tier.title || 'Option').trim();
   const subtitle = (tier.subtitle || '').trim();
@@ -40,20 +93,28 @@ function optionTitle(tier: EstimateTier): string {
   return title;
 }
 
-function systemSummaryHtml(summary: string): string {
-  const text = summary.trim();
-  if (!text) return '';
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#ffffff;border:1px solid #d5f0e1;border-radius:12px;">
-                <tr>
-                  <td style="padding:14px 16px;">
-                    <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#11633c;">System Summary</div>
-                    <div style="margin-top:8px;font-size:15px;line-height:1.55;color:#13201b;white-space:pre-wrap;">${escapeHtml(text)}</div>
-                  </td>
-                </tr>
-              </table>`;
-}
-
-function optionCardHtml(tier: EstimateTier, recommended: boolean, financingApplyUrl: string): string {
+function optionCardHtml(
+  tier: EstimateTier,
+  recommended: boolean,
+  financingApplyUrl: string,
+  proposalUrl: string
+): string {
+  const highlights = optionHighlights(tier)
+    .map(
+      (item) =>
+        `<li style="margin:0 0 6px 0;color:#334155;font-size:13px;line-height:1.45;">${escapeHtml(item)}</li>`
+    )
+    .join('');
+  const description = optionDescription(tier);
+  const preview = truncateAtWordBoundary(description);
+  const optionId = optionAnchorId(tier);
+  const expandUrl = optionExpandUrl(proposalUrl, optionId);
+  const descriptionHtml = preview.preview
+    ? `<div style="margin:0 0 8px 0;padding:10px 10px;background:#f8fbf9;border:1px solid #d5f0e1;border-radius:8px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(preview.preview)}</div>`
+    : '';
+  const showMoreHtml = preview.truncated
+    ? `<div style="margin:0 0 12px 0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#11633c;text-decoration:underline;">Show more</a></div>`
+    : '';
   const total = tierTotal(tier);
   const badge = recommended
     ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#047857;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
@@ -71,7 +132,10 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, financingApply
           <td style="padding:16px 14px 18px 14px;">
             ${badge}
             <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(optionTitle(tier))}</div>
-            <div style="margin-top:12px;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
+            <ul style="margin:10px 0 10px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
+            ${descriptionHtml}
+            ${showMoreHtml}
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
             <div style="margin-top:4px;font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(total))}</div>
             ${financingHtml}
           </td>
@@ -91,13 +155,12 @@ export function buildEstimateEmailHtml(input: {
   const financingApplyUrl = resolveFinancingApplyUrl(input.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
   const customerName = estimate.customerName.trim() || 'there';
   const address = estimate.customerAddress.trim();
-  const systemSummary = (estimate.systemSummary || '').trim();
   const noteHtml = personalNote.trim()
     ? `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;white-space:pre-wrap;">${escapeHtml(personalNote.trim())}</p>`
     : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
 
   const cards = estimate.tiers
-    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, financingApplyUrl))
+    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, financingApplyUrl, viewUrl))
     .join('');
 
   return `<!DOCTYPE html>
@@ -140,7 +203,6 @@ export function buildEstimateEmailHtml(input: {
                   </td>
                 </tr>
               </table>
-              ${systemSummaryHtml(systemSummary)}
             </td>
           </tr>
           <tr>
@@ -187,20 +249,22 @@ export function buildEstimateEmailText(input: {
 }): string {
   const { estimate, personalNote, viewUrl } = input;
   const financingApplyUrl = resolveFinancingApplyUrl(input.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
-  const systemSummary = (estimate.systemSummary || '').trim();
   const lines = [
     personalNote.trim() || `Hi ${estimate.customerName.split(' ')[0] || 'there'}, here is your Monomoy Mechanical HVAC estimate.`,
     '',
     `Customer: ${estimate.customerName || 'Customer'}`,
     estimate.customerAddress ? `Service address: ${estimate.customerAddress}` : '',
     '',
-    ...(systemSummary ? ['System Summary:', systemSummary, ''] : []),
     ...estimate.tiers.flatMap((tier) => {
       const total = tierTotal(tier);
-      return [
-        `${optionTitle(tier)}: ${formatMoney(total)}`,
-        `  Apply for Financing: ${financingApplyUrl}`,
-      ];
+      const preview = truncateAtWordBoundary(optionDescription(tier));
+      const optionLines = [`${optionTitle(tier)}: ${formatMoney(total)}`];
+      if (preview.preview) optionLines.push(`  ${preview.preview}`);
+      if (preview.truncated) {
+        optionLines.push(`  Show more: ${optionExpandUrl(viewUrl, optionAnchorId(tier))}`);
+      }
+      optionLines.push(`  Apply for Financing: ${financingApplyUrl}`);
+      return optionLines;
     }),
     '',
     `View & Approve Estimate: ${viewUrl}`,
