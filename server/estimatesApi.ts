@@ -20,6 +20,7 @@ import { clampDateStr, clampStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   countPricebookItems,
   deleteEstimate,
+  getDoc,
   getEstimate,
   getEstimateByShareToken,
   getMeta,
@@ -35,7 +36,12 @@ import {
   type EstimateRow,
   type PricebookItemRow,
 } from './store.ts';
-import { getPodiumLocationUid, sendPodiumEstimateMessage, syncPodiumProducts } from './podium.ts';
+import {
+  hydrateStoredLeadFromPodium,
+  resolvePodiumLocationUid,
+  sendPodiumEstimateMessage,
+  syncPodiumProducts,
+} from './podium.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -353,30 +359,45 @@ function publicEstimateView(estimate: HvacEstimate) {
   };
 }
 
+function firstFilled(...values: unknown[]): string {
+  for (const value of values) {
+    const text = asString(value).trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+function phoneDigits(value: string): string {
+  const digits = value.replace(/\D+/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+  return digits;
+}
+
 function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerSearchHit | null {
-  const customerName = clampStr(asString(data.customerName), VALIDATION_LIMITS.nameMax);
+  const customerName = clampStr(firstFilled(data.customerName, data.name), VALIDATION_LIMITS.nameMax);
   if (!customerName) return null;
-  const podiumContactUid = clampStr(asString(data.podiumContactUid), 80);
+  const podiumContactUid = clampStr(firstFilled(data.podiumContactUid, data.contactUid), 80);
   const storedUrl = clampStr(
-    asString(data.podiumUrl || data.podiumPageUrl || data.estimatePageUrl || data.serviceTitanUrl),
+    firstFilled(data.podiumUrl, data.podiumPageUrl, data.estimatePageUrl, data.serviceTitanUrl),
     VALIDATION_LIMITS.podiumUrlMax
   );
   return {
     id,
     customerName,
-    customerPhone: clampStr(asString(data.customerPhone), VALIDATION_LIMITS.phoneMax),
-    customerEmail: clampStr(asString(data.customerEmail), VALIDATION_LIMITS.emailMax),
-    customerAddress: clampStr(asString(data.address), VALIDATION_LIMITS.addressMax),
+    customerPhone: clampStr(firstFilled(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(firstFilled(data.customerEmail, data.email), VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(
+      firstFilled(data.address, data.customerAddress, data.streetAddress),
+      VALIDATION_LIMITS.addressMax
+    ),
     podiumContactUid,
     podiumUrl: storedUrl || podiumContactUrl(podiumContactUid),
     source,
   };
 }
 
-export function searchCustomers(query: string, limit = 12): CustomerSearchHit[] {
-  const q = query.trim().toLowerCase();
+function collectCustomerHits(): CustomerSearchHit[] {
   const hits: CustomerSearchHit[] = [];
-  const seen = new Set<string>();
   const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
     { name: 'salesLeads', source: 'Podium / Sales' },
     { name: 'plumbingLeads', source: 'Plumbing' },
@@ -385,25 +406,126 @@ export function searchCustomers(query: string, limit = 12): CustomerSearchHit[] 
   for (const collection of collections) {
     for (const row of listDocs(collection.name)) {
       const hit = leadToCustomer(row.id, row.data, collection.source);
-      if (!hit) continue;
-      const haystack = [
-        hit.customerName,
-        hit.customerPhone,
-        hit.customerEmail,
-        hit.customerAddress,
-        hit.podiumContactUid,
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (q && !haystack.includes(q)) continue;
-      const key = `${hit.customerName.toLowerCase()}|${hit.customerPhone}|${hit.podiumContactUid}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      hits.push(hit);
-      if (hits.length >= limit) return hits;
+      if (hit) hits.push(hit);
     }
   }
   return hits;
+}
+
+function mergeCustomerHits(hits: CustomerSearchHit[]): CustomerSearchHit[] {
+  const parent = hits.map((_, index) => index);
+  const find = (index: number): number => {
+    if (parent[index] !== index) parent[index] = find(parent[index]);
+    return parent[index];
+  };
+  const union = (left: number, right: number) => {
+    const a = find(left);
+    const b = find(right);
+    if (a !== b) parent[b] = a;
+  };
+  const byKey = new Map<string, number>();
+  hits.forEach((hit, index) => {
+    const keys = [
+      hit.podiumContactUid ? `uid:${hit.podiumContactUid}` : '',
+      phoneDigits(hit.customerPhone) ? `phone:${phoneDigits(hit.customerPhone)}` : '',
+      hit.customerEmail ? `email:${hit.customerEmail.trim().toLowerCase()}` : '',
+    ].filter(Boolean);
+    for (const key of keys) {
+      const existing = byKey.get(key);
+      if (existing === undefined) byKey.set(key, index);
+      else union(existing, index);
+    }
+  });
+
+  const groups = new Map<number, CustomerSearchHit[]>();
+  hits.forEach((hit, index) => {
+    const root = find(index);
+    const group = groups.get(root) || [];
+    group.push(hit);
+    groups.set(root, group);
+  });
+
+  return Array.from(groups.values()).map((group) => {
+    const ranked = [...group].sort((a, b) => customerCompleteness(b) - customerCompleteness(a));
+    const primary = ranked[0];
+    return {
+      ...primary,
+      customerName: firstFilled(...ranked.map((item) => item.customerName)),
+      customerPhone: firstFilled(...ranked.map((item) => item.customerPhone)),
+      customerEmail: firstFilled(...ranked.map((item) => item.customerEmail)),
+      customerAddress: firstFilled(...ranked.map((item) => item.customerAddress)),
+      podiumContactUid: firstFilled(...ranked.map((item) => item.podiumContactUid)),
+      podiumUrl: firstFilled(...ranked.map((item) => item.podiumUrl)) || podiumContactUrl(primary.podiumContactUid),
+    };
+  });
+}
+
+function customerCompleteness(hit: CustomerSearchHit): number {
+  return (
+    (hit.customerEmail ? 4 : 0) +
+    (hit.customerAddress ? 4 : 0) +
+    (hit.customerPhone ? 2 : 0) +
+    (hit.podiumContactUid ? 1 : 0)
+  );
+}
+
+function customerMatchesQuery(hit: CustomerSearchHit, query: string): boolean {
+  if (!query) return true;
+  const haystack = [
+    hit.customerName,
+    hit.customerPhone,
+    hit.customerEmail,
+    hit.customerAddress,
+    hit.podiumContactUid,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(query);
+}
+
+function customerSearchRank(hit: CustomerSearchHit, query: string): number {
+  const name = hit.customerName.toLowerCase();
+  let rank = customerCompleteness(hit);
+  if (query && name === query) rank += 40;
+  else if (query && name.startsWith(query)) rank += 20;
+  else if (query && name.includes(query)) rank += 10;
+  return rank;
+}
+
+export function searchCustomers(query: string, limit = 12): CustomerSearchHit[] {
+  const q = query.trim().toLowerCase();
+  return mergeCustomerHits(collectCustomerHits())
+    .filter((hit) => customerMatchesQuery(hit, q))
+    .sort((a, b) => {
+      const rank = customerSearchRank(b, q) - customerSearchRank(a, q);
+      if (rank !== 0) return rank;
+      return a.customerName.localeCompare(b.customerName);
+    })
+    .slice(0, limit);
+}
+
+function findCustomerHitById(id: string): CustomerSearchHit | null {
+  const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
+    { name: 'salesLeads', source: 'Podium / Sales' },
+    { name: 'plumbingLeads', source: 'Plumbing' },
+    { name: 'installJobs', source: 'Install' },
+  ];
+  for (const collection of collections) {
+    const data = getDoc(collection.name, id);
+    if (!data) continue;
+    const hit = leadToCustomer(id, data, collection.source);
+    if (!hit) return null;
+    return (
+      mergeCustomerHits(collectCustomerHits()).find(
+        (item) =>
+          item.id === hit.id ||
+          (hit.podiumContactUid && item.podiumContactUid === hit.podiumContactUid) ||
+          (phoneDigits(hit.customerPhone) && phoneDigits(item.customerPhone) === phoneDigits(hit.customerPhone)) ||
+          (hit.customerEmail && item.customerEmail.toLowerCase() === hit.customerEmail.toLowerCase())
+      ) || hit
+    );
+  }
+  return null;
 }
 
 function parseCsv(text: string): JsonRecord[] {
@@ -502,6 +624,26 @@ export function registerEstimateRoutes(app: Express): void {
   app.get('/api/customers/search', (req, res) => {
     const q = asString(req.query.q);
     res.json({ customers: searchCustomers(q, 20) });
+  });
+
+  app.post('/api/customers/hydrate', async (req, res) => {
+    const body = asRecord(req.body);
+    const id = clampStr(asString(body.id), 80);
+    if (!id) {
+      sendError(res, 400, 'Customer id is required.');
+      return;
+    }
+    try {
+      await hydrateStoredLeadFromPodium(id);
+    } catch (err) {
+      console.warn('Customer hydrate from Podium skipped:', err instanceof Error ? err.message : err);
+    }
+    const customer = findCustomerHitById(id);
+    if (!customer) {
+      sendError(res, 404, 'Customer was not found.');
+      return;
+    }
+    res.json({ customer });
   });
 
   app.get('/api/pricebook', (req, res) => {
@@ -738,7 +880,7 @@ export function registerEstimateRoutes(app: Express): void {
         contactName: estimate.customerName,
         phone,
         email,
-        locationUid: getPodiumLocationUid(),
+        locationUid: await resolvePodiumLocationUid(),
       });
       const next = persistEstimate({
         ...estimate,
