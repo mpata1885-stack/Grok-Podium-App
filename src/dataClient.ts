@@ -83,6 +83,15 @@ export interface PodiumStatus {
   pricebookCount?: number;
   pricebookLastSyncAt?: string | null;
   pricebookLastSyncError?: string | null;
+  syncInProgress?: boolean;
+  syncContactsProcessed?: number;
+  syncPagesProcessed?: number;
+  syncConversationsProcessed?: number;
+  syncLeadsCreated?: number;
+  syncLeadsUpdated?: number;
+  syncError?: string | null;
+  syncStartedAt?: string | null;
+  syncFinishedAt?: string | null;
   recentEvents: Array<{
     id: string;
     eventType: string;
@@ -107,13 +116,48 @@ export async function fetchPodiumStatus(): Promise<PodiumStatus> {
 
 export async function syncPodiumNow(): Promise<{
   ok: boolean;
+  started?: boolean;
   contactsProcessed: number;
   conversationsProcessed: number;
   leadsCreated: number;
   leadsUpdated: number;
   lastSyncAt: string | null;
+  syncInProgress?: boolean;
+  syncError?: string | null;
 }> {
-  return api('/api/podium/sync', { method: 'POST', body: '{}' });
+  const started = await api<{
+    ok: boolean;
+    started?: boolean;
+    contactsProcessed: number;
+    conversationsProcessed: number;
+    leadsCreated: number;
+    leadsUpdated: number;
+    lastSyncAt: string | null;
+    syncInProgress?: boolean;
+    syncError?: string | null;
+  }>('/api/podium/sync', { method: 'POST', body: '{}' });
+  if (!started.syncInProgress) return started;
+
+  const deadline = Date.now() + 15 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1200));
+    const status = await fetchPodiumStatus();
+    if (!status.syncInProgress) {
+      if (status.syncError) throw new Error(status.syncError);
+      return {
+        ok: true,
+        started: true,
+        contactsProcessed: status.syncContactsProcessed || 0,
+        conversationsProcessed: status.syncConversationsProcessed || 0,
+        leadsCreated: status.syncLeadsCreated || 0,
+        leadsUpdated: status.syncLeadsUpdated || 0,
+        lastSyncAt: status.lastSyncAt,
+        syncInProgress: false,
+        syncError: status.syncError || null,
+      };
+    }
+  }
+  throw new Error('Podium contact sync is still running. Check Podium status for progress.');
 }
 
 export async function disconnectPodium(): Promise<void> {
@@ -370,6 +414,25 @@ export async function searchEstimateCustomers(query: string): Promise<import('./
   return result.customers;
 }
 
+export async function searchPodiumContacts(query: string): Promise<{
+  customers: import('./types/estimates').CustomerSearchHit[];
+  localCount: number;
+  podiumCount: number;
+  podiumQueried: boolean;
+  podiumError: string | null;
+}> {
+  return api(`/api/podium/contacts/search?q=${encodeURIComponent(query)}`);
+}
+
+export async function hydratePodiumContact(
+  uid: string
+): Promise<import('./types/estimates').CustomerSearchHit> {
+  const result = await api<{ customer: import('./types/estimates').CustomerSearchHit }>(
+    `/api/podium/contacts/${encodeURIComponent(uid)}`
+  );
+  return result.customer;
+}
+
 export async function hydrateEstimateCustomer(
   id: string
 ): Promise<import('./types/estimates').CustomerSearchHit> {
@@ -383,9 +446,17 @@ export async function hydrateEstimateCustomer(
   return result.customer;
 }
 
-export async function fetchPricebook(query = '', includeArchived = false): Promise<{
+export async function fetchPricebook(
+  query = '',
+  includeArchived = false,
+  options: { limit?: number; offset?: number; category?: string } = {}
+): Promise<{
   items: import('./types/estimates').PricebookItem[];
   count: number;
+  total?: number;
+  categories?: string[];
+  limit?: number;
+  offset?: number;
   lastSyncAt: string | null;
   lastSyncError: string | null;
   lastSyncCount: number;
@@ -393,7 +464,14 @@ export async function fetchPricebook(query = '', includeArchived = false): Promi
   const params = new URLSearchParams();
   if (query) params.set('q', query);
   if (includeArchived) params.set('includeArchived', '1');
-  return api(`/api/pricebook?${params.toString()}`);
+  if (options.category) params.set('category', options.category);
+  if (options.limit) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  const path =
+    options.limit || options.offset !== undefined || options.category
+      ? '/api/pricebook/search'
+      : '/api/pricebook';
+  return api(`${path}?${params.toString()}`);
 }
 
 export async function createPricebookItem(

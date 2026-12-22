@@ -23,9 +23,15 @@ const emptyDraft = {
   xid: '',
 };
 
+const PAGE_SIZE = 50;
+
 export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
   const [items, setItems] = useState<PricebookItem[]>([]);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [categories, setCategories] = useState<string[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'sync' | 'save' | 'import' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,12 +46,18 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
   const [importText, setImportText] = useState('');
   const [showImport, setShowImport] = useState(false);
 
-  const load = useCallback(async (q = query) => {
+  const load = useCallback(async (q = query, nextOffset = offset, nextCategory = category) => {
     setLoading(true);
     setError(null);
     try {
-      const result = await fetchPricebook(q, false);
+      const result = await fetchPricebook(q, false, {
+        limit: PAGE_SIZE,
+        offset: nextOffset,
+        category: nextCategory,
+      });
       setItems(result.items);
+      setTotal(result.total ?? result.items.length);
+      setCategories(result.categories || []);
       setStatus({
         count: result.count,
         lastSyncAt: result.lastSyncAt,
@@ -57,11 +69,14 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
     } finally {
       setLoading(false);
     }
-  }, [query]);
+  }, [query, offset, category]);
 
   useEffect(() => {
-    void load('');
-  }, [load]);
+    const handle = window.setTimeout(() => {
+      void load(query, offset, category);
+    }, 180);
+    return () => window.clearTimeout(handle);
+  }, [load, query, offset, category]);
 
   const filtered = useMemo(() => items, [items]);
 
@@ -99,7 +114,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
               void syncPodiumProducts()
                 .then((result) => {
                   onToast(result.message);
-                  return load(query);
+                  return load(query, offset, category);
                 })
                 .catch((err) => {
                   const message = err instanceof Error ? err.message : 'Pricebook sync failed.';
@@ -177,7 +192,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
                   onToast(`Imported ${result.imported} Pricebook item${result.imported === 1 ? '' : 's'}.`);
                   setImportText('');
                   setShowImport(false);
-                  return load(query);
+                  return load(query, offset, category);
                 })
                 .catch((err) => onToast(err instanceof Error ? err.message : 'Import failed.'))
                 .finally(() => setBusy(null));
@@ -245,7 +260,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
                 .then(() => {
                   onToast(editingId ? 'Pricebook item updated.' : 'Pricebook item added.');
                   resetDraft();
-                  return load(query);
+                  return load(query, offset, category);
                 })
                 .catch((err) => onToast(err instanceof Error ? err.message : 'Could not save item.'))
                 .finally(() => setBusy(null));
@@ -267,18 +282,34 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
         </div>
       </div>
 
-      <div className="relative">
-        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-        <input
-          value={query}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOffset(0);
+            }}
+            placeholder="Search Pricebook items"
+            className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
+          />
+        </div>
+        <select
+          value={category}
           onChange={(e) => {
-            const next = e.target.value;
-            setQuery(next);
-            void load(next);
+            setCategory(e.target.value);
+            setOffset(0);
           }}
-          placeholder="Search Pricebook items"
-          className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
-        />
+          className="sm:w-56 text-xs border border-slate-300 rounded-md px-3 py-2 bg-white"
+        >
+          <option value="">All categories</option>
+          {categories.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+        </select>
       </div>
 
       {loading ? (
@@ -327,7 +358,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
                           void archivePricebookItem(item.id)
                             .then(() => {
                               onToast(`Archived ${item.name}.`);
-                              return load(query);
+                              return load(query, offset, category);
                             })
                             .catch((err) => onToast(err instanceof Error ? err.message : 'Could not archive item.'));
                         }}
@@ -344,6 +375,31 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
           </table>
         </div>
       )}
+      {!loading && filtered.length > 0 ? (
+        <div className="flex items-center justify-between text-xs text-slate-600">
+          <span>
+            {offset + 1}–{Math.min(offset + filtered.length, total)} of {total}
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={offset <= 0}
+              onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+              className="px-3 py-1.5 font-semibold text-blue-800 bg-white border border-blue-200 rounded-md disabled:opacity-50 cursor-pointer"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={offset + PAGE_SIZE >= total}
+              onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+              className="px-3 py-1.5 font-semibold text-blue-800 bg-white border border-blue-200 rounded-md disabled:opacity-50 cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

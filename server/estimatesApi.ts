@@ -32,6 +32,7 @@ import {
   listPricebookItems,
   nextEstimateNumber,
   putEstimate,
+  searchPricebookItems,
   setMeta,
   upsertPricebookItem,
   type EstimateRow,
@@ -39,6 +40,7 @@ import {
 } from './store.ts';
 import {
   hydrateStoredLeadFromPodium,
+  mergeCustomerSearchHits,
   resolvePodiumLocationUid,
   sendPodiumEstimateMessage,
   syncPodiumProducts,
@@ -455,51 +457,7 @@ function collectCustomerHits(): CustomerSearchHit[] {
 }
 
 function mergeCustomerHits(hits: CustomerSearchHit[]): CustomerSearchHit[] {
-  const parent = hits.map((_, index) => index);
-  const find = (index: number): number => {
-    if (parent[index] !== index) parent[index] = find(parent[index]);
-    return parent[index];
-  };
-  const union = (left: number, right: number) => {
-    const a = find(left);
-    const b = find(right);
-    if (a !== b) parent[b] = a;
-  };
-  const byKey = new Map<string, number>();
-  hits.forEach((hit, index) => {
-    const keys = [
-      hit.podiumContactUid ? `uid:${hit.podiumContactUid}` : '',
-      phoneDigits(hit.customerPhone) ? `phone:${phoneDigits(hit.customerPhone)}` : '',
-      hit.customerEmail ? `email:${hit.customerEmail.trim().toLowerCase()}` : '',
-    ].filter(Boolean);
-    for (const key of keys) {
-      const existing = byKey.get(key);
-      if (existing === undefined) byKey.set(key, index);
-      else union(existing, index);
-    }
-  });
-
-  const groups = new Map<number, CustomerSearchHit[]>();
-  hits.forEach((hit, index) => {
-    const root = find(index);
-    const group = groups.get(root) || [];
-    group.push(hit);
-    groups.set(root, group);
-  });
-
-  return Array.from(groups.values()).map((group) => {
-    const ranked = [...group].sort((a, b) => customerCompleteness(b) - customerCompleteness(a));
-    const primary = ranked[0];
-    return {
-      ...primary,
-      customerName: firstFilled(...ranked.map((item) => item.customerName)),
-      customerPhone: firstFilled(...ranked.map((item) => item.customerPhone)),
-      customerEmail: firstFilled(...ranked.map((item) => item.customerEmail)),
-      customerAddress: firstFilled(...ranked.map((item) => item.customerAddress)),
-      podiumContactUid: firstFilled(...ranked.map((item) => item.podiumContactUid)),
-      podiumUrl: firstFilled(...ranked.map((item) => item.podiumUrl)) || podiumContactUrl(primary.podiumContactUid),
-    };
-  });
+  return mergeCustomerSearchHits(hits);
 }
 
 function customerCompleteness(hit: CustomerSearchHit): number {
@@ -688,25 +646,61 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ customer });
   });
 
-  app.get('/api/pricebook', (req, res) => {
+  const sendPricebookSearch = (req: Request, res: Response, forcePaged: boolean) => {
     const includeArchived = asString(req.query.includeArchived) === '1';
-    const q = asString(req.query.q).trim().toLowerCase();
-    const items = listPricebookItems(includeArchived)
-      .filter((item) => {
-        if (!q) return true;
-        return [item.name, item.description, item.category, item.xid, item.uid]
-          .join(' ')
-          .toLowerCase()
-          .includes(q);
-      })
-      .map(mapPricebook);
+    const q = asString(req.query.q).trim();
+    const category = asString(req.query.category).trim();
+    const limitRaw = asString(req.query.limit);
+    const offsetRaw = asString(req.query.offset);
+    const paged = forcePaged || Boolean(limitRaw || offsetRaw || category);
+    if (!paged) {
+      const items = listPricebookItems(includeArchived)
+        .filter((item) => {
+          if (!q) return true;
+          return [item.name, item.description, item.category, item.xid, item.uid]
+            .join(' ')
+            .toLowerCase()
+            .includes(q.toLowerCase());
+        })
+        .map(mapPricebook);
+      res.json({
+        items,
+        count: countPricebookItems(false),
+        total: items.length,
+        lastSyncAt: getMeta('pricebook_last_sync_at') || null,
+        lastSyncError: getMeta('pricebook_last_sync_error') || null,
+        lastSyncCount: Number(getMeta('pricebook_last_sync_count') || '0') || 0,
+      });
+      return;
+    }
+    const limit = Math.max(1, Math.min(200, Number(limitRaw) || 50));
+    const offset = Math.max(0, Number(offsetRaw) || 0);
+    const result = searchPricebookItems({
+      q,
+      category,
+      includeArchived,
+      limit,
+      offset,
+    });
     res.json({
-      items,
+      items: result.items.map(mapPricebook),
       count: countPricebookItems(false),
+      total: result.total,
+      categories: result.categories,
+      limit,
+      offset,
       lastSyncAt: getMeta('pricebook_last_sync_at') || null,
       lastSyncError: getMeta('pricebook_last_sync_error') || null,
       lastSyncCount: Number(getMeta('pricebook_last_sync_count') || '0') || 0,
     });
+  };
+
+  app.get('/api/pricebook/search', (req, res) => {
+    sendPricebookSearch(req, res, true);
+  });
+
+  app.get('/api/pricebook', (req, res) => {
+    sendPricebookSearch(req, res, false);
   });
 
   app.post('/api/pricebook', (req, res) => {

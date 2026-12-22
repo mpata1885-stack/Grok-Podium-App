@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
+import type { CustomerSearchHit } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
+import { podiumContactUrl } from '../src/utils/podium.ts';
 import { clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   clearPodiumConnection,
@@ -87,6 +89,11 @@ const PODIUM_API_BASE = 'https://api.podium.com/v4';
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 60 * 60 * 1000;
 const SYSTEM_OWNER_ID = 'podium';
+const CONTACT_SYNC_MAX_PAGES = 500;
+const CONTACT_PAGE_DELAY_MS = 80;
+const PODIUM_429_MAX_RETRIES = 5;
+const LIVE_SEARCH_HYDRATE_LIMIT = 10;
+const LIVE_SEARCH_HYDRATE_CONCURRENCY = 3;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -166,6 +173,15 @@ function normalizePhone(value: string): string {
 
 function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPodiumConnected(): boolean {
+  const connection = getPodiumConnection();
+  return Boolean(connection?.accessToken || connection?.refreshToken);
 }
 
 function decodeJwtExpiryMs(token: string): number {
@@ -272,12 +288,24 @@ async function podiumApi(
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const result = await podiumFetchJson(`${PODIUM_API_BASE}${path}`, { ...init, headers });
+
+  const send = async (accessToken: string) => {
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    return podiumFetchJson(`${PODIUM_API_BASE}${path}`, { ...init, headers });
+  };
+
+  let result = await send(token);
   if (result.status === 401 && getPodiumConnection()?.refreshToken) {
     savePodiumConnection({ expiresAt: 0 });
     const retryToken = await getValidPodiumAccessToken();
-    headers.set('Authorization', `Bearer ${retryToken}`);
-    return podiumFetchJson(`${PODIUM_API_BASE}${path}`, { ...init, headers });
+    result = await send(retryToken);
+  }
+
+  for (let attempt = 0; result.status === 429 && attempt < PODIUM_429_MAX_RETRIES; attempt += 1) {
+    const backoffMs = Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 200);
+    console.warn(`Podium rate limited ${path}; retrying in ${backoffMs}ms (attempt ${attempt + 1}).`);
+    await sleep(backoffMs);
+    result = await send(await getValidPodiumAccessToken());
   }
   return result;
 }
@@ -615,6 +643,378 @@ export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boole
   return true;
 }
 
+function normalizePersonName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function customerHitCompleteness(hit: CustomerSearchHit): number {
+  return (
+    (hit.customerEmail ? 4 : 0) +
+    (hit.customerAddress ? 4 : 0) +
+    (hit.customerPhone ? 2 : 0) +
+    (hit.podiumContactUid ? 1 : 0)
+  );
+}
+
+function hitsConflict(left: CustomerSearchHit, right: CustomerSearchHit): boolean {
+  if (left.customerPhone && right.customerPhone && !phonesMatch(left.customerPhone, right.customerPhone)) {
+    return true;
+  }
+  if (
+    left.customerEmail &&
+    right.customerEmail &&
+    normalizeEmail(left.customerEmail) !== normalizeEmail(right.customerEmail)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function canMergeCustomerHits(left: CustomerSearchHit, right: CustomerSearchHit): boolean {
+  if (left.podiumContactUid && right.podiumContactUid && left.podiumContactUid === right.podiumContactUid) {
+    return true;
+  }
+  if (left.customerPhone && right.customerPhone && phonesMatch(left.customerPhone, right.customerPhone)) {
+    return true;
+  }
+  if (
+    left.customerEmail &&
+    right.customerEmail &&
+    normalizeEmail(left.customerEmail) === normalizeEmail(right.customerEmail)
+  ) {
+    return true;
+  }
+  const leftName = normalizePersonName(left.customerName);
+  const rightName = normalizePersonName(right.customerName);
+  if (!leftName || leftName !== rightName || leftName === 'podium lead') return false;
+  return !hitsConflict(left, right);
+}
+
+export function mergeCustomerSearchHits(hits: CustomerSearchHit[]): CustomerSearchHit[] {
+  const parent = hits.map((_, index) => index);
+  const find = (index: number): number => {
+    if (parent[index] !== index) parent[index] = find(parent[index]);
+    return parent[index];
+  };
+  const union = (left: number, right: number) => {
+    const a = find(left);
+    const b = find(right);
+    if (a !== b) parent[b] = a;
+  };
+  for (let i = 0; i < hits.length; i += 1) {
+    for (let j = i + 1; j < hits.length; j += 1) {
+      if (canMergeCustomerHits(hits[i], hits[j])) union(i, j);
+    }
+  }
+  const groups = new Map<number, CustomerSearchHit[]>();
+  hits.forEach((hit, index) => {
+    const root = find(index);
+    const group = groups.get(root) || [];
+    group.push(hit);
+    groups.set(root, group);
+  });
+  return Array.from(groups.values()).map((group) => {
+    const ranked = [...group].sort((a, b) => customerHitCompleteness(b) - customerHitCompleteness(a));
+    const primary = ranked[0];
+    const firstFilled = (...values: string[]) => values.map((value) => value.trim()).find(Boolean) || '';
+    const podiumContactUid = firstFilled(...ranked.map((item) => item.podiumContactUid));
+    return {
+      ...primary,
+      customerName: firstFilled(...ranked.map((item) => item.customerName)),
+      customerPhone: firstFilled(...ranked.map((item) => item.customerPhone)),
+      customerEmail: firstFilled(...ranked.map((item) => item.customerEmail)),
+      customerAddress: firstFilled(...ranked.map((item) => item.customerAddress)),
+      podiumContactUid,
+      podiumUrl: firstFilled(...ranked.map((item) => item.podiumUrl)) || podiumContactUrl(podiumContactUid),
+    };
+  });
+}
+
+function leadRowToHit(id: string, data: JsonRecord, source: string): CustomerSearchHit | null {
+  const customerName = clampStr(firstString(data.customerName, data.name), VALIDATION_LIMITS.nameMax);
+  if (!customerName) return null;
+  const podiumContactUid = clampStr(firstString(data.podiumContactUid, data.contactUid), 80);
+  return {
+    id,
+    customerName,
+    customerPhone: clampStr(firstString(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(firstString(data.customerEmail, data.email), VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(
+      firstString(data.address, data.customerAddress, data.streetAddress),
+      VALIDATION_LIMITS.addressMax
+    ),
+    podiumContactUid,
+    podiumUrl: podiumContactUrl(podiumContactUid),
+    source,
+  };
+}
+
+function mappedContactToHit(
+  mapped: { uid: string; name: string; phone: string; email: string; address: string },
+  leadId: string,
+  source: string
+): CustomerSearchHit | null {
+  const customerName = clampStr(mapped.name, VALIDATION_LIMITS.nameMax);
+  if (!customerName && !mapped.phone && !mapped.email && !mapped.uid) return null;
+  return {
+    id: leadId,
+    customerName: customerName || mapped.phone || mapped.email || 'Podium contact',
+    customerPhone: clampStr(mapped.phone, VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(mapped.email, VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
+    podiumContactUid: clampStr(mapped.uid, 80),
+    podiumUrl: podiumContactUrl(mapped.uid),
+    source,
+  };
+}
+
+function localSalesLeadHits(query: string): CustomerSearchHit[] {
+  const q = query.trim().toLowerCase();
+  const hits: CustomerSearchHit[] = [];
+  for (const row of listDocs('salesLeads')) {
+    const hit = leadRowToHit(row.id, row.data, 'Podium / Sales');
+    if (!hit) continue;
+    if (q) {
+      const haystack = [hit.customerName, hit.customerPhone, hit.customerEmail, hit.customerAddress, hit.podiumContactUid]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(q)) continue;
+    }
+    hits.push(hit);
+  }
+  return hits;
+}
+
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+function looksLikePhone(value: string): boolean {
+  const digits = normalizePhone(value);
+  return digits.length >= 7 && digits.length <= 15 && /^[\d\s()+.\-]+$/.test(value.trim());
+}
+
+function contactMatchesQuery(
+  mapped: { name: string; phone: string; email: string; address: string; uid: string },
+  query: string
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const haystack = [mapped.name, mapped.phone, mapped.email, mapped.address, mapped.uid].join(' ').toLowerCase();
+  if (haystack.includes(q)) return true;
+  const digits = normalizePhone(query);
+  return Boolean(digits && normalizePhone(mapped.phone).includes(digits));
+}
+
+async function mapPool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+  const run = async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await worker(items[index]);
+    }
+  };
+  const runners = Array.from({ length: Math.max(1, Math.min(concurrency, items.length || 1)) }, () => run());
+  await Promise.all(runners);
+  return results;
+}
+
+async function queryPodiumContactList(path: string): Promise<{
+  ok: boolean;
+  status: number;
+  contacts: JsonRecord[];
+  unsupported: boolean;
+}> {
+  try {
+    const result = await podiumApi(path);
+    if (result.status === 400 || result.status === 404 || result.status === 422) {
+      console.warn(
+        `Podium contact search param unsupported for ${path}: ${podiumApiErrorMessage(result, path)}`
+      );
+      return { ok: false, status: result.status, contacts: [], unsupported: true };
+    }
+    if (!result.ok) {
+      console.warn(`Podium contact search failed for ${path}: ${podiumApiErrorMessage(result, path)}`);
+      return { ok: false, status: result.status, contacts: [], unsupported: false };
+    }
+    return { ok: true, status: result.status, contacts: extractDataArray(result.json), unsupported: false };
+  } catch (err) {
+    console.warn('Podium contact search skipped:', err instanceof Error ? err.message : err);
+    return { ok: false, status: 0, contacts: [], unsupported: false };
+  }
+}
+
+async function searchPodiumContactsLive(query: string): Promise<JsonRecord[]> {
+  const q = query.trim();
+  const encoded = encodeURIComponent(q);
+  const attempts = [
+    `/contacts?search=${encoded}&limit=25`,
+    `/contacts?name=${encoded}&limit=25`,
+  ];
+  if (looksLikeEmail(q) || looksLikePhone(q)) {
+    const identifier = looksLikePhone(q) && !q.trim().startsWith('+') ? `+1${normalizePhone(q)}` : q;
+    try {
+      const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
+      if (result.ok) {
+        const payload = asRecord(result.json.data);
+        const contact = Object.keys(payload).length > 0 ? payload : result.json;
+        if (firstString(contact.uid, contact.name, contact.email)) return [contact];
+      } else {
+        console.warn(
+          `Podium identifier lookup unsupported or empty for ${identifier}: ${podiumApiErrorMessage(result, '/contacts/{identifier}')}`
+        );
+      }
+    } catch (err) {
+      console.warn('Podium identifier lookup skipped:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  for (const path of attempts) {
+    const listed = await queryPodiumContactList(path);
+    if (!listed.ok) continue;
+    const matched = listed.contacts.filter((contact) => contactMatchesQuery(contactFromUnknown(contact), q));
+    if (matched.length > 0) return matched;
+    if (listed.contacts.length > 0 && matched.length === 0) {
+      console.warn(
+        `Podium ${path} returned ${listed.contacts.length} contacts that did not match "${q}"; trying the next search fallback.`
+      );
+    }
+  }
+  return [];
+}
+
+async function hydrateMappedContacts(
+  contacts: Array<{ uid: string; name: string; phone: string; email: string; address: string }>
+): Promise<Array<{ uid: string; name: string; phone: string; email: string; address: string }>> {
+  const targets = contacts
+    .filter((contact) => contact.uid && (!contact.email || !contact.address || !contact.phone))
+    .slice(0, LIVE_SEARCH_HYDRATE_LIMIT);
+  if (targets.length === 0) return contacts;
+  const hydrated = await mapPool(targets, LIVE_SEARCH_HYDRATE_CONCURRENCY, async (contact) => {
+    const details = await fetchPodiumContactDetails({
+      contactUid: contact.uid,
+      phone: contact.phone,
+      email: contact.email,
+    });
+    if (!details) return contact;
+    return {
+      uid: details.uid || contact.uid,
+      name: details.name || contact.name,
+      phone: details.phone || contact.phone,
+      email: details.email || contact.email,
+      address: details.address || contact.address,
+    };
+  });
+  const byUid = new Map(hydrated.map((item) => [item.uid, item]));
+  return contacts.map((contact) => byUid.get(contact.uid) || contact);
+}
+
+export async function searchLocalAndPodiumContacts(query: string): Promise<{
+  customers: CustomerSearchHit[];
+  localCount: number;
+  podiumCount: number;
+  podiumQueried: boolean;
+  podiumError: string | null;
+}> {
+  const q = query.trim();
+  const localHits = mergeCustomerSearchHits(localSalesLeadHits(q));
+  if (q.length < 2 || !isPodiumConnected()) {
+    return {
+      customers: localHits.slice(0, 20),
+      localCount: localHits.length,
+      podiumCount: 0,
+      podiumQueried: false,
+      podiumError: null,
+    };
+  }
+
+  let podiumError: string | null = null;
+  let liveContacts: JsonRecord[] = [];
+  try {
+    liveContacts = await searchPodiumContactsLive(q);
+  } catch (err) {
+    podiumError = err instanceof Error ? err.message : 'Podium contact search failed.';
+    console.warn('Live Podium contact search failed:', podiumError);
+  }
+
+  let mapped = liveContacts
+    .map((contact) => contactFromUnknown(contact))
+    .filter((contact) => contact.uid || contact.name || contact.phone || contact.email);
+  mapped = await hydrateMappedContacts(mapped);
+
+  const podiumHits: CustomerSearchHit[] = [];
+  for (const contact of mapped) {
+    if (!contact.uid && !contact.phone && !contact.email && !contact.name) continue;
+    const upserted = upsertLeadFromPodium({
+      contactUid: contact.uid,
+      name: contact.name,
+      phone: contact.phone,
+      email: contact.email,
+      address: contact.address,
+      note: 'Discovered via live Podium contact search.',
+    });
+    const hit = mappedContactToHit(contact, upserted.leadId, 'Podium live');
+    if (hit) podiumHits.push(hit);
+  }
+
+  const customers = mergeCustomerSearchHits([...localHits, ...podiumHits, ...localSalesLeadHits(q)])
+    .sort((a, b) => {
+      const rank = customerHitCompleteness(b) - customerHitCompleteness(a);
+      if (rank !== 0) return rank;
+      return a.customerName.localeCompare(b.customerName);
+    })
+    .slice(0, 20);
+
+  return {
+    customers,
+    localCount: localHits.length,
+    podiumCount: podiumHits.length,
+    podiumQueried: true,
+    podiumError,
+  };
+}
+
+export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSearchHit | null> {
+  const contactUid = uid.trim();
+  if (!contactUid) return null;
+  if (!isPodiumConnected()) {
+    const existing = listDocs('salesLeads').find(
+      (row) => String(row.data.podiumContactUid || '') === contactUid
+    );
+    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
+  }
+  const details = await fetchPodiumContactDetails({ contactUid });
+  if (!details) {
+    const existing = listDocs('salesLeads').find(
+      (row) => String(row.data.podiumContactUid || '') === contactUid
+    );
+    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
+  }
+  const upserted = upsertLeadFromPodium({
+    contactUid: details.uid || contactUid,
+    name: details.name,
+    phone: details.phone,
+    email: details.email,
+    address: details.address,
+    note: 'Hydrated from Podium contact details.',
+  });
+  const stored = getDoc(upserted.collection, upserted.leadId);
+  const hit = stored
+    ? leadRowToHit(upserted.leadId, stored, 'Podium live')
+    : mappedContactToHit(details, upserted.leadId, 'Podium live');
+  if (!hit) return null;
+  return mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit;
+}
+
 function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
   contactUid: string;
   name: string;
@@ -808,31 +1208,6 @@ export function upsertLeadFromPodium(input: {
   return { leadId: id, collection: 'salesLeads', created: true };
 }
 
-async function backfillIncompletePodiumLeads(): Promise<void> {
-  const rows = [
-    ...listDocs('salesLeads').map((row) => ({ collection: 'salesLeads' as const, ...row })),
-    ...listDocs('plumbingLeads').map((row) => ({ collection: 'plumbingLeads' as const, ...row })),
-  ];
-  for (const row of rows) {
-    const missingEmail = !String(row.data.customerEmail || row.data.email || '').trim();
-    const missingAddress = !String(row.data.address || row.data.customerAddress || '').trim();
-    if (!missingEmail && !missingAddress) continue;
-    const hasLookup =
-      String(row.data.podiumContactUid || '').trim() ||
-      String(row.data.customerPhone || row.data.phone || '').trim() ||
-      String(row.data.customerEmail || row.data.email || '').trim();
-    if (!hasLookup) continue;
-    try {
-      await hydrateStoredLeadFromPodium(row.id);
-    } catch (err) {
-      console.warn(
-        'Podium lead backfill skipped:',
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
-}
-
 function eventDedupeId(payload: JsonRecord, rawBody: string): string {
   const metadata = asRecord(payload.metadata);
   const data = asRecord(payload.data);
@@ -884,12 +1259,45 @@ function extractDataArray(payload: JsonRecord): JsonRecord[] {
 
 function nextCursor(payload: JsonRecord): string {
   const metadata = asRecord(payload.metadata);
-  return firstString(payload.nextCursor, metadata.nextCursor, metadata.cursor, payload.cursor);
+  const pagination = asRecord(payload.pagination);
+  const links = asRecord(payload.links);
+  const nextLink = firstString(links.next, metadata.next, pagination.next);
+  let fromLink = '';
+  if (nextLink) {
+    try {
+      fromLink = new URL(nextLink, PODIUM_API_BASE).searchParams.get('cursor') || '';
+    } catch {
+      fromLink = '';
+    }
+  }
+  return firstString(
+    payload.nextCursor,
+    payload.next_cursor,
+    metadata.nextCursor,
+    metadata.next_cursor,
+    metadata.cursor,
+    payload.cursor,
+    pagination.nextCursor,
+    pagination.next_cursor,
+    pagination.cursor,
+    fromLink
+  );
 }
 
-async function paginatePodium(path: string, maxPages = 5): Promise<JsonRecord[]> {
+interface PaginateOptions {
+  delayMs?: number;
+  onPage?: (info: { page: number; pageCount: number; total: number; cursor: string }) => void;
+}
+
+async function paginatePodium(
+  path: string,
+  maxPages = 5,
+  options: PaginateOptions = {}
+): Promise<JsonRecord[]> {
   const items: JsonRecord[] = [];
   let cursor = '';
+  const seenCursors = new Set<string>();
+  let previousPageKey = '';
   for (let page = 0; page < maxPages; page += 1) {
     const url = cursor
       ? `${path}${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(cursor)}`
@@ -898,11 +1306,61 @@ async function paginatePodium(path: string, maxPages = 5): Promise<JsonRecord[]>
     if (!result.ok) {
       throw new Error(podiumApiErrorMessage(result, path));
     }
-    items.push(...extractDataArray(result.json));
-    cursor = nextCursor(result.json);
-    if (!cursor) break;
+    const pageItems = extractDataArray(result.json);
+    const pageKey = pageItems
+      .slice(0, 3)
+      .map((item) => firstString(item.uid, item.id, item.name))
+      .join('|');
+    if (page > 0 && pageKey && pageKey === previousPageKey) {
+      console.warn(`Podium pagination for ${path} repeated the previous page; stopping.`);
+      break;
+    }
+    previousPageKey = pageKey;
+    items.push(...pageItems);
+    const next = nextCursor(result.json);
+    options.onPage?.({ page: page + 1, pageCount: pageItems.length, total: items.length, cursor: next });
+    if (!next || pageItems.length === 0) break;
+    if (seenCursors.has(next)) {
+      console.warn(`Podium pagination for ${path} repeated cursor ${next}; stopping.`);
+      break;
+    }
+    seenCursors.add(next);
+    cursor = next;
+    if (options.delayMs && options.delayMs > 0) {
+      await sleep(options.delayMs);
+    }
   }
   return items;
+}
+
+export interface PodiumSyncProgress {
+  syncInProgress: boolean;
+  syncContactsProcessed: number;
+  syncPagesProcessed: number;
+  syncConversationsProcessed: number;
+  syncLeadsCreated: number;
+  syncLeadsUpdated: number;
+  syncError: string | null;
+  syncStartedAt: string | null;
+  syncFinishedAt: string | null;
+}
+
+const podiumSyncProgress: PodiumSyncProgress = {
+  syncInProgress: false,
+  syncContactsProcessed: 0,
+  syncPagesProcessed: 0,
+  syncConversationsProcessed: 0,
+  syncLeadsCreated: 0,
+  syncLeadsUpdated: 0,
+  syncError: null,
+  syncStartedAt: null,
+  syncFinishedAt: null,
+};
+
+let podiumSyncJob: Promise<void> | null = null;
+
+export function getPodiumSyncProgress(): PodiumSyncProgress {
+  return { ...podiumSyncProgress };
 }
 
 export async function syncPodiumIntoDispatchFlow(): Promise<{
@@ -912,28 +1370,24 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   leadsUpdated: number;
 }> {
   const locationUid = await resolvePodiumLocationUid();
-  const contacts = await paginatePodium('/contacts?limit=100', 20);
   let leadsCreated = 0;
   let leadsUpdated = 0;
+  podiumSyncProgress.syncContactsProcessed = 0;
+  podiumSyncProgress.syncPagesProcessed = 0;
+  podiumSyncProgress.syncConversationsProcessed = 0;
+  podiumSyncProgress.syncLeadsCreated = 0;
+  podiumSyncProgress.syncLeadsUpdated = 0;
+
+  const contacts = await paginatePodium('/contacts?limit=100', CONTACT_SYNC_MAX_PAGES, {
+    delayMs: CONTACT_PAGE_DELAY_MS,
+    onPage: ({ page, total }) => {
+      podiumSyncProgress.syncPagesProcessed = page;
+      podiumSyncProgress.syncContactsProcessed = total;
+    },
+  });
   for (const contact of contacts) {
-    let mapped = contactFromUnknown(contact);
+    const mapped = contactFromUnknown(contact);
     if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
-    if ((!mapped.email || !mapped.address) && (mapped.uid || mapped.phone || mapped.email)) {
-      const hydrated = await fetchPodiumContactDetails({
-        contactUid: mapped.uid,
-        phone: mapped.phone,
-        email: mapped.email,
-      });
-      if (hydrated) {
-        mapped = {
-          uid: hydrated.uid || mapped.uid,
-          name: hydrated.name || mapped.name,
-          phone: hydrated.phone || mapped.phone,
-          email: hydrated.email || mapped.email,
-          address: hydrated.address || mapped.address,
-        };
-      }
-    }
     const result = upsertLeadFromPodium({
       contactUid: mapped.uid,
       name: mapped.name,
@@ -944,10 +1398,14 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     });
     if (result.created) leadsCreated += 1;
     else leadsUpdated += 1;
+    podiumSyncProgress.syncLeadsCreated = leadsCreated;
+    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
   }
 
   const conversations = await paginatePodium(
-    `/conversations?limit=50&locationUid=${encodeURIComponent(locationUid)}&order=desc`
+    `/conversations?limit=50&locationUid=${encodeURIComponent(locationUid)}&order=desc`,
+    20,
+    { delayMs: CONTACT_PAGE_DELAY_MS }
   );
   for (const conversation of conversations) {
     let contact = contactFromConversation(conversation);
@@ -983,6 +1441,9 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     });
     if (result.created) leadsCreated += 1;
     else leadsUpdated += 1;
+    podiumSyncProgress.syncConversationsProcessed += 1;
+    podiumSyncProgress.syncLeadsCreated = leadsCreated;
+    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
 
     const conversationUid = contact.conversationUid;
     if (!conversationUid) continue;
@@ -1011,7 +1472,6 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     }
   }
 
-  await backfillIncompletePodiumLeads();
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
   return {
     contactsProcessed: contacts.length,
@@ -1019,6 +1479,37 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     leadsCreated,
     leadsUpdated,
   };
+}
+
+export function startPodiumContactSync(): PodiumSyncProgress {
+  if (podiumSyncProgress.syncInProgress && podiumSyncJob) {
+    return getPodiumSyncProgress();
+  }
+  podiumSyncProgress.syncInProgress = true;
+  podiumSyncProgress.syncError = null;
+  podiumSyncProgress.syncStartedAt = new Date().toISOString();
+  podiumSyncProgress.syncFinishedAt = null;
+  podiumSyncProgress.syncContactsProcessed = 0;
+  podiumSyncProgress.syncPagesProcessed = 0;
+  podiumSyncJob = syncPodiumIntoDispatchFlow()
+    .then((result) => {
+      podiumSyncProgress.syncContactsProcessed = result.contactsProcessed;
+      podiumSyncProgress.syncConversationsProcessed = result.conversationsProcessed;
+      podiumSyncProgress.syncLeadsCreated = result.leadsCreated;
+      podiumSyncProgress.syncLeadsUpdated = result.leadsUpdated;
+      podiumSyncProgress.syncError = null;
+    })
+    .catch((err) => {
+      const message = err instanceof Error ? err.message : 'Podium sync failed.';
+      podiumSyncProgress.syncError = message;
+      console.error('Podium background sync failed:', message);
+    })
+    .finally(() => {
+      podiumSyncProgress.syncInProgress = false;
+      podiumSyncProgress.syncFinishedAt = new Date().toISOString();
+      podiumSyncJob = null;
+    });
+  return getPodiumSyncProgress();
 }
 
 function parseProductPrice(value: unknown): number {
@@ -1253,9 +1744,26 @@ export function buildPodiumStatus(req: Request) {
     pricebookCount: countPricebookItems(false),
     pricebookLastSyncAt: getMeta('pricebook_last_sync_at') || null,
     pricebookLastSyncError: getMeta('pricebook_last_sync_error') || null,
+    ...getPodiumSyncProgress(),
     recentEvents,
     syncedLeads,
   };
+}
+
+function webhookEventIsBlankUnknown(eventType: string, extracted: {
+  contactUid: string;
+  name: string;
+  phone: string;
+  email: string;
+}): boolean {
+  const blank =
+    !extracted.contactUid.trim() &&
+    !extracted.name.trim() &&
+    !extracted.phone.trim() &&
+    !extracted.email.trim();
+  if (!blank) return false;
+  const type = eventType.trim().toLowerCase();
+  return !type || type === 'unknown';
 }
 
 function appRedirect(req: Request, params: Record<string, string>): string {
@@ -1382,6 +1890,36 @@ export function registerPodiumRoutes(app: Express): void {
     }
   });
 
+  app.get('/api/podium/contacts/search', async (req, res) => {
+    try {
+      const q = firstString(req.query.q);
+      const result = await searchLocalAndPodiumContacts(q);
+      res.json(result);
+    } catch (err) {
+      console.error('Podium contact search failed:', err instanceof Error ? err.message : err);
+      sendError(res, 502, err instanceof Error ? err.message : 'Podium contact search failed.');
+    }
+  });
+
+  app.get('/api/podium/contacts/:uid', async (req, res) => {
+    try {
+      const uid = firstString(req.params.uid);
+      if (!uid) {
+        sendError(res, 400, 'Podium contact uid is required.');
+        return;
+      }
+      const customer = await hydratePodiumContactByUid(uid);
+      if (!customer) {
+        sendError(res, 404, 'Podium contact was not found.');
+        return;
+      }
+      res.json({ customer });
+    } catch (err) {
+      console.error('Podium contact hydrate failed:', err instanceof Error ? err.message : err);
+      sendError(res, 502, err instanceof Error ? err.message : 'Unable to hydrate this Podium contact.');
+    }
+  });
+
   app.post('/api/podium/sync', async (req, res) => {
     try {
       if (!isPodiumConfigured()) {
@@ -1392,8 +1930,29 @@ export function registerPodiumRoutes(app: Express): void {
         sendError(res, 400, 'Connect Podium before syncing contacts and messages.');
         return;
       }
-      const result = await syncPodiumIntoDispatchFlow();
-      res.json({ ok: true, ...result, lastSyncAt: isoOrNull(getPodiumConnection()?.lastSyncAt || 0) });
+      const wait = firstString(req.query.wait) === '1';
+      if (wait) {
+        const result = await syncPodiumIntoDispatchFlow();
+        res.json({
+          ok: true,
+          started: false,
+          ...result,
+          ...getPodiumSyncProgress(),
+          lastSyncAt: isoOrNull(getPodiumConnection()?.lastSyncAt || 0),
+        });
+        return;
+      }
+      const progress = startPodiumContactSync();
+      res.json({
+        ok: true,
+        started: true,
+        contactsProcessed: progress.syncContactsProcessed,
+        conversationsProcessed: progress.syncConversationsProcessed,
+        leadsCreated: progress.syncLeadsCreated,
+        leadsUpdated: progress.syncLeadsUpdated,
+        lastSyncAt: isoOrNull(getPodiumConnection()?.lastSyncAt || 0),
+        ...progress,
+      });
     } catch (err) {
       console.error('Podium sync failed:', err instanceof Error ? err.message : err);
       sendError(res, 502, err instanceof Error ? err.message : 'Podium sync failed.');
@@ -1477,11 +2036,26 @@ export function registerPodiumRoutes(app: Express): void {
         return;
       }
       const extracted = extractLeadFromEvent(eventType, payload);
+      if (webhookEventIsBlankUnknown(eventType, extracted)) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        console.warn(`Skipping blank Podium webhook event ${eventId} (${eventType}).`);
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
       const upserted = upsertLeadFromPodium(extracted);
       markPodiumWebhookEventProcessed(eventId, upserted.leadId, upserted.collection);
       res.json({
         ok: true,
         duplicate: false,
+        skipped: false,
         eventId,
         eventType,
         leadId: upserted.leadId,

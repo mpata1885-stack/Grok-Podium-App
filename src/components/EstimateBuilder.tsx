@@ -15,7 +15,9 @@ import {
 import {
   fetchPricebook,
   hydrateEstimateCustomer,
+  hydratePodiumContact,
   searchEstimateCustomers,
+  searchPodiumContacts,
   sendEstimateViaPodium,
   syncPodiumNow,
   updateEstimate,
@@ -57,10 +59,14 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [customerQuery, setCustomerQuery] = useState(estimate.customerName);
   const [customerHits, setCustomerHits] = useState<CustomerSearchHit[]>([]);
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [searchingPodium, setSearchingPodium] = useState(false);
   const [syncingContacts, setSyncingContacts] = useState(false);
   const [pickerTier, setPickerTier] = useState<EstimateTierKey | null>(null);
   const [pricebookQuery, setPricebookQuery] = useState('');
   const [pricebookItems, setPricebookItems] = useState<PricebookItem[]>([]);
+  const [pricebookTotal, setPricebookTotal] = useState(0);
+  const [pricebookOffset, setPricebookOffset] = useState(0);
+  const pricebookPageSize = 50;
   const [sendOpen, setSendOpen] = useState(false);
   const [sendMessage, setSendMessage] = useState('');
   const [sending, setSending] = useState(false);
@@ -73,20 +79,65 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
 
   useEffect(() => {
     if (!customerOpen) return;
+    let cancelled = false;
+    void searchEstimateCustomers(customerQuery)
+      .then((hits) => {
+        if (!cancelled) setCustomerHits(hits);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomerHits([]);
+      });
+    if (customerQuery.trim().length < 2) {
+      setSearchingPodium(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setSearchingPodium(true);
     const handle = window.setTimeout(() => {
-      void searchEstimateCustomers(customerQuery)
-        .then(setCustomerHits)
-        .catch(() => setCustomerHits([]));
-    }, 180);
-    return () => window.clearTimeout(handle);
+      void searchPodiumContacts(customerQuery)
+        .then((result) => {
+          if (cancelled) return;
+          setCustomerHits((prev) => {
+            const merged = [...result.customers];
+            for (const hit of prev) {
+              const exists = merged.some(
+                (item) =>
+                  item.id === hit.id ||
+                  (item.podiumContactUid && item.podiumContactUid === hit.podiumContactUid) ||
+                  (item.customerPhone && item.customerPhone === hit.customerPhone)
+              );
+              if (!exists) merged.push(hit);
+            }
+            return merged.slice(0, 20);
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled) setSearchingPodium(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
   }, [customerOpen, customerQuery]);
 
   useEffect(() => {
     if (!pickerTier) return;
-    void fetchPricebook(pricebookQuery)
-      .then((result) => setPricebookItems(result.items))
-      .catch(() => setPricebookItems([]));
-  }, [pickerTier, pricebookQuery]);
+    const handle = window.setTimeout(() => {
+      void fetchPricebook(pricebookQuery, false, { limit: pricebookPageSize, offset: pricebookOffset })
+        .then((result) => {
+          setPricebookItems(result.items);
+          setPricebookTotal(result.total ?? result.count ?? result.items.length);
+        })
+        .catch(() => {
+          setPricebookItems([]);
+          setPricebookTotal(0);
+        });
+    }, 180);
+    return () => window.clearTimeout(handle);
+  }, [pickerTier, pricebookQuery, pricebookOffset]);
 
   const publicLink = useMemo(() => shareUrl(draft.shareToken), [draft.shareToken]);
 
@@ -159,21 +210,26 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     }));
     setCustomerQuery(hit.customerName);
     setCustomerOpen(false);
-    if (hit.id && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone || !hit.podiumContactUid)) {
-      void hydrateEstimateCustomer(hit.id)
-        .then((hydrated) => {
-          setDraft((prev) => ({
-            ...prev,
-            customerName: hydrated.customerName || prev.customerName,
-            customerPhone: hydrated.customerPhone || prev.customerPhone,
-            customerEmail: hydrated.customerEmail || prev.customerEmail,
-            customerAddress: hydrated.customerAddress || prev.customerAddress,
-            podiumContactUid: hydrated.podiumContactUid || prev.podiumContactUid,
-            podiumUrl: hydrated.podiumUrl || prev.podiumUrl || podiumContactUrl(hydrated.podiumContactUid),
-          }));
-          setCustomerQuery(hydrated.customerName || hit.customerName);
-        })
-        .catch(() => undefined);
+    const applyHydrated = (hydrated: CustomerSearchHit) => {
+      setDraft((prev) => ({
+        ...prev,
+        customerName: hydrated.customerName || prev.customerName,
+        customerPhone: hydrated.customerPhone || prev.customerPhone,
+        customerEmail: hydrated.customerEmail || prev.customerEmail,
+        customerAddress: hydrated.customerAddress || prev.customerAddress,
+        podiumContactUid: hydrated.podiumContactUid || prev.podiumContactUid,
+        podiumUrl: hydrated.podiumUrl || prev.podiumUrl || podiumContactUrl(hydrated.podiumContactUid),
+      }));
+      setCustomerQuery(hydrated.customerName || hit.customerName);
+    };
+    if (hit.podiumContactUid && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone)) {
+      void hydratePodiumContact(hit.podiumContactUid)
+        .then(applyHydrated)
+        .catch(() => {
+          if (hit.id) void hydrateEstimateCustomer(hit.id).then(applyHydrated).catch(() => undefined);
+        });
+    } else if (hit.id && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone || !hit.podiumContactUid)) {
+      void hydrateEstimateCustomer(hit.id).then(applyHydrated).catch(() => undefined);
     }
   };
 
@@ -278,16 +334,19 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                   applyCustomer(customerHits[0]);
                 }
               }}
-              placeholder="Type a customer name from synced Podium contacts"
+              placeholder="Type a customer name, phone, or email"
               className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md"
             />
-            {customerOpen && customerQuery.trim() && customerHits.length === 0 ? (
+            {customerOpen && customerQuery.trim() && customerHits.length === 0 && !searchingPodium ? (
               <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg px-3 py-2 text-[11px] text-slate-500">
-                No matching customers yet. Try Refresh contacts if this person is in Podium.
+                No matching customers yet. Live Podium search runs after 2 characters.
               </div>
             ) : null}
-            {customerOpen && customerHits.length > 0 ? (
+            {customerOpen && (customerHits.length > 0 || searchingPodium) ? (
               <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg max-h-72 overflow-y-auto">
+                {searchingPodium ? (
+                  <div className="px-3 py-2 text-[11px] text-slate-500 border-b border-slate-100">Searching Podium…</div>
+                ) : null}
                 {customerHits.map((hit) => (
                   <button
                     key={`${hit.id}-${hit.podiumContactUid}-${hit.customerPhone}`}
@@ -553,6 +612,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                   onClick={() => {
                     setPickerTier(key);
                     setPricebookQuery('');
+                    setPricebookOffset(0);
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-md cursor-pointer"
                 >
@@ -607,7 +667,10 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <div className="p-4 space-y-3">
               <input
                 value={pricebookQuery}
-                onChange={(e) => setPricebookQuery(e.target.value)}
+                onChange={(e) => {
+                  setPricebookQuery(e.target.value);
+                  setPricebookOffset(0);
+                }}
                 placeholder="Search Pricebook"
                 className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
               />
@@ -638,6 +701,31 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                     </button>
                   ))
                 )}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-500">
+                <span>
+                  {pricebookTotal === 0
+                    ? '0 items'
+                    : `${pricebookOffset + 1}–${Math.min(pricebookOffset + pricebookItems.length, pricebookTotal)} of ${pricebookTotal}`}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={pricebookOffset <= 0}
+                    onClick={() => setPricebookOffset((prev) => Math.max(0, prev - pricebookPageSize))}
+                    className="px-2 py-1 font-semibold text-blue-800 bg-white border border-blue-200 rounded-md disabled:opacity-50 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pricebookOffset + pricebookPageSize >= pricebookTotal}
+                    onClick={() => setPricebookOffset((prev) => prev + pricebookPageSize)}
+                    className="px-2 py-1 font-semibold text-blue-800 bg-white border border-blue-200 rounded-md disabled:opacity-50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
             </div>
           </div>
