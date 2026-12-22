@@ -16,6 +16,7 @@ import {
   syncPodiumProducts,
   type PodiumStatus,
 } from '../dataClient';
+import { Microsoft365Card } from './Microsoft365Card';
 
 interface PodiumIntegrationPanelProps {
   open: boolean;
@@ -397,7 +398,12 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
   );
 
   if (variant === 'page') {
-    return panel;
+    return (
+      <div className="space-y-4">
+        {panel}
+        <Microsoft365Card onToast={onToast} />
+      </div>
+    );
   }
 
   return (

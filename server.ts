@@ -7,6 +7,7 @@ import { GenerateContentResponse, GoogleGenAI, ThinkingLevel, Type } from '@goog
 import { getIdentity } from './cursor/identity.ts';
 import { openStore } from './server/store.ts';
 import { isPublicPodiumPath, registerPodiumRoutes, type PodiumRequest } from './server/podium.ts';
+import { isPublicMicrosoftPath, registerMicrosoftRoutes } from './server/microsoft.ts';
 import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 
@@ -1234,7 +1235,12 @@ async function startServer() {
   });
 
   app.use('/api', (req, res, next) => {
-    if (req.path === '/health' || isPublicPodiumPath(req.path) || isPublicEstimatePath(req.path)) {
+    if (
+      req.path === '/health' ||
+      isPublicPodiumPath(req.path) ||
+      isPublicMicrosoftPath(req.path) ||
+      isPublicEstimatePath(req.path)
+    ) {
       next();
       return;
     }
@@ -1242,6 +1248,7 @@ async function startServer() {
   });
   registerWorkspaceRoutes(app);
   registerPodiumRoutes(app);
+  registerMicrosoftRoutes(app);
   registerEstimateRoutes(app);
 
   // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)

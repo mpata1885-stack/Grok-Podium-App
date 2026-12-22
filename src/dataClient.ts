@@ -490,6 +490,41 @@ export async function sendEstimateViaPodium(
   return result.estimate;
 }
 
+export interface Microsoft365Status {
+  configured: boolean;
+  connected: boolean;
+  email: string;
+  displayName: string;
+  redirectUri: string;
+  tenantId: string;
+  missingEnvVars: string[];
+  scopes: string[];
+  connectedAt: string | null;
+}
+
+export async function fetchMicrosoft365Status(): Promise<Microsoft365Status> {
+  return api<Microsoft365Status>('/api/microsoft/status');
+}
+
+export async function disconnectMicrosoft365(): Promise<void> {
+  await api('/api/microsoft/disconnect', { method: 'POST', body: '{}' });
+}
+
+export async function sendEstimateEmail(
+  id: string,
+  payload: { to?: string; cc?: string; subject?: string; personalNote?: string }
+): Promise<{
+  estimate: import('./types/estimates').HvacEstimate;
+  from: string;
+  to: string;
+  savedToSentItems: boolean;
+}> {
+  return api(`/api/estimates/${encodeURIComponent(id)}/send-email`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchPublicEstimate(shareToken: string): Promise<{
   estimateNumber: string;
   status: import('./types/estimates').EstimateStatus;

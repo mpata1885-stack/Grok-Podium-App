@@ -1,0 +1,181 @@
+import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
+import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+
+export function isValidEmail(value: string): boolean {
+  const email = value.trim();
+  return email.length > 2 && email.length <= 160 && EMAIL_PATTERN.test(email);
+}
+
+export function parseEmailList(value: string): string[] {
+  return value
+    .split(/[;,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function defaultEstimateEmailSubject(estimateNumber: string): string {
+  return `Your HVAC Estimate (${estimateNumber}) — Monomoy Mechanical`;
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function optionHighlights(tier: EstimateTier): string[] {
+  const highlights: string[] = [];
+  if (tier.subtitle.trim()) highlights.push(tier.subtitle.trim());
+  if (tier.summary.trim()) highlights.push(tier.summary.trim());
+  for (const item of tier.lineItems) {
+    if (!isLineIncluded(item) || item.kind === 'discount') continue;
+    const name = item.name.trim();
+    if (name && !highlights.includes(name)) highlights.push(name);
+    if (highlights.length >= 5) break;
+  }
+  return highlights.slice(0, 5);
+}
+
+function optionCardHtml(tier: EstimateTier, recommended: boolean): string {
+  const highlights = optionHighlights(tier)
+    .map(
+      (item) =>
+        `<li style="margin:0 0 6px 0;color:#334155;font-size:13px;line-height:1.45;">${escapeHtml(item)}</li>`
+    )
+    .join('');
+  const border = recommended ? '#157a4a' : '#d5f0e1';
+  const badge = recommended
+    ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#157a4a;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
+    : '';
+  return `
+    <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${border};border-radius:12px;background:#ffffff;">
+        <tr>
+          <td style="padding:16px 14px 18px 14px;">
+            ${badge}
+            <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(tier.title || 'Option')}</div>
+            <ul style="margin:10px 0 12px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
+            <div style="font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(tierTotal(tier)))}</div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  `;
+}
+
+export function buildEstimateEmailHtml(input: {
+  estimate: HvacEstimate;
+  personalNote: string;
+  viewUrl: string;
+}): string {
+  const { estimate, personalNote, viewUrl } = input;
+  const customerName = estimate.customerName.trim() || 'there';
+  const address = estimate.customerAddress.trim();
+  const noteHtml = personalNote.trim()
+    ? `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;white-space:pre-wrap;">${escapeHtml(personalNote.trim())}</p>`
+    : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
+
+  const cards = estimate.tiers
+    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key))
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(defaultEstimateEmailSubject(estimate.estimateNumber))}</title>
+  <style>
+    @media only screen and (max-width: 640px) {
+      .option-card { display:block !important; width:100% !important; }
+      .email-shell { width:100% !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background:#eef6f1;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef6f1;padding:16px 0;">
+    <tr>
+      <td align="center">
+        <table role="presentation" class="email-shell" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #d5f0e1;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="height:4px;background:#157a4a;"></td>
+          </tr>
+          <tr>
+            <td style="padding:22px 24px 8px 24px;background:#0d3f29;">
+              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#aee0c6;font-weight:700;">Monomoy Mechanical</div>
+              <div style="margin-top:6px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
+              <div style="margin-top:4px;font-size:13px;color:#d5f0e1;">${escapeHtml(estimate.estimateNumber)} · Good / Better / Best</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 24px 8px 24px;">
+              ${noteHtml}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#edf8f2;border:1px solid #d5f0e1;border-radius:12px;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#11633c;">Prepared for</div>
+                    <div style="margin-top:4px;font-size:16px;font-weight:700;color:#072618;">${escapeHtml(estimate.customerName.trim() || 'Customer')}</div>
+                    <div style="margin-top:4px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(address || 'Service address on file with Monomoy Mechanical')}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 18px 8px 18px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  ${cards}
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:18px 24px 8px 24px;">
+              <a href="${escapeHtml(viewUrl)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#157a4a;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;">View &amp; Approve Estimate</a>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:0 24px 22px 24px;">
+              <div style="font-size:12px;line-height:1.5;color:#64748b;">If the button does not work, copy and paste this link:</div>
+              <div style="margin-top:6px;font-size:12px;line-height:1.5;word-break:break-all;">
+                <a href="${escapeHtml(viewUrl)}" style="color:#11633c;">${escapeHtml(viewUrl)}</a>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 24px 20px 24px;background:#edf8f2;border-top:1px solid #d5f0e1;">
+              <div style="font-size:12px;line-height:1.5;color:#0f4f32;">Monomoy Mechanical · Cape Cod HVAC · Reply to this email with any questions.</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+export function buildEstimateEmailText(input: {
+  estimate: HvacEstimate;
+  personalNote: string;
+  viewUrl: string;
+}): string {
+  const { estimate, personalNote, viewUrl } = input;
+  const lines = [
+    personalNote.trim() || `Hi ${estimate.customerName.split(' ')[0] || 'there'}, here is your Monomoy Mechanical HVAC estimate.`,
+    '',
+    `Customer: ${estimate.customerName || 'Customer'}`,
+    estimate.customerAddress ? `Service address: ${estimate.customerAddress}` : '',
+    '',
+    ...estimate.tiers.map((tier) => `${tier.title}: ${formatMoney(tierTotal(tier))}${tier.summary ? ` — ${tier.summary}` : ''}`),
+    '',
+    `View & Approve Estimate: ${viewUrl}`,
+  ];
+  return lines.filter((line, index, all) => line !== '' || all[index - 1] !== '').join('\n');
+}

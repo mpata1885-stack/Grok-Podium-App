@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Copy, Loader2, Plus, Search, Trash2 } from 'lucide-react';
+import { Copy, Loader2, Mail, Plus, Search, Trash2 } from 'lucide-react';
 import { createEstimate, deleteEstimate, duplicateEstimate, fetchEstimates } from '../dataClient';
 import type { EstimateStatus, HvacEstimate } from '../types/estimates';
 import { ESTIMATE_STATUSES } from '../types/estimates';
 import { formatMoney, tierTotal } from '../utils/estimateMath';
+import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
 
 interface EstimatesListViewProps {
   onOpen: (estimate: HvacEstimate) => void;
   onToast: (message: string) => void;
+  onOpenIntegrations?: () => void;
 }
 
 const STATUS_TONE: Record<EstimateStatus, string> = {
@@ -17,12 +19,13 @@ const STATUS_TONE: Record<EstimateStatus, string> = {
   Declined: 'bg-red-50 text-red-800 border-red-200',
 };
 
-export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, onToast }) => {
+export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, onToast, onOpenIntegrations }) => {
   const [estimates, setEstimates] = useState<HvacEstimate[]>([]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [emailEstimate, setEmailEstimate] = useState<HvacEstimate | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,6 +124,11 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
                     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_TONE[estimate.status]}`}>
                       {estimate.status}
                     </span>
+                    {emailedBadgeLabel(estimate) ? (
+                      <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        {emailedBadgeLabel(estimate)}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-1 text-sm text-slate-800 truncate">
                     {estimate.customerName || 'No customer selected'}
@@ -136,6 +144,14 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
                   <div>{estimate.salesRep || 'Unassigned'} · {estimate.expirationDate || 'No expiration'}</div>
                 </div>
                 <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEmailEstimate(estimate)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
+                  >
+                    <Mail className="w-3 h-3" />
+                    Email Estimate
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -173,6 +189,18 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
           })}
         </div>
       )}
+      {emailEstimate ? (
+        <EmailEstimateModal
+          estimate={emailEstimate}
+          onClose={() => setEmailEstimate(null)}
+          onSent={(sent) => {
+            setEmailEstimate(sent);
+            void load();
+          }}
+          onToast={onToast}
+          onOpenIntegrations={onOpenIntegrations}
+        />
+      ) : null}
     </div>
   );
 };
