@@ -19,6 +19,7 @@ import {
   searchEstimateCustomers,
   searchPodiumContacts,
   PodiumEstimateSendError,
+  requestWorkspaceRefresh,
   sendEstimateViaPodium,
   syncPodiumNow,
   updateEstimate,
@@ -395,7 +396,8 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               setSyncingContacts(true);
               void syncPodiumNow()
                 .then((result) => {
-                  onToast(`Synced the 50 most recent Podium contacts: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`);
+                  onToast(`${result.message}: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`);
+                  requestWorkspaceRefresh();
                   return searchEstimateCustomers(customerQuery).then(setCustomerHits);
                 })
                 .catch((err) => onToast(err instanceof Error ? err.message : 'Contact sync failed.'))
