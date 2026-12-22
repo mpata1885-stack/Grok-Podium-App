@@ -557,14 +557,47 @@ export async function deleteEstimate(id: string): Promise<void> {
   await api(`/api/estimates/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export class PodiumEstimateSendError extends Error {
+  optedOut: boolean;
+  channel: 'phone' | 'email' | '';
+  identifier: string;
+
+  constructor(
+    message: string,
+    options: { optedOut?: boolean; channel?: 'phone' | 'email' | ''; identifier?: string } = {}
+  ) {
+    super(message);
+    this.name = 'PodiumEstimateSendError';
+    this.optedOut = Boolean(options.optedOut);
+    this.channel = options.channel || '';
+    this.identifier = options.identifier || '';
+  }
+}
+
 export async function sendEstimateViaPodium(
   id: string,
-  payload: { message: string; phone?: string; email?: string }
+  payload: { message: string; phone?: string; email?: string; channel?: 'phone' | 'email' }
 ): Promise<import('./types/estimates').HvacEstimate> {
-  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
-    `/api/estimates/${encodeURIComponent(id)}/send`,
-    { method: 'POST', body: JSON.stringify(payload) }
-  );
+  const res = await fetch(`/api/estimates/${encodeURIComponent(id)}/send-podium`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = (await res.json().catch(() => ({}))) as {
+    estimate?: import('./types/estimates').HvacEstimate;
+    error?: string;
+    optedOut?: boolean;
+    channel?: 'phone' | 'email';
+    identifier?: string;
+  };
+  if (!res.ok || !result.estimate) {
+    throw new PodiumEstimateSendError(result.error || `Request failed (${res.status})`, {
+      optedOut: Boolean(result.optedOut) || /opted out|opt out|opt-out/i.test(result.error || ''),
+      channel: result.channel || payload.channel || '',
+      identifier: result.identifier || '',
+    });
+  }
   return result.estimate;
 }
 

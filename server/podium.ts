@@ -2,8 +2,18 @@ import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import type { CustomerSearchHit } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
+import {
+  contactTextMatchesQuery,
+  formatPodiumOptOutMessage,
+  isPodiumOptOutError,
+  isValidEmailAddress,
+  normalizePhoneForPodium,
+  resolvePodiumSendChannel,
+  sanitizePhoneDisplay,
+  type PodiumSendChannel,
+} from '../src/utils/phone.ts';
 import { podiumContactUrl } from '../src/utils/podium.ts';
-import { clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
+import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   clearPodiumConnection,
   consumePodiumOauthState,
@@ -166,9 +176,28 @@ function firstString(...values: unknown[]): string {
 }
 
 function normalizePhone(value: string): string {
-  const digits = value.replace(/\D+/g, '');
+  const digits = sanitizePhoneDisplay(value).replace(/\D+/g, '');
   if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
   return digits;
+}
+
+export class PodiumSendError extends Error {
+  status: number;
+  optedOut: boolean;
+  channel: PodiumSendChannel;
+  identifier: string;
+
+  constructor(
+    message: string,
+    options: { status?: number; optedOut?: boolean; channel: PodiumSendChannel; identifier: string }
+  ) {
+    super(message);
+    this.name = 'PodiumSendError';
+    this.status = options.status ?? 502;
+    this.optedOut = Boolean(options.optedOut);
+    this.channel = options.channel;
+    this.identifier = options.identifier;
+  }
 }
 
 function normalizeEmail(value: string): string {
@@ -630,7 +659,7 @@ export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boole
     updates.customerName = clampStr(details.name, VALIDATION_LIMITS.nameMax);
   }
   if (details.phone && missingPhone) {
-    updates.customerPhone = clampStr(details.phone, VALIDATION_LIMITS.phoneMax);
+    updates.customerPhone = clampPhone(details.phone, VALIDATION_LIMITS.phoneMax);
   }
   if (details.email && missingEmail) {
     updates.customerEmail = clampStr(details.email, VALIDATION_LIMITS.emailMax);
@@ -742,7 +771,7 @@ function leadRowToHit(id: string, data: JsonRecord, source: string): CustomerSea
   return {
     id,
     customerName,
-    customerPhone: clampStr(firstString(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(firstString(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(firstString(data.customerEmail, data.email), VALIDATION_LIMITS.emailMax),
     customerAddress: clampStr(
       firstString(data.address, data.customerAddress, data.streetAddress),
@@ -764,7 +793,7 @@ function mappedContactToHit(
   return {
     id: leadId,
     customerName: customerName || mapped.phone || mapped.email || 'Podium contact',
-    customerPhone: clampStr(mapped.phone, VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(mapped.phone, VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(mapped.email, VALIDATION_LIMITS.emailMax),
     customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(mapped.uid, 80),
@@ -781,9 +810,10 @@ function localSalesLeadHits(query: string): CustomerSearchHit[] {
     if (!hit) continue;
     if (q) {
       const haystack = [hit.customerName, hit.customerPhone, hit.customerEmail, hit.customerAddress, hit.podiumContactUid]
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(q)) continue;
+        .join(' ');
+      const digits = normalizePhone(q);
+      const phoneHit = Boolean(digits && normalizePhone(hit.customerPhone).includes(digits));
+      if (!contactTextMatchesQuery(haystack, q) && !phoneHit) continue;
     }
     hits.push(hit);
   }
@@ -795,8 +825,9 @@ function looksLikeEmail(value: string): boolean {
 }
 
 function looksLikePhone(value: string): boolean {
-  const digits = normalizePhone(value);
-  return digits.length >= 7 && digits.length <= 15 && /^[\d\s()+.\-]+$/.test(value.trim());
+  const cleaned = sanitizePhoneDisplay(value);
+  const digits = normalizePhone(cleaned);
+  return digits.length >= 7 && digits.length <= 15 && /^[\d\s()+.\-]+$/.test(cleaned);
 }
 
 function contactMatchesQuery(
@@ -805,8 +836,8 @@ function contactMatchesQuery(
 ): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const haystack = [mapped.name, mapped.phone, mapped.email, mapped.address, mapped.uid].join(' ').toLowerCase();
-  if (haystack.includes(q)) return true;
+  const haystack = [mapped.name, mapped.phone, mapped.email, mapped.address, mapped.uid].join(' ');
+  if (contactTextMatchesQuery(haystack, q)) return true;
   const digits = normalizePhone(query);
   return Boolean(digits && normalizePhone(mapped.phone).includes(digits));
 }
@@ -876,16 +907,44 @@ async function searchPodiumContactsLive(query: string): Promise<JsonRecord[]> {
     }
   }
 
+  const collectMatches = (contacts: JsonRecord[]): JsonRecord[] =>
+    contacts.filter((contact) => contactMatchesQuery(contactFromUnknown(contact), q));
+
   for (const path of attempts) {
     const listed = await queryPodiumContactList(path);
     if (!listed.ok) continue;
-    const matched = listed.contacts.filter((contact) => contactMatchesQuery(contactFromUnknown(contact), q));
+    const matched = collectMatches(listed.contacts);
     if (matched.length > 0) return matched;
     if (listed.contacts.length > 0 && matched.length === 0) {
       console.warn(
         `Podium ${path} returned ${listed.contacts.length} contacts that did not match "${q}"; trying the next search fallback.`
       );
     }
+  }
+
+  const words = q.split(/\s+/).filter((word) => word.length >= 2);
+  if (words.length > 1) {
+    const seen = new Set<string>();
+    const pooled: JsonRecord[] = [];
+    for (const word of words) {
+      const encodedWord = encodeURIComponent(word);
+      for (const path of [
+        `/contacts?search=${encodedWord}&limit=25`,
+        `/contacts?name=${encodedWord}&limit=25`,
+      ]) {
+        const listed = await queryPodiumContactList(path);
+        if (!listed.ok) continue;
+        for (const contact of listed.contacts) {
+          const mapped = contactFromUnknown(contact);
+          const key = mapped.uid || `${mapped.phone}|${mapped.email}|${mapped.name}`;
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          pooled.push(contact);
+        }
+      }
+    }
+    const matched = collectMatches(pooled);
+    if (matched.length > 0) return matched;
   }
   return [];
 }
@@ -1169,7 +1228,7 @@ export function upsertLeadFromPodium(input: {
       updates.customerName = clampStr(input.name, VALIDATION_LIMITS.nameMax);
     }
     if (input.phone && !String(existing.data.customerPhone || '').trim()) {
-      updates.customerPhone = clampStr(input.phone, VALIDATION_LIMITS.phoneMax);
+      updates.customerPhone = clampPhone(input.phone, VALIDATION_LIMITS.phoneMax);
     }
     if (input.email && !String(existing.data.customerEmail || '').trim()) {
       updates.customerEmail = clampStr(input.email, VALIDATION_LIMITS.emailMax);
@@ -1191,7 +1250,7 @@ export function upsertLeadFromPodium(input: {
     ownerId: SYSTEM_OWNER_ID,
     workspaceId: SHARED_WORKSPACE_ID,
     customerName: clampStr(input.name, VALIDATION_LIMITS.nameMax) || 'Podium Lead',
-    customerPhone: clampStr(input.phone, VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(input.phone, VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(input.email, VALIDATION_LIMITS.emailMax),
     address: clampStr(input.address, VALIDATION_LIMITS.addressMax),
     createdDate: defaultTodayStr(),
@@ -1646,12 +1705,28 @@ export async function sendPodiumEstimateMessage(input: {
   phone: string;
   email: string;
   locationUid: string;
-}): Promise<{ uid: string }> {
-  const phone = input.phone.trim();
+  channel?: PodiumSendChannel;
+}): Promise<{ uid: string; channel: PodiumSendChannel; identifier: string }> {
+  const phone = sanitizePhoneDisplay(input.phone);
   const email = input.email.trim();
-  const channel = phone
-    ? { type: 'phone', identifier: phone }
-    : { type: 'email', identifier: email };
+  const sendChannel = resolvePodiumSendChannel(input.channel, phone, email);
+  const identifier =
+    sendChannel === 'phone' ? normalizePhoneForPodium(phone) : email;
+  if (sendChannel === 'phone' && !identifier) {
+    throw new PodiumSendError('Add a valid customer phone number before sending a Podium text.', {
+      status: 400,
+      channel: sendChannel,
+      identifier: phone,
+    });
+  }
+  if (sendChannel === 'email' && !isValidEmailAddress(identifier)) {
+    throw new PodiumSendError('Add a valid customer email before sending through Podium email.', {
+      status: 400,
+      channel: sendChannel,
+      identifier: email,
+    });
+  }
+  const channel = { type: sendChannel, identifier };
   const payload: JsonRecord = {
     body: input.body,
     locationUid: input.locationUid,
@@ -1668,9 +1743,22 @@ export async function sendPodiumEstimateMessage(input: {
     body: JSON.stringify(payload),
   });
   if (!result.ok) {
-    throw new Error(podiumApiErrorMessage(result, '/messages'));
+    const rawMessage = podiumApiErrorMessage(result, '/messages');
+    if (isPodiumOptOutError(rawMessage)) {
+      throw new PodiumSendError(formatPodiumOptOutMessage(sendChannel, identifier), {
+        status: 409,
+        optedOut: true,
+        channel: sendChannel,
+        identifier,
+      });
+    }
+    throw new PodiumSendError(rawMessage, {
+      status: 502,
+      channel: sendChannel,
+      identifier,
+    });
   }
-  return { uid: extractUid(result.json) };
+  return { uid: extractUid(result.json), channel: sendChannel, identifier };
 }
 
 function isoOrNull(ms: number): string | null {

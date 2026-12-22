@@ -15,8 +15,15 @@ import {
 } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
 import { recommendedTierOf, roundMoney } from '../src/utils/estimateMath.ts';
+import {
+  contactTextMatchesQuery,
+  isValidEmailAddress,
+  normalizePhoneForPodium,
+  resolvePodiumSendChannel,
+  sanitizePhoneDisplay,
+} from '../src/utils/phone.ts';
 import { DEFAULT_PODIUM_URL, podiumContactUrl } from '../src/utils/podium.ts';
-import { clampDateStr, clampStr, makeDocId, nowIso } from './sanitize.ts';
+import { clampDateStr, clampPhone, clampStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   countPricebookItems,
   deleteEstimate,
@@ -41,6 +48,7 @@ import {
 import {
   hydrateStoredLeadFromPodium,
   mergeCustomerSearchHits,
+  PodiumSendError,
   resolvePodiumLocationUid,
   sendPodiumEstimateMessage,
   syncPodiumProducts,
@@ -221,7 +229,7 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     estimateNumber: row.estimateNumber,
     status: clampStatus(row.status || data.status),
     customerName: clampStr(asString(data.customerName) || row.customerName, VALIDATION_LIMITS.nameMax),
-    customerPhone: clampStr(asString(data.customerPhone), VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(asString(data.customerPhone), VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(asString(data.customerEmail), VALIDATION_LIMITS.emailMax),
     customerAddress: clampStr(asString(data.customerAddress), VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(asString(data.podiumContactUid), 80),
@@ -309,7 +317,7 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     estimateNumber: nextEstimateNumber(),
     status: 'Draft',
     customerName: clampStr(asString(input.customerName), VALIDATION_LIMITS.nameMax),
-    customerPhone: clampStr(asString(input.customerPhone), VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(asString(input.customerPhone), VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(asString(input.customerEmail), VALIDATION_LIMITS.emailMax),
     customerAddress: clampStr(asString(input.customerAddress), VALIDATION_LIMITS.addressMax),
     podiumContactUid: contactUid,
@@ -355,7 +363,7 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
         : existing.customerName,
     customerPhone:
       patch.customerPhone !== undefined
-        ? clampStr(asString(patch.customerPhone), VALIDATION_LIMITS.phoneMax)
+        ? clampPhone(asString(patch.customerPhone), VALIDATION_LIMITS.phoneMax)
         : existing.customerPhone,
     customerEmail:
       patch.customerEmail !== undefined
@@ -415,7 +423,7 @@ function firstFilled(...values: unknown[]): string {
 }
 
 function phoneDigits(value: string): string {
-  const digits = value.replace(/\D+/g, '');
+  const digits = sanitizePhoneDisplay(value).replace(/\D+/g, '');
   if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
   return digits;
 }
@@ -431,7 +439,7 @@ function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerS
   return {
     id,
     customerName,
-    customerPhone: clampStr(firstFilled(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
+    customerPhone: clampPhone(firstFilled(data.customerPhone, data.phone), VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(firstFilled(data.customerEmail, data.email), VALIDATION_LIMITS.emailMax),
     customerAddress: clampStr(
       firstFilled(data.address, data.customerAddress, data.streetAddress),
@@ -480,10 +488,10 @@ function customerMatchesQuery(hit: CustomerSearchHit, query: string): boolean {
     hit.customerEmail,
     hit.customerAddress,
     hit.podiumContactUid,
-  ]
-    .join(' ')
-    .toLowerCase();
-  return haystack.includes(query);
+  ].join(' ');
+  if (contactTextMatchesQuery(haystack, query)) return true;
+  const digits = phoneDigits(query);
+  return Boolean(digits && phoneDigits(hit.customerPhone).includes(digits));
 }
 
 function customerSearchRank(hit: CustomerSearchHit, query: string): number {
@@ -971,7 +979,7 @@ export function registerEstimateRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/estimates/:id/send', async (req, res) => {
+  const sendEstimateViaPodium = async (req: Request, res: Response) => {
     const row = getEstimate(req.params.id);
     if (!row) {
       sendError(res, 404, 'Estimate not found.');
@@ -984,10 +992,17 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 400, 'Message text is required.');
       return;
     }
-    const phone = clampStr(asString(body.phone) || estimate.customerPhone, VALIDATION_LIMITS.phoneMax);
+    const phone = clampPhone(asString(body.phone) || estimate.customerPhone, VALIDATION_LIMITS.phoneMax);
     const email = clampStr(asString(body.email) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
-    if (!phone && !email) {
-      sendError(res, 400, 'Add a customer phone or email before sending through Podium.');
+    const channel = resolvePodiumSendChannel(body.channel, phone, email);
+    if (channel === 'phone') {
+      const normalizedPhone = normalizePhoneForPodium(phone);
+      if (!normalizedPhone) {
+        sendError(res, 400, 'Add a valid customer phone number before sending a Podium text.');
+        return;
+      }
+    } else if (!isValidEmailAddress(email)) {
+      sendError(res, 400, 'Add a valid customer email before sending through Podium email.');
       return;
     }
     try {
@@ -996,18 +1011,33 @@ export function registerEstimateRoutes(app: Express): void {
         contactName: estimate.customerName,
         phone,
         email,
+        channel,
         locationUid: await resolvePodiumLocationUid(),
       });
       const next = persistEstimate({
         ...estimate,
+        customerPhone: phone || estimate.customerPhone,
+        customerEmail: email || estimate.customerEmail,
         status: estimate.status === 'Accepted' ? 'Accepted' : 'Sent',
         sentAt: nowIso(),
       });
-      res.json({ ok: true, estimate: next, podium: sent });
+      res.json({ ok: true, estimate: next, podium: sent, channel });
     } catch (err) {
+      if (err instanceof PodiumSendError) {
+        res.status(err.status).json({
+          error: err.message,
+          optedOut: err.optedOut,
+          channel: err.channel,
+          identifier: err.identifier,
+        });
+        return;
+      }
       sendError(res, 502, err instanceof Error ? err.message : 'Unable to send the estimate through Podium.');
     }
-  });
+  };
+
+  app.post('/api/estimates/:id/send', sendEstimateViaPodium);
+  app.post('/api/estimates/:id/send-podium', sendEstimateViaPodium);
 
   app.get('/api/public/estimates/:shareToken', (req, res) => {
     const row = getEstimateByShareToken(req.params.shareToken);
