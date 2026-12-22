@@ -41,6 +41,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
   const [cc, setCc] = useState('');
   const [subject, setSubject] = useState(defaultSubject(estimate.estimateNumber));
   const [personalNote, setPersonalNote] = useState(DEFAULT_NOTE);
+  const [systemSummary, setSystemSummary] = useState(estimate.systemSummary || '');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -50,7 +51,8 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
   useEffect(() => {
     setTo(estimate.customerEmail);
     setSubject(defaultSubject(estimate.estimateNumber));
-  }, [estimate.customerEmail, estimate.estimateNumber]);
+    setSystemSummary(estimate.systemSummary || '');
+  }, [estimate.customerEmail, estimate.estimateNumber, estimate.systemSummary]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -169,6 +171,16 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
               className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
             />
           </label>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">System Summary</span>
+            <textarea
+              value={systemSummary}
+              onChange={(e) => setSystemSummary(e.target.value)}
+              placeholder="Write a brief overview of the proposed system for the customer email..."
+              rows={4}
+              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+            />
+          </label>
 
           <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 space-y-1">
             <div className="font-semibold text-slate-700">Good / Better / Best preview</div>
@@ -213,6 +225,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                 void updateEstimate(estimate.id, {
                   ...estimate,
                   customerEmail: to.trim() || estimate.customerEmail,
+                  systemSummary: systemSummary.trim(),
                 })
                   .then((saved) =>
                     sendEstimateEmail(saved.id, {
@@ -220,6 +233,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                       cc: cc.trim(),
                       subject: subject.trim(),
                       personalNote: personalNote.trim(),
+                      systemSummary: systemSummary.trim(),
                     })
                   )
                   .then((result) => {

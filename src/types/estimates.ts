@@ -40,6 +40,7 @@ export interface HvacEstimate {
   podiumUrl: string;
   salesRep: string;
   notes: string;
+  systemSummary?: string;
   expirationDate: string;
   recommendedTier: EstimateTierKey;
   tiers: EstimateTier[];

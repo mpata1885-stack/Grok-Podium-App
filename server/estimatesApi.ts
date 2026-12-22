@@ -236,6 +236,10 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     podiumUrl: clampStr(asString(data.podiumUrl) || DEFAULT_PODIUM_URL, VALIDATION_LIMITS.podiumUrlMax),
     salesRep: clampStr(asString(data.salesRep), 80),
     notes: clampStr(asString(data.notes), 4000),
+    systemSummary: clampStr(
+      data.systemSummary !== undefined ? asString(data.systemSummary) : row.systemSummary,
+      4000
+    ),
     expirationDate: clampDateStr(asString(data.expirationDate)),
     recommendedTier,
     tiers: sanitizeTiers(data.tiers, recommendedTier),
@@ -279,6 +283,7 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     emailedTo: estimate.emailedTo || '',
     emailSendCount: Number(estimate.emailSendCount || 0) || 0,
     emailHistory: Array.isArray(estimate.emailHistory) ? estimate.emailHistory : [],
+    systemSummary: clampStr(asString(estimate.systemSummary), 4000),
     updatedAt: nowIso(),
   };
   putEstimate({
@@ -294,6 +299,7 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     emailedAt: next.emailedAt,
     emailedTo: next.emailedTo,
     emailSendCount: next.emailSendCount,
+    systemSummary: next.systemSummary || '',
   });
   return hydrateEstimate(getEstimate(next.id)!);
 }
@@ -324,6 +330,7 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     podiumUrl: clampStr(asString(input.podiumUrl) || podiumContactUrl(contactUid), VALIDATION_LIMITS.podiumUrlMax),
     salesRep: clampStr(asString(input.salesRep) || salesRepFallback, 80),
     notes: clampStr(asString(input.notes), 4000),
+    systemSummary: clampStr(asString(input.systemSummary), 4000),
     expirationDate: clampDateStr(asString(input.expirationDate)) || defaultExpiration(),
     recommendedTier,
     tiers: sanitizeTiers(input.tiers, recommendedTier).map((tier) =>
@@ -382,6 +389,8 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
           : existing.podiumUrl,
     salesRep: patch.salesRep !== undefined ? clampStr(asString(patch.salesRep), 80) : existing.salesRep,
     notes: patch.notes !== undefined ? clampStr(asString(patch.notes), 4000) : existing.notes,
+    systemSummary:
+      patch.systemSummary !== undefined ? clampStr(asString(patch.systemSummary), 4000) : existing.systemSummary,
     expirationDate:
       patch.expirationDate !== undefined
         ? clampDateStr(asString(patch.expirationDate))
@@ -879,6 +888,7 @@ export function registerEstimateRoutes(app: Express): void {
       podiumUrl: source.podiumUrl,
       salesRep: source.salesRep,
       notes: source.notes,
+      systemSummary: source.systemSummary || '',
       expirationDate: source.expirationDate,
       recommendedTier: source.recommendedTier,
       tiers: source.tiers.map((tier) => ({
@@ -928,6 +938,13 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 400, 'Enter a valid CC email address, or leave CC blank.');
       return;
     }
+    const estimateForSend =
+      body.systemSummary !== undefined
+        ? persistEstimate({
+            ...estimate,
+            systemSummary: clampStr(asString(body.systemSummary), 4000),
+          })
+        : estimate;
     if (!isMicrosoftConfigured()) {
       sendError(res, 400, 'Microsoft 365 is not configured. Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.');
       return;
@@ -937,9 +954,9 @@ export function registerEstimateRoutes(app: Express): void {
       return;
     }
     const origin = resolvePublicBaseUrl(req);
-    const viewUrl = `${origin}/estimate/${estimate.shareToken}`;
+    const viewUrl = `${origin}/estimate/${estimateForSend.shareToken}`;
     const html = buildEstimateEmailHtml({
-      estimate,
+      estimate: estimateForSend,
       personalNote,
       viewUrl,
       financingApplyUrl: getFinancingApplyUrl(),
@@ -954,17 +971,17 @@ export function registerEstimateRoutes(app: Express): void {
       const fromEmail = getMicrosoftTokens()?.userEmail || '';
       const sentAt = nowIso();
       const history = [
-        ...(estimate.emailHistory || []),
+        ...(estimateForSend.emailHistory || []),
         { at: sentAt, to, cc: ccList.join(', '), subject, from: fromEmail },
       ].slice(-25);
       const next = persistEstimate({
-        ...estimate,
-        customerEmail: estimate.customerEmail || to,
-        status: estimate.status === 'Draft' ? 'Sent' : estimate.status,
-        sentAt: estimate.sentAt || sentAt,
+        ...estimateForSend,
+        customerEmail: estimateForSend.customerEmail || to,
+        status: estimateForSend.status === 'Draft' ? 'Sent' : estimateForSend.status,
+        sentAt: estimateForSend.sentAt || sentAt,
         emailedAt: sentAt,
         emailedTo: to,
-        emailSendCount: (estimate.emailSendCount || 0) + 1,
+        emailSendCount: (estimateForSend.emailSendCount || 0) + 1,
         emailHistory: history,
       });
       res.json({
