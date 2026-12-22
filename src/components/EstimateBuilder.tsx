@@ -506,16 +506,6 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           rows={3}
           className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
         />
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-semibold text-slate-600">System Summary</span>
-          <textarea
-            value={draft.systemSummary || ''}
-            onChange={(e) => setDraft((prev) => ({ ...prev, systemSummary: e.target.value }))}
-            placeholder="Write a brief overview of the proposed system for the customer email..."
-            rows={4}
-            className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
-          />
-        </label>
       </div>
 
       <div className="grid gap-3 grid-cols-1 xl:grid-cols-3">

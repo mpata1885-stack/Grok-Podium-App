@@ -17,6 +17,7 @@ const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
 const COMPANY_PHONE_TEL = 'tel:+15089874822';
 const COMPANY_EMAIL = 'mpatalano@monomoymechanical.com';
 const DESCRIPTION_PREVIEW_CHARS = 160;
+const DESCRIPTION_PREVIEW_LINES = 4;
 
 interface PublicEstimatePageProps {
   shareToken: string;
@@ -53,6 +54,18 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const expandOptionId = useMemo(() => readExpandOptionId(), [shareToken]);
+
+  useEffect(() => {
+    if (!estimate || !expandOptionId) return;
+    const match = estimate.tiers.find((tier) => optionMatchesExpand(tier, expandOptionId));
+    if (!match) return;
+    const handle = window.setTimeout(() => {
+      document.getElementById(`option-${match.key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    return () => window.clearTimeout(handle);
+  }, [estimate, expandOptionId]);
 
   if (error) {
     return (
@@ -195,6 +208,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                     accepted={estimate.acceptedTier === tier.key}
                     locked={accepted || declined}
                     financingApplyUrl={financingApplyUrl}
+                    initiallyExpanded={optionMatchesExpand(tier, expandOptionId)}
                     onView={() => setViewTier(tier)}
                     onSign={() => {
                       setApproveError(null);
@@ -281,22 +295,30 @@ const OptionCard: React.FC<{
   accepted: boolean;
   locked: boolean;
   financingApplyUrl: string;
+  initiallyExpanded: boolean;
   onView: () => void;
   onSign: () => void;
-}> = ({ tier, recommended, accepted, locked, financingApplyUrl, onView, onSign }) => {
-  const [expanded, setExpanded] = useState(false);
+}> = ({ tier, recommended, accepted, locked, financingApplyUrl, initiallyExpanded, onView, onSign }) => {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const included = useMemo(() => tier.lineItems.filter(isLineIncluded), [tier.lineItems]);
   const total = tierTotal(tier);
-  const description = [tier.summary, ...included.map((item) => item.name)].filter(Boolean).join(' · ');
-  const longDescription = description.length > DESCRIPTION_PREVIEW_CHARS || included.length > 3;
+  const description = (tier.summary || '').trim();
+  const longDescription =
+    description.length > DESCRIPTION_PREVIEW_CHARS ||
+    description.split(/\n/).length > DESCRIPTION_PREVIEW_LINES ||
+    included.some((item) => Boolean(item.description?.trim())) ||
+    included.length > 3;
   const visibleItems = expanded ? included : included.slice(0, 3);
-  const summaryText =
-    expanded || tier.summary.length <= DESCRIPTION_PREVIEW_CHARS
-      ? tier.summary
-      : `${tier.summary.slice(0, DESCRIPTION_PREVIEW_CHARS).trim()}…`;
+
+  useEffect(() => {
+    setExpanded(initiallyExpanded);
+  }, [initiallyExpanded, tier.key]);
 
   return (
-    <article className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col print-break-inside-avoid">
+    <article
+      id={`option-${tier.key}`}
+      className="scroll-mt-4 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col print-break-inside-avoid"
+    >
       <div className="h-1.5 bg-[#059669]" />
       <div className="px-4 pt-3">
         <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-center">
@@ -324,7 +346,26 @@ const OptionCard: React.FC<{
 
         <div>
           <div className="text-xs font-semibold text-slate-700">We propose the following:</div>
-          {summaryText ? <p className="mt-1 text-sm text-slate-600">{summaryText}</p> : null}
+          {description ? (
+            <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+              <p
+                className={`text-sm text-slate-600 whitespace-pre-wrap ${
+                  expanded ? '' : 'line-clamp-4 print:line-clamp-none'
+                }`}
+              >
+                {description}
+              </p>
+              {longDescription ? (
+                <button
+                  type="button"
+                  onClick={() => setExpanded((value) => !value)}
+                  className="print-hidden mt-2 text-xs font-semibold text-emerald-800 cursor-pointer"
+                >
+                  {expanded ? 'Show less' : 'Show more'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <ul className="mt-2 space-y-1.5">
             {visibleItems.map((item) => (
               <li key={item.id} className="text-xs text-slate-700">
@@ -333,7 +374,7 @@ const OptionCard: React.FC<{
               </li>
             ))}
           </ul>
-          {longDescription ? (
+          {longDescription && !description ? (
             <button
               type="button"
               onClick={() => setExpanded((value) => !value)}
@@ -535,6 +576,21 @@ function optionHeading(tier: EstimateTier): string {
     return `${title} — ${subtitle}`;
   }
   return title;
+}
+
+function readExpandOptionId(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  const fromQuery = (params.get('expand') || '').trim();
+  const hash = decodeURIComponent(window.location.hash.replace(/^#/, '')).trim();
+  const fromHash = hash.toLowerCase().startsWith('option-') ? hash.slice('option-'.length) : hash;
+  return fromQuery || fromHash;
+}
+
+function optionMatchesExpand(tier: EstimateTier, expandId: string): boolean {
+  const needle = expandId.trim().toLowerCase();
+  if (!needle) return false;
+  return [tier.key, `option-${tier.key}`, tier.title].some((value) => value.trim().toLowerCase() === needle);
 }
 
 function optionLabel(key: EstimateTierKey): string {
