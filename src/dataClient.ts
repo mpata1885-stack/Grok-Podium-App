@@ -619,6 +619,8 @@ export async function fetchPublicEstimate(shareToken: string): Promise<{
   acceptedAt: string;
   acceptedNote: string;
   companyName: string;
+  createdAt: string;
+  financingApplyUrl: string;
 }> {
   const res = await fetch(`/api/public/estimates/${encodeURIComponent(shareToken)}`);
   const payload = (await res.json().catch(() => ({}))) as {
@@ -638,6 +640,8 @@ export async function fetchPublicEstimate(shareToken: string): Promise<{
       acceptedAt: string;
       acceptedNote: string;
       companyName: string;
+      createdAt: string;
+      financingApplyUrl: string;
     };
     error?: string;
   };

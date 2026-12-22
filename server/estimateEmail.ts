@@ -1,7 +1,15 @@
 import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
 import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
+import {
+  DEFAULT_FINANCING_APPLY_URL,
+  monthlyPayment,
+  monthlyPaymentLabel,
+  resolveFinancingApplyUrl,
+} from '../src/utils/financing.ts';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+const CONTACT_PHONE = '(508) 987-4822';
+const CONTACT_EMAIL = 'mpatalano@monomoymechanical.com';
 
 export function isValidEmail(value: string): boolean {
   const email = value.trim();
@@ -41,26 +49,49 @@ function optionHighlights(tier: EstimateTier): string[] {
   return highlights.slice(0, 5);
 }
 
-function optionCardHtml(tier: EstimateTier, recommended: boolean): string {
+function optionTitle(tier: EstimateTier): string {
+  const title = (tier.title || 'Option').trim();
+  const subtitle = (tier.subtitle || '').trim();
+  if (subtitle && !title.toLowerCase().includes(subtitle.toLowerCase())) {
+    return `${title} — ${subtitle}`;
+  }
+  return title;
+}
+
+function optionCardHtml(tier: EstimateTier, recommended: boolean, financingApplyUrl: string): string {
   const highlights = optionHighlights(tier)
     .map(
       (item) =>
         `<li style="margin:0 0 6px 0;color:#334155;font-size:13px;line-height:1.45;">${escapeHtml(item)}</li>`
     )
     .join('');
-  const border = recommended ? '#157a4a' : '#d5f0e1';
+  const total = tierTotal(tier);
   const badge = recommended
-    ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#157a4a;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
+    ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#047857;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
     : '';
+  const financingHtml =
+    total > 0
+      ? `<div style="margin-top:12px;padding:10px 10px 12px 10px;background:#f0fdf6;border:1px solid #d5f0e1;border-radius:10px;">
+            <div style="font-size:12px;line-height:1.45;color:#0f4f32;font-weight:600;">${escapeHtml(monthlyPaymentLabel(total))}</div>
+            <div style="margin-top:8px;">
+              <a href="${escapeHtml(financingApplyUrl)}" style="color:#047857;font-size:13px;font-weight:700;text-decoration:none;">Apply for Financing ›</a>
+            </div>
+          </div>`
+      : '';
   return `
     <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${border};border-radius:12px;background:#ffffff;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d5f0e1;border-radius:12px;background:#ffffff;overflow:hidden;">
+        <tr>
+          <td style="height:6px;background:#059669;font-size:0;line-height:0;">&nbsp;</td>
+        </tr>
         <tr>
           <td style="padding:16px 14px 18px 14px;">
             ${badge}
-            <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(tier.title || 'Option')}</div>
+            <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(optionTitle(tier))}</div>
             <ul style="margin:10px 0 12px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
-            <div style="font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(tierTotal(tier)))}</div>
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
+            <div style="margin-top:4px;font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(total))}</div>
+            ${financingHtml}
           </td>
         </tr>
       </table>
@@ -72,8 +103,10 @@ export function buildEstimateEmailHtml(input: {
   estimate: HvacEstimate;
   personalNote: string;
   viewUrl: string;
+  financingApplyUrl?: string;
 }): string {
   const { estimate, personalNote, viewUrl } = input;
+  const financingApplyUrl = resolveFinancingApplyUrl(input.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
   const customerName = estimate.customerName.trim() || 'there';
   const address = estimate.customerAddress.trim();
   const noteHtml = personalNote.trim()
@@ -81,7 +114,7 @@ export function buildEstimateEmailHtml(input: {
     : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
 
   const cards = estimate.tiers
-    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key))
+    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, financingApplyUrl))
     .join('');
 
   return `<!DOCTYPE html>
@@ -150,7 +183,8 @@ export function buildEstimateEmailHtml(input: {
           </tr>
           <tr>
             <td style="padding:14px 24px 20px 24px;background:#edf8f2;border-top:1px solid #d5f0e1;">
-              <div style="font-size:12px;line-height:1.5;color:#0f4f32;">Monomoy Mechanical · Cape Cod HVAC · Reply to this email with any questions.</div>
+              <div style="font-size:12px;line-height:1.5;color:#0f4f32;">Monomoy Mechanical LLC · ${CONTACT_PHONE} · <a href="mailto:${CONTACT_EMAIL}" style="color:#0f4f32;text-decoration:none;">${CONTACT_EMAIL}</a></div>
+              <div style="margin-top:4px;font-size:12px;line-height:1.5;color:#0f4f32;">Cape Cod HVAC · Reply to this email with any questions.</div>
             </td>
           </tr>
         </table>
@@ -165,17 +199,29 @@ export function buildEstimateEmailText(input: {
   estimate: HvacEstimate;
   personalNote: string;
   viewUrl: string;
+  financingApplyUrl?: string;
 }): string {
   const { estimate, personalNote, viewUrl } = input;
+  const financingApplyUrl = resolveFinancingApplyUrl(input.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
   const lines = [
     personalNote.trim() || `Hi ${estimate.customerName.split(' ')[0] || 'there'}, here is your Monomoy Mechanical HVAC estimate.`,
     '',
     `Customer: ${estimate.customerName || 'Customer'}`,
     estimate.customerAddress ? `Service address: ${estimate.customerAddress}` : '',
     '',
-    ...estimate.tiers.map((tier) => `${tier.title}: ${formatMoney(tierTotal(tier))}${tier.summary ? ` — ${tier.summary}` : ''}`),
+    ...estimate.tiers.flatMap((tier) => {
+      const total = tierTotal(tier);
+      const rows = [`${optionTitle(tier)}: ${formatMoney(total)}${tier.summary ? ` — ${tier.summary}` : ''}`];
+      if (total > 0 && monthlyPayment(total) > 0) {
+        rows.push(`  ${monthlyPaymentLabel(total)}`);
+        rows.push(`  Apply for Financing: ${financingApplyUrl}`);
+      }
+      return rows;
+    }),
     '',
     `View & Approve Estimate: ${viewUrl}`,
+    '',
+    `Monomoy Mechanical LLC · ${CONTACT_PHONE} · ${CONTACT_EMAIL}`,
   ];
   return lines.filter((line, index, all) => line !== '' || all[index - 1] !== '').join('\n');
 }
