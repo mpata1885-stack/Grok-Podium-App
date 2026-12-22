@@ -62,14 +62,41 @@ export function truncateAtWordBoundary(
   return { preview: `${cut}…`, truncated: true };
 }
 
+export function startEmailPreviewAtSystemSummary(value: string): string {
+  const text = String(value || '');
+  const match = /system summary/i.exec(text);
+  if (!match) return text.replace(/\s+/g, ' ').trim();
+  return text.slice(match.index).replace(/\s+/g, ' ').trim();
+}
+
+export function emailOptionPreviewText(
+  value: string,
+  maxChars = EMAIL_DESCRIPTION_PREVIEW_CHARS
+): { preview: string; truncated: boolean } {
+  return truncateAtWordBoundary(startEmailPreviewAtSystemSummary(value), maxChars);
+}
+
 function optionDescription(tier: EstimateTier): string {
   const summary = (tier.summary || '').trim();
   if (summary) return summary;
+  return optionLineDetails(tier).join(' ');
+}
+
+function optionLineDetails(tier: EstimateTier): string[] {
   return tier.lineItems
     .filter((item) => isLineIncluded(item) && item.kind !== 'discount')
     .map((item) => (item.description || item.name || '').trim())
-    .filter(Boolean)
-    .join(' ');
+    .filter(Boolean);
+}
+
+function optionDetailsText(tier: EstimateTier): string {
+  return [(tier.summary || '').trim(), ...optionLineDetails(tier)].filter(Boolean).join(' ');
+}
+
+export function optionEmailPreviewSource(tier: EstimateTier): string {
+  const details = optionDetailsText(tier);
+  if (/system summary/i.test(details)) return startEmailPreviewAtSystemSummary(details);
+  return optionDescription(tier);
 }
 
 function optionHighlights(tier: EstimateTier): string[] {
@@ -93,35 +120,26 @@ function optionTitle(tier: EstimateTier): string {
   return title;
 }
 
-function optionCardHtml(
-  tier: EstimateTier,
-  recommended: boolean,
-  financingApplyUrl: string,
-  proposalUrl: string
-): string {
+function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: string): string {
   const highlights = optionHighlights(tier)
     .map(
       (item) =>
         `<li style="margin:0 0 6px 0;color:#334155;font-size:13px;line-height:1.45;">${escapeHtml(item)}</li>`
     )
     .join('');
-  const description = optionDescription(tier);
-  const preview = truncateAtWordBoundary(description);
+  const preview = emailOptionPreviewText(optionEmailPreviewSource(tier));
   const optionId = optionAnchorId(tier);
   const expandUrl = optionExpandUrl(proposalUrl, optionId);
   const descriptionHtml = preview.preview
-    ? `<div style="margin:0 0 8px 0;padding:10px 10px;background:#f8fbf9;border:1px solid #d5f0e1;border-radius:8px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(preview.preview)}</div>`
+    ? `<div style="margin:10px 0 8px 0;padding:10px 10px;background:#f8fbf9;border:1px solid #d5f0e1;border-radius:8px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(preview.preview)}</div>`
     : '';
   const showMoreHtml = preview.truncated
-    ? `<div style="margin:0 0 12px 0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#11633c;text-decoration:underline;">Show more</a></div>`
+    ? `<div style="margin:0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#11633c;text-decoration:underline;">Show more</a></div>`
     : '';
   const total = tierTotal(tier);
   const badge = recommended
     ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#047857;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
     : '';
-  const financingHtml = `<div style="margin-top:12px;">
-              <a href="${escapeHtml(financingApplyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:8px 12px;border-radius:8px;border:1px solid #047857;background:#ffffff;color:#047857;font-size:13px;font-weight:700;text-decoration:none;">Apply for Financing</a>
-            </div>`;
   return `
     <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d5f0e1;border-radius:12px;background:#ffffff;overflow:hidden;">
@@ -132,12 +150,11 @@ function optionCardHtml(
           <td style="padding:16px 14px 18px 14px;">
             ${badge}
             <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(optionTitle(tier))}</div>
-            <ul style="margin:10px 0 10px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
-            ${descriptionHtml}
-            ${showMoreHtml}
+            <ul style="margin:10px 0 12px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
             <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
             <div style="margin-top:4px;font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(total))}</div>
-            ${financingHtml}
+            ${descriptionHtml}
+            ${showMoreHtml}
           </td>
         </tr>
       </table>
@@ -160,7 +177,7 @@ export function buildEstimateEmailHtml(input: {
     : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
 
   const cards = estimate.tiers
-    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, financingApplyUrl, viewUrl))
+    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, viewUrl))
     .join('');
 
   return `<!DOCTYPE html>
@@ -220,6 +237,11 @@ export function buildEstimateEmailHtml(input: {
             </td>
           </tr>
           <tr>
+            <td align="center" style="padding:4px 24px 12px 24px;">
+              <a href="${escapeHtml(financingApplyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 20px;border-radius:10px;border:1px solid #047857;background:#ffffff;color:#047857;font-size:14px;font-weight:700;text-decoration:none;">Apply for Financing</a>
+            </td>
+          </tr>
+          <tr>
             <td align="center" style="padding:0 24px 22px 24px;">
               <div style="font-size:12px;line-height:1.5;color:#64748b;">If the button does not work, copy and paste this link:</div>
               <div style="margin-top:6px;font-size:12px;line-height:1.5;word-break:break-all;">
@@ -257,17 +279,17 @@ export function buildEstimateEmailText(input: {
     '',
     ...estimate.tiers.flatMap((tier) => {
       const total = tierTotal(tier);
-      const preview = truncateAtWordBoundary(optionDescription(tier));
+      const preview = emailOptionPreviewText(optionEmailPreviewSource(tier));
       const optionLines = [`${optionTitle(tier)}: ${formatMoney(total)}`];
       if (preview.preview) optionLines.push(`  ${preview.preview}`);
       if (preview.truncated) {
         optionLines.push(`  Show more: ${optionExpandUrl(viewUrl, optionAnchorId(tier))}`);
       }
-      optionLines.push(`  Apply for Financing: ${financingApplyUrl}`);
       return optionLines;
     }),
     '',
     `View & Approve Estimate: ${viewUrl}`,
+    `Apply for Financing: ${financingApplyUrl}`,
     '',
     `Monomoy Mechanical LLC · ${CONTACT_PHONE} · ${CONTACT_EMAIL}`,
   ];

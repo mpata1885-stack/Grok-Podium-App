@@ -389,15 +389,6 @@ const OptionCard: React.FC<{
           <div className="text-[11px] font-bold tracking-[0.12em] uppercase text-slate-500">Total Price</div>
           <div className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">{formatMoney(total)}</div>
         </div>
-
-        <a
-          href={financingApplyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="print-hidden mt-1 inline-flex w-full items-center justify-center rounded-md border border-emerald-700 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
-        >
-          Apply for Financing
-        </a>
       </div>
       <div className="print-hidden grid grid-cols-2 border-t border-slate-200">
         <button
@@ -422,6 +413,16 @@ const OptionCard: React.FC<{
             Sign & Accept
           </button>
         )}
+      </div>
+      <div className="print-hidden px-4 py-3 border-t border-slate-200 bg-white">
+        <a
+          href={financingApplyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex w-full items-center justify-center rounded-md border border-emerald-700 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+        >
+          Apply for Financing
+        </a>
       </div>
     </article>
   );
