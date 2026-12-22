@@ -103,6 +103,21 @@ export function openStore(): DatabaseSync {
       ON estimates (updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_estimates_status
       ON estimates (status);
+    CREATE TABLE IF NOT EXISTS microsoft_tokens (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      access_token TEXT,
+      refresh_token TEXT,
+      expires_at INTEGER,
+      user_email TEXT,
+      display_name TEXT,
+      scopes TEXT,
+      connected_at INTEGER,
+      updated_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS microsoft_oauth_states (
+      state TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
   `);
   try {
     db.exec(`
@@ -113,7 +128,20 @@ export function openStore(): DatabaseSync {
   } catch {
     // Older SQLite builds still work with application-level upserts.
   }
+  ensureColumn(db, 'estimates', 'emailed_at', 'TEXT');
+  ensureColumn(db, 'estimates', 'emailed_to', 'TEXT');
+  ensureColumn(db, 'estimates', 'email_send_count', 'INTEGER NOT NULL DEFAULT 0');
   return db;
+}
+
+function tableColumns(database: DatabaseSync, table: string): Set<string> {
+  const rows = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
+  return new Set(rows.map((row) => String(row.name || '')).filter(Boolean));
+}
+
+function ensureColumn(database: DatabaseSync, table: string, column: string, definition: string): void {
+  if (tableColumns(database, table).has(column)) return;
+  database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
 export function closeStore(): void {
@@ -504,6 +532,9 @@ export interface EstimateRow {
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  emailedAt: string;
+  emailedTo: string;
+  emailSendCount: number;
 }
 
 function mapEstimateRow(row: Record<string, unknown>): EstimateRow {
@@ -517,6 +548,9 @@ function mapEstimateRow(row: Record<string, unknown>): EstimateRow {
     data: parseDoc(asString(row.data)),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
+    emailedAt: asString(row.emailed_at),
+    emailedTo: asString(row.emailed_to),
+    emailSendCount: asNumber(row.email_send_count),
   };
 }
 
@@ -546,8 +580,9 @@ export function putEstimate(row: EstimateRow): EstimateRow {
   openStore()
     .prepare(
       `INSERT INTO estimates (
-         id, share_token, estimate_number, status, customer_name, search_text, data, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         id, share_token, estimate_number, status, customer_name, search_text, data, created_at, updated_at,
+         emailed_at, emailed_to, email_send_count
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          share_token = excluded.share_token,
          estimate_number = excluded.estimate_number,
@@ -555,7 +590,10 @@ export function putEstimate(row: EstimateRow): EstimateRow {
          customer_name = excluded.customer_name,
          search_text = excluded.search_text,
          data = excluded.data,
-         updated_at = excluded.updated_at`
+         updated_at = excluded.updated_at,
+         emailed_at = excluded.emailed_at,
+         emailed_to = excluded.emailed_to,
+         email_send_count = excluded.email_send_count`
     )
     .run(
       row.id,
@@ -566,7 +604,10 @@ export function putEstimate(row: EstimateRow): EstimateRow {
       row.searchText,
       JSON.stringify(row.data),
       row.createdAt,
-      row.updatedAt
+      row.updatedAt,
+      row.emailedAt || '',
+      row.emailedTo || '',
+      Number.isFinite(row.emailSendCount) ? Math.max(0, Math.round(row.emailSendCount)) : 0
     );
   return getEstimate(row.id) || row;
 }
@@ -581,4 +622,98 @@ export function nextEstimateNumber(): string {
   const next = (Number.isFinite(current) ? Math.max(1000, current) : 1000) + 1;
   setMeta('estimate_seq', String(next));
   return `EST-${next}`;
+}
+
+export interface MicrosoftTokenRow {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  userEmail: string;
+  displayName: string;
+  scopes: string;
+  connectedAt: number;
+  updatedAt: number;
+}
+
+export function getMicrosoftTokens(): MicrosoftTokenRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT access_token, refresh_token, expires_at, user_email, display_name, scopes, connected_at, updated_at
+       FROM microsoft_tokens WHERE id = 1`
+    )
+    .get() as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    accessToken: asString(row.access_token),
+    refreshToken: asString(row.refresh_token),
+    expiresAt: asNumber(row.expires_at),
+    userEmail: asString(row.user_email),
+    displayName: asString(row.display_name),
+    scopes: asString(row.scopes),
+    connectedAt: asNumber(row.connected_at),
+    updatedAt: asNumber(row.updated_at),
+  };
+}
+
+export function saveMicrosoftTokens(next: Partial<MicrosoftTokenRow>): MicrosoftTokenRow {
+  const current = getMicrosoftTokens();
+  const merged: MicrosoftTokenRow = {
+    accessToken: next.accessToken ?? current?.accessToken ?? '',
+    refreshToken: next.refreshToken ?? current?.refreshToken ?? '',
+    expiresAt: next.expiresAt ?? current?.expiresAt ?? 0,
+    userEmail: next.userEmail ?? current?.userEmail ?? '',
+    displayName: next.displayName ?? current?.displayName ?? '',
+    scopes: next.scopes ?? current?.scopes ?? '',
+    connectedAt: next.connectedAt ?? current?.connectedAt ?? 0,
+    updatedAt: next.updatedAt ?? Date.now(),
+  };
+  openStore()
+    .prepare(
+      `INSERT INTO microsoft_tokens (
+         id, access_token, refresh_token, expires_at, user_email, display_name, scopes, connected_at, updated_at
+       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         access_token = excluded.access_token,
+         refresh_token = excluded.refresh_token,
+         expires_at = excluded.expires_at,
+         user_email = excluded.user_email,
+         display_name = excluded.display_name,
+         scopes = excluded.scopes,
+         connected_at = excluded.connected_at,
+         updated_at = excluded.updated_at`
+    )
+    .run(
+      merged.accessToken,
+      merged.refreshToken,
+      merged.expiresAt,
+      merged.userEmail,
+      merged.displayName,
+      merged.scopes,
+      merged.connectedAt,
+      merged.updatedAt
+    );
+  return merged;
+}
+
+export function clearMicrosoftTokens(): void {
+  openStore().prepare('DELETE FROM microsoft_tokens WHERE id = 1').run();
+  openStore().prepare('DELETE FROM microsoft_oauth_states').run();
+}
+
+export function saveMicrosoftOauthState(state: string): void {
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  openStore().prepare('DELETE FROM microsoft_oauth_states WHERE created_at < ?').run(cutoff);
+  openStore()
+    .prepare('INSERT OR REPLACE INTO microsoft_oauth_states (state, created_at) VALUES (?, ?)')
+    .run(state, Date.now());
+}
+
+export function consumeMicrosoftOauthState(state: string): boolean {
+  if (!state) return false;
+  const row = openStore()
+    .prepare('SELECT created_at FROM microsoft_oauth_states WHERE state = ?')
+    .get(state) as { created_at: number } | undefined;
+  openStore().prepare('DELETE FROM microsoft_oauth_states WHERE state = ?').run(state);
+  if (!row) return false;
+  return Date.now() - Number(row.created_at || 0) <= 15 * 60 * 1000;
 }

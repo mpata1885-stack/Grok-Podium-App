@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   Loader2,
+  Mail,
   Plus,
   Printer,
   RefreshCw,
@@ -30,12 +31,14 @@ import type {
 import { ESTIMATE_STATUSES, ESTIMATE_TIER_KEYS } from '../types/estimates';
 import { formatMoney, makeLineId, tierDiscountTotal, tierSubtotal, tierTotal } from '../utils/estimateMath';
 import { podiumContactUrl } from '../utils/podium';
+import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
 
 interface EstimateBuilderProps {
   estimate: HvacEstimate;
   onBack: () => void;
   onSaved: (estimate: HvacEstimate) => void;
   onToast: (message: string) => void;
+  onOpenIntegrations?: () => void;
 }
 
 function shareUrl(token: string): string {
@@ -47,6 +50,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   onBack,
   onSaved,
   onToast,
+  onOpenIntegrations,
 }) => {
   const [draft, setDraft] = useState<HvacEstimate>(estimate);
   const [saving, setSaving] = useState(false);
@@ -60,6 +64,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [sendOpen, setSendOpen] = useState(false);
   const [sendMessage, setSendMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
 
   useEffect(() => {
     setDraft(estimate);
@@ -187,6 +192,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           <div className="min-w-0">
             <div className="text-sm font-bold text-blue-950 truncate">{draft.estimateNumber}</div>
             <div className="text-[11px] text-slate-500">Good / Better / Best builder</div>
+            {emailedBadgeLabel(draft) ? (
+              <div className="mt-1 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                {emailedBadgeLabel(draft)}
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -212,6 +222,14 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <Printer className="w-3.5 h-3.5" />
             Print / Save PDF
           </a>
+          <button
+            type="button"
+            onClick={() => setEmailOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Email Estimate
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -624,6 +642,19 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             </div>
           </div>
         </div>
+      ) : null}
+
+      {emailOpen ? (
+        <EmailEstimateModal
+          estimate={draft}
+          onClose={() => setEmailOpen(false)}
+          onSent={(sent) => {
+            setDraft(sent);
+            onSaved(sent);
+          }}
+          onToast={onToast}
+          onOpenIntegrations={onOpenIntegrations}
+        />
       ) : null}
 
       {sendOpen ? (

@@ -48,17 +48,33 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
     window.history.replaceState({}, '', next);
   }, [showToast]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const m365 = params.get('m365');
+    if (!m365) return;
+    setActiveNav('podium');
+    if (m365 === 'connected') {
+      showToast('Microsoft 365 connected. Estimates can now be emailed from Outlook.');
+    } else if (m365 === 'error') {
+      showToast(`Microsoft 365 connection failed: ${params.get('reason') || 'OAuth did not complete.'}`);
+    }
+    params.delete('m365');
+    params.delete('reason');
+    const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', next);
+  }, [showToast]);
+
   const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode }> = [
     { id: 'estimates', label: 'Estimates', icon: <ClipboardList className="w-4 h-4" /> },
     { id: 'pricebook', label: 'Pricebook', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'podium', label: 'Podium', icon: <Link2 className="w-4 h-4" /> },
+    { id: 'podium', label: 'Podium / Integrations', icon: <Link2 className="w-4 h-4" /> },
   ];
 
   const heading =
     activeNav === 'pricebook'
       ? 'HVAC Pricebook'
       : activeNav === 'podium'
-        ? 'Podium Connection & Sync'
+        ? 'Podium / Integrations'
         : activeEstimate
           ? `${activeEstimate.estimateNumber} Builder`
           : 'Good / Better / Best Estimates';
@@ -173,7 +189,14 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
         </header>
         <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           {activeNav === 'estimates' && !activeEstimate ? (
-            <EstimatesListView onOpen={setActiveEstimate} onToast={showToast} />
+            <EstimatesListView
+              onOpen={setActiveEstimate}
+              onToast={showToast}
+              onOpenIntegrations={() => {
+                setActiveEstimate(null);
+                setActiveNav('podium');
+              }}
+            />
           ) : null}
           {activeNav === 'estimates' && activeEstimate ? (
             <EstimateBuilder
@@ -181,6 +204,10 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
               onBack={() => setActiveEstimate(null)}
               onSaved={setActiveEstimate}
               onToast={showToast}
+              onOpenIntegrations={() => {
+                setActiveEstimate(null);
+                setActiveNav('podium');
+              }}
             />
           ) : null}
           {activeNav === 'pricebook' ? <PricebookView onToast={showToast} /> : null}

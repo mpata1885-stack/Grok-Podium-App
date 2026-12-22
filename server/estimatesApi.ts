@@ -28,6 +28,7 @@ import {
   getPricebookItemByPodiumUid,
   listDocs,
   listEstimates,
+  getMicrosoftTokens,
   listPricebookItems,
   nextEstimateNumber,
   putEstimate,
@@ -42,6 +43,18 @@ import {
   sendPodiumEstimateMessage,
   syncPodiumProducts,
 } from './podium.ts';
+import {
+  buildEstimateEmailHtml,
+  defaultEstimateEmailSubject,
+  isValidEmail,
+  parseEmailList,
+} from './estimateEmail.ts';
+import {
+  isMicrosoftConfigured,
+  isMicrosoftConnected,
+  resolvePublicBaseUrl,
+  sendMicrosoftMail,
+} from './microsoft.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -219,6 +232,24 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     acceptedAt: asString(data.acceptedAt),
     acceptedNote: clampStr(asString(data.acceptedNote), 1000),
     sentAt: asString(data.sentAt),
+    emailedAt: asString(data.emailedAt) || row.emailedAt,
+    emailedTo: asString(data.emailedTo) || row.emailedTo,
+    emailSendCount: Number(data.emailSendCount || row.emailSendCount || 0) || 0,
+    emailHistory: Array.isArray(data.emailHistory)
+      ? data.emailHistory
+          .map((item) => {
+            const rec = asRecord(item);
+            return {
+              at: asString(rec.at),
+              to: asString(rec.to),
+              cc: asString(rec.cc),
+              subject: asString(rec.subject),
+              from: asString(rec.from),
+            };
+          })
+          .filter((item) => item.at && item.to)
+          .slice(-25)
+      : [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -233,6 +264,10 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     ...estimate,
     recommendedTier: recommendedTierOf(estimate),
     tiers: sanitizeTiers(estimate.tiers, recommendedTierOf(estimate)),
+    emailedAt: estimate.emailedAt || '',
+    emailedTo: estimate.emailedTo || '',
+    emailSendCount: Number(estimate.emailSendCount || 0) || 0,
+    emailHistory: Array.isArray(estimate.emailHistory) ? estimate.emailHistory : [],
     updatedAt: nowIso(),
   };
   putEstimate({
@@ -245,6 +280,9 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     data: next as unknown as Record<string, unknown>,
     createdAt: next.createdAt,
     updatedAt: next.updatedAt,
+    emailedAt: next.emailedAt,
+    emailedTo: next.emailedTo,
+    emailSendCount: next.emailSendCount,
   });
   return hydrateEstimate(getEstimate(next.id)!);
 }
@@ -284,6 +322,10 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     acceptedAt: '',
     acceptedNote: '',
     sentAt: '',
+    emailedAt: '',
+    emailedTo: '',
+    emailSendCount: 0,
+    emailHistory: [],
     createdAt: ts,
     updatedAt: ts,
   };
@@ -843,6 +885,10 @@ export function registerEstimateRoutes(app: Express): void {
       acceptedAt: '',
       acceptedNote: '',
       sentAt: '',
+      emailedAt: '',
+      emailedTo: '',
+      emailSendCount: 0,
+      emailHistory: [],
     });
     res.json({ estimate: duplicated });
   });
@@ -853,6 +899,74 @@ export function registerEstimateRoutes(app: Express): void {
       return;
     }
     res.json({ ok: true });
+  });
+
+  app.post('/api/estimates/:id/send-email', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    const body = asRecord(req.body);
+    const to = clampStr(asString(body.to) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
+    const ccRaw = clampStr(asString(body.cc), 400);
+    const ccList = parseEmailList(ccRaw);
+    const subject =
+      clampStr(asString(body.subject), 180) || defaultEstimateEmailSubject(estimate.estimateNumber);
+    const personalNote = clampStr(asString(body.personalNote), 2000);
+    if (!isValidEmail(to)) {
+      sendError(res, 400, 'Enter a valid customer email address before sending.');
+      return;
+    }
+    if (ccList.some((item) => !isValidEmail(item))) {
+      sendError(res, 400, 'Enter a valid CC email address, or leave CC blank.');
+      return;
+    }
+    if (!isMicrosoftConfigured()) {
+      sendError(res, 400, 'Microsoft 365 is not configured. Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.');
+      return;
+    }
+    if (!isMicrosoftConnected()) {
+      sendError(res, 400, 'Connect Microsoft 365 before emailing an estimate.');
+      return;
+    }
+    const origin = resolvePublicBaseUrl(req);
+    const viewUrl = `${origin}/estimate/${estimate.shareToken}`;
+    const html = buildEstimateEmailHtml({ estimate, personalNote, viewUrl });
+    try {
+      await sendMicrosoftMail({
+        to: [to],
+        cc: ccList,
+        subject,
+        html,
+      });
+      const fromEmail = getMicrosoftTokens()?.userEmail || '';
+      const sentAt = nowIso();
+      const history = [
+        ...(estimate.emailHistory || []),
+        { at: sentAt, to, cc: ccList.join(', '), subject, from: fromEmail },
+      ].slice(-25);
+      const next = persistEstimate({
+        ...estimate,
+        customerEmail: estimate.customerEmail || to,
+        status: estimate.status === 'Draft' ? 'Sent' : estimate.status,
+        sentAt: estimate.sentAt || sentAt,
+        emailedAt: sentAt,
+        emailedTo: to,
+        emailSendCount: (estimate.emailSendCount || 0) + 1,
+        emailHistory: history,
+      });
+      res.json({
+        ok: true,
+        estimate: next,
+        from: fromEmail,
+        to,
+        savedToSentItems: true,
+      });
+    } catch (err) {
+      sendError(res, 502, err instanceof Error ? err.message : 'Unable to send the estimate email.');
+    }
   });
 
   app.post('/api/estimates/:id/send', async (req, res) => {

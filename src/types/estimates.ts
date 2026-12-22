@@ -47,6 +47,16 @@ export interface HvacEstimate {
   acceptedAt: string;
   acceptedNote: string;
   sentAt: string;
+  emailedAt: string;
+  emailedTo: string;
+  emailSendCount: number;
+  emailHistory: Array<{
+    at: string;
+    to: string;
+    cc: string;
+    subject: string;
+    from: string;
+  }>;
   createdAt: string;
   updatedAt: string;
 }
