@@ -18,6 +18,7 @@ import {
   hydratePodiumContact,
   searchEstimateCustomers,
   searchPodiumContacts,
+  PodiumEstimateSendError,
   sendEstimateViaPodium,
   syncPodiumNow,
   updateEstimate,
@@ -32,6 +33,13 @@ import type {
 } from '../types/estimates';
 import { ESTIMATE_STATUSES, ESTIMATE_TIER_KEYS } from '../types/estimates';
 import { formatMoney, makeLineId, tierDiscountTotal, tierSubtotal, tierTotal } from '../utils/estimateMath';
+import {
+  isValidEmailAddress,
+  normalizePhoneForPodium,
+  resolvePodiumSendChannel,
+  sanitizePhoneDisplay,
+  type PodiumSendChannel,
+} from '../utils/phone';
 import { podiumContactUrl } from '../utils/podium';
 import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
 
@@ -70,7 +78,14 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [sendOpen, setSendOpen] = useState(false);
   const [sendMessage, setSendMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendChannel, setSendChannel] = useState<PodiumSendChannel>('phone');
+  const [sendError, setSendError] = useState('');
+  const [sendOptedOut, setSendOptedOut] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+
+  const normalizedPhone = normalizePhoneForPodium(draft.customerPhone);
+  const emailReady = isValidEmailAddress(draft.customerEmail);
+  const smsReady = Boolean(normalizedPhone);
 
   useEffect(() => {
     setDraft(estimate);
@@ -293,6 +308,9 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               setSendMessage(
                 `Hi ${first}, here is your Monomoy Mechanical Good / Better / Best HVAC estimate ${draft.estimateNumber}: ${publicLink}`
               );
+              setSendChannel(resolvePodiumSendChannel('', draft.customerPhone, draft.customerEmail));
+              setSendError('');
+              setSendOptedOut(false);
               setSendOpen(true);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-brand-orange-600 hover:bg-brand-orange-700 rounded-md cursor-pointer"
@@ -404,7 +422,13 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Phone</span>
             <input
               value={draft.customerPhone}
-              onChange={(e) => setDraft((prev) => ({ ...prev, customerPhone: e.target.value }))}
+              onChange={(e) => setDraft((prev) => ({ ...prev, customerPhone: sanitizePhoneDisplay(e.target.value) }))}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData('text');
+                if (!pasted) return;
+                e.preventDefault();
+                setDraft((prev) => ({ ...prev, customerPhone: sanitizePhoneDisplay(pasted) }));
+              }}
               placeholder="Phone"
               className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
             />
@@ -758,7 +782,49 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               <div>
                 <div className="font-semibold text-slate-700">Recipient</div>
                 <div>{draft.customerName || 'Customer'}</div>
-                <div className="text-slate-500">{[draft.customerPhone, draft.customerEmail].filter(Boolean).join(' · ') || 'Add a phone or email first'}</div>
+              </div>
+              <div>
+                <div className="mb-1 font-semibold text-slate-700">Send via</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!smsReady}
+                    onClick={() => {
+                      setSendChannel('phone');
+                      setSendError('');
+                      setSendOptedOut(false);
+                    }}
+                    className={`rounded-md border px-3 py-2 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                      sendChannel === 'phone'
+                        ? 'border-blue-700 bg-blue-50 text-blue-950'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    <div className="font-semibold">Text (SMS)</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {normalizedPhone || sanitizePhoneDisplay(draft.customerPhone) || 'No phone on file'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!emailReady}
+                    onClick={() => {
+                      setSendChannel('email');
+                      setSendError('');
+                      setSendOptedOut(false);
+                    }}
+                    className={`rounded-md border px-3 py-2 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                      sendChannel === 'email'
+                        ? 'border-blue-700 bg-blue-50 text-blue-950'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    <div className="font-semibold">Email</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {draft.customerEmail.trim() || 'No email on file'}
+                    </div>
+                  </button>
+                </div>
               </div>
               <textarea
                 value={sendMessage}
@@ -766,6 +832,24 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 rows={5}
                 className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
               />
+              {sendError ? (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                  <div>{sendError}</div>
+                  {sendOptedOut && sendChannel === 'phone' && emailReady ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSendChannel('email');
+                        setSendError('');
+                        setSendOptedOut(false);
+                      }}
+                      className="mt-2 inline-flex items-center px-2.5 py-1.5 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
+                    >
+                      Switch to Email
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -776,9 +860,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={sending}
+                  disabled={sending || (sendChannel === 'phone' ? !smsReady : !emailReady)}
                   onClick={() => {
                     setSending(true);
+                    setSendError('');
+                    setSendOptedOut(false);
                     void save()
                       .then((saved) => {
                         if (!saved) throw new Error('Save the estimate before sending.');
@@ -786,21 +872,33 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                           message: sendMessage,
                           phone: saved.customerPhone,
                           email: saved.customerEmail,
+                          channel: sendChannel,
                         });
                       })
                       .then((sent) => {
                         setDraft(sent);
                         onSaved(sent);
                         setSendOpen(false);
-                        onToast(`Sent ${sent.estimateNumber} through Podium.`);
+                        onToast(
+                          `Sent ${sent.estimateNumber} through Podium ${sendChannel === 'email' ? 'email' : 'SMS'}.`
+                        );
                       })
-                      .catch((err) => onToast(err instanceof Error ? err.message : 'Could not send through Podium.'))
+                      .catch((err) => {
+                        const message = err instanceof Error ? err.message : 'Could not send through Podium.';
+                        const optedOut =
+                          err instanceof PodiumEstimateSendError
+                            ? err.optedOut
+                            : /opted out|opt out|opt-out/i.test(message);
+                        setSendError(message);
+                        setSendOptedOut(optedOut);
+                        onToast(message);
+                      })
                       .finally(() => setSending(false));
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
                 >
                   {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                  Send message
+                  Send {sendChannel === 'email' ? 'email' : 'text'}
                 </button>
               </div>
             </div>

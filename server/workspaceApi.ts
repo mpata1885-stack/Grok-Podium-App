@@ -24,6 +24,7 @@ import {
   clampSalesLeadStatus,
   clampSalesLeadTag,
   clampStartTime,
+  clampPhone,
   clampStr,
   clampUtilities,
   defaultTodayStr,
@@ -560,7 +561,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       ownerId: actor.uid,
       workspaceId: SHARED_WORKSPACE_ID,
       customerName: clampStr(String(input.customerName || ''), VALIDATION_LIMITS.nameMax),
-      customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
+      customerPhone: clampPhone(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
       customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       lat: clampCoord(Number(input.lat || 0), -90, 90),
@@ -666,7 +667,7 @@ export function registerWorkspaceRoutes(app: Express): void {
     const updates = asRecord(req.body);
     const payload: Record<string, unknown> = {};
     if (updates.customerName !== undefined) payload.customerName = clampStr(String(updates.customerName), VALIDATION_LIMITS.nameMax);
-    if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
+    if (updates.customerPhone !== undefined) payload.customerPhone = clampPhone(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
     if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
     if (updates.address !== undefined) payload.address = clampStr(String(updates.address), VALIDATION_LIMITS.addressMax);
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
@@ -778,7 +779,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       createdDate: clampDateStr(String(input.createdDate || '')) || defaultTodayStr(),
       notes: clampStr(String(input.notes || ''), VALIDATION_LIMITS.leadNotesMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
-      customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
+      customerPhone: clampPhone(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
       customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
       estimatePageUrl: clampHttpsUrl(
         String(incomingUrl(input, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl') || ''),
@@ -853,7 +854,7 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.address !== undefined) payload.address = clampStr(String(updates.address), VALIDATION_LIMITS.addressMax);
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
-    if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
+    if (updates.customerPhone !== undefined) payload.customerPhone = clampPhone(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
     if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
     if (updates.source !== undefined) payload.source = clampStr(String(updates.source), 40);
     if (updates.podiumContactUid !== undefined) {
@@ -919,7 +920,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       workspaceId: SHARED_WORKSPACE_ID,
       customerName: clampStr(String(input.customerName || ''), VALIDATION_LIMITS.nameMax) || 'Unnamed Customer',
       customerEmail: clampStr(String(input.customerEmail || ''), VALIDATION_LIMITS.emailMax),
-      customerPhone: clampStr(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
+      customerPhone: clampPhone(String(input.customerPhone || ''), VALIDATION_LIMITS.phoneMax),
       address: clampStr(String(input.address || ''), VALIDATION_LIMITS.addressMax),
       lat: typeof input.lat === 'number' && Number.isFinite(input.lat) ? clampCoord(input.lat, -90, 90) : 0,
       lng: typeof input.lng === 'number' && Number.isFinite(input.lng) ? clampCoord(input.lng, -180, 180) : 0,
@@ -951,7 +952,7 @@ export function registerWorkspaceRoutes(app: Express): void {
       if (cleanedName) payload.customerName = cleanedName;
     }
     if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
-    if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
+    if (updates.customerPhone !== undefined) payload.customerPhone = clampPhone(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
     if (updates.address !== undefined) payload.address = clampStr(String(updates.address), VALIDATION_LIMITS.addressMax);
     if (updates.lat !== undefined) payload.lat = clampCoord(Number(updates.lat), -90, 90);
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);

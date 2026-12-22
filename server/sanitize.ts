@@ -4,9 +4,14 @@ import {
   SalesLeadTag,
   VALIDATION_LIMITS,
 } from '../src/types/hvac.ts';
+import { sanitizePhoneDisplay } from '../src/utils/phone.ts';
 
 export function clampStr(val: string, maxLen: number): string {
   return val.trim().slice(0, maxLen);
+}
+
+export function clampPhone(val: string, maxLen: number = VALIDATION_LIMITS.phoneMax): string {
+  return sanitizePhoneDisplay(val).slice(0, maxLen);
 }
 
 export function clampCoord(val: number, min: number, max: number): number {
