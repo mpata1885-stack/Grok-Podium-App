@@ -370,6 +370,19 @@ export async function searchEstimateCustomers(query: string): Promise<import('./
   return result.customers;
 }
 
+export async function hydrateEstimateCustomer(
+  id: string
+): Promise<import('./types/estimates').CustomerSearchHit> {
+  const result = await api<{ customer: import('./types/estimates').CustomerSearchHit }>(
+    '/api/customers/hydrate',
+    {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }
+  );
+  return result.customer;
+}
+
 export async function fetchPricebook(query = '', includeArchived = false): Promise<{
   items: import('./types/estimates').PricebookItem[];
   count: number;

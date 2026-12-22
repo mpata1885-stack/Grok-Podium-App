@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   fetchPricebook,
+  hydrateEstimateCustomer,
   searchEstimateCustomers,
   sendEstimateViaPodium,
   syncPodiumNow,
@@ -144,15 +145,31 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const applyCustomer = (hit: CustomerSearchHit) => {
     setDraft((prev) => ({
       ...prev,
-      customerName: hit.customerName,
-      customerPhone: hit.customerPhone,
-      customerEmail: hit.customerEmail,
-      customerAddress: hit.customerAddress,
-      podiumContactUid: hit.podiumContactUid,
+      customerName: hit.customerName || prev.customerName,
+      customerPhone: hit.customerPhone || '',
+      customerEmail: hit.customerEmail || '',
+      customerAddress: hit.customerAddress || '',
+      podiumContactUid: hit.podiumContactUid || '',
       podiumUrl: hit.podiumUrl || podiumContactUrl(hit.podiumContactUid),
     }));
     setCustomerQuery(hit.customerName);
     setCustomerOpen(false);
+    if (hit.id && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone || !hit.podiumContactUid)) {
+      void hydrateEstimateCustomer(hit.id)
+        .then((hydrated) => {
+          setDraft((prev) => ({
+            ...prev,
+            customerName: hydrated.customerName || prev.customerName,
+            customerPhone: hydrated.customerPhone || prev.customerPhone,
+            customerEmail: hydrated.customerEmail || prev.customerEmail,
+            customerAddress: hydrated.customerAddress || prev.customerAddress,
+            podiumContactUid: hydrated.podiumContactUid || prev.podiumContactUid,
+            podiumUrl: hydrated.podiumUrl || prev.podiumUrl || podiumContactUrl(hydrated.podiumContactUid),
+          }));
+          setCustomerQuery(hydrated.customerName || hit.customerName);
+        })
+        .catch(() => undefined);
+    }
   };
 
   return (
@@ -233,21 +250,43 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 setCustomerOpen(true);
               }}
               onFocus={() => setCustomerOpen(true)}
+              onBlur={() => {
+                window.setTimeout(() => setCustomerOpen(false), 120);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setCustomerOpen(false);
+                if (e.key === 'Enter' && customerHits[0]) {
+                  e.preventDefault();
+                  applyCustomer(customerHits[0]);
+                }
+              }}
               placeholder="Type a customer name from synced Podium contacts"
               className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md"
             />
+            {customerOpen && customerQuery.trim() && customerHits.length === 0 ? (
+              <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg px-3 py-2 text-[11px] text-slate-500">
+                No matching customers yet. Try Refresh contacts if this person is in Podium.
+              </div>
+            ) : null}
             {customerOpen && customerHits.length > 0 ? (
-              <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto">
+              <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg max-h-72 overflow-y-auto">
                 {customerHits.map((hit) => (
                   <button
-                    key={`${hit.id}-${hit.podiumContactUid}`}
+                    key={`${hit.id}-${hit.podiumContactUid}-${hit.customerPhone}`}
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => applyCustomer(hit)}
-                    className="w-full text-left px-3 py-2 hover:bg-blue-50 cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-blue-50 cursor-pointer border-b border-slate-100 last:border-b-0"
                   >
                     <div className="text-xs font-semibold text-slate-900">{hit.customerName}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-600">
+                      {hit.customerPhone || 'No phone on file'}
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {hit.customerEmail || 'No email on file'}
+                    </div>
                     <div className="text-[11px] text-slate-500">
-                      {[hit.customerPhone, hit.customerEmail, hit.customerAddress].filter(Boolean).join(' · ')}
+                      {hit.customerAddress || 'No street address on file'}
                     </div>
                   </button>
                 ))}
@@ -275,30 +314,42 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
         </div>
 
         <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-          <input
-            value={draft.customerName}
-            onChange={(e) => setDraft((prev) => ({ ...prev, customerName: e.target.value }))}
-            placeholder="Customer name"
-            className="text-xs border border-slate-300 rounded-md px-3 py-2"
-          />
-          <input
-            value={draft.customerPhone}
-            onChange={(e) => setDraft((prev) => ({ ...prev, customerPhone: e.target.value }))}
-            placeholder="Phone"
-            className="text-xs border border-slate-300 rounded-md px-3 py-2"
-          />
-          <input
-            value={draft.customerEmail}
-            onChange={(e) => setDraft((prev) => ({ ...prev, customerEmail: e.target.value }))}
-            placeholder="Email"
-            className="text-xs border border-slate-300 rounded-md px-3 py-2"
-          />
-          <input
-            value={draft.customerAddress}
-            onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
-            placeholder="Address"
-            className="text-xs border border-slate-300 rounded-md px-3 py-2 md:col-span-2"
-          />
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">Customer name</span>
+            <input
+              value={draft.customerName}
+              onChange={(e) => setDraft((prev) => ({ ...prev, customerName: e.target.value }))}
+              placeholder="Customer name"
+              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">Phone</span>
+            <input
+              value={draft.customerPhone}
+              onChange={(e) => setDraft((prev) => ({ ...prev, customerPhone: e.target.value }))}
+              placeholder="Phone"
+              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">Email</span>
+            <input
+              value={draft.customerEmail}
+              onChange={(e) => setDraft((prev) => ({ ...prev, customerEmail: e.target.value }))}
+              placeholder="Email"
+              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+            />
+          </label>
+          <label className="block md:col-span-2">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">Street address</span>
+            <input
+              value={draft.customerAddress}
+              onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
+              placeholder="Address"
+              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+            />
+          </label>
           <input
             value={draft.podiumContactUid}
             onChange={(e) =>
