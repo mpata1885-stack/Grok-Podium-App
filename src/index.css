@@ -386,3 +386,26 @@ html.dark option {
   background-color: #0f1f18;
   color: #f1f5f9;
 }
+
+@media print {
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #13201b !important;
+  }
+
+  .print-hidden {
+    display: none !important;
+  }
+
+  .print-proposal {
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .print-break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

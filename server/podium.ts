@@ -9,6 +9,9 @@ import {
   getDoc,
   getPodiumConnection,
   insertPodiumWebhookEvent,
+  countPricebookItems,
+  getMeta,
+  getPricebookItemByPodiumUid,
   listDocs,
   listRecentPodiumWebhookEvents,
   markPodiumWebhookEventProcessed,
@@ -16,8 +19,11 @@ import {
   putDoc,
   savePodiumConnection,
   savePodiumOauthState,
+  setMeta,
   SHARED_WORKSPACE_ID,
+  upsertPricebookItem,
   type PodiumConnectionRow,
+  type PricebookItemRow,
 } from './store.ts';
 
 export const DEFAULT_PODIUM_LOCATION_UID = '01a0f376-61e5-7646-b631-fd52943ff46e';
@@ -29,7 +35,20 @@ export const PODIUM_OAUTH_SCOPES = [
   'read_locations',
   'read_users',
   'write_appointments',
+  'read_products',
 ] as const;
+
+const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
+  'contact.created': ['read_contacts'],
+  'contact.updated': ['read_contacts'],
+  'message.received': ['read_messages'],
+  'message.sent': ['read_messages'],
+  'call.received': ['read_calls', 'read_phones'],
+  'call.missed': ['read_calls', 'read_phones'],
+  'call.completed': ['read_calls', 'read_phones'],
+  'call.voicemail_left': ['read_calls', 'read_phones'],
+};
+
 export const PODIUM_WEBHOOK_EVENT_TYPES = [
   'contact.created',
   'contact.updated',
@@ -40,6 +59,27 @@ export const PODIUM_WEBHOOK_EVENT_TYPES = [
   'call.completed',
   'call.voicemail_left',
 ] as const;
+
+export function parseScopeList(raw: string | string[] | undefined | null): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item || '').trim()).filter(Boolean);
+  }
+  return String(raw || '')
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function webhookEventsForScopes(grantedScopes: string[]): string[] {
+  const granted = new Set(grantedScopes.map((scope) => scope.trim()).filter(Boolean));
+  if (granted.size === 0) {
+    return ['contact.created', 'contact.updated', 'message.received', 'message.sent'];
+  }
+  return PODIUM_WEBHOOK_EVENT_TYPES.filter((eventType) => {
+    const required = WEBHOOK_EVENT_SCOPES[eventType] || [];
+    return required.some((scope) => granted.has(scope));
+  });
+}
 
 const PODIUM_AUTHORIZE_URL = 'https://api.podium.com/oauth/authorize';
 const PODIUM_TOKEN_URL = 'https://api.podium.com/oauth/token';
@@ -245,15 +285,43 @@ function extractUid(payload: JsonRecord): string {
   return firstString(payload.uid, data.uid, payload.id, data.id);
 }
 
-async function registerPodiumWebhook(req: Request): Promise<void> {
+function grantedScopesFromConnection(): string[] {
+  const connection = getPodiumConnection();
+  const stored = parseScopeList(connection?.scopes);
+  return stored.length > 0 ? stored : [...PODIUM_OAUTH_SCOPES];
+}
+
+export async function registerPodiumWebhook(req: Request): Promise<{
+  ok: boolean;
+  eventTypes: string[];
+  error?: string;
+}> {
   const locationUid = getPodiumLocationUid();
   const secret = getPodiumWebhookSecret();
+  const eventTypes = webhookEventsForScopes(grantedScopesFromConnection());
+  if (eventTypes.length === 0) {
+    const message = 'No webhook event types match the granted Podium scopes.';
+    savePodiumConnection({
+      webhookStatus: 'error',
+      webhookError: message,
+    });
+    return { ok: false, eventTypes, error: message };
+  }
   const body: JsonRecord = {
-    eventTypes: [...PODIUM_WEBHOOK_EVENT_TYPES],
+    eventTypes,
     locationUid,
     url: podiumWebhookUrl(req),
   };
   if (secret) body.secret = secret;
+
+  const existingUid = getPodiumConnection()?.webhookUid;
+  if (existingUid) {
+    try {
+      await podiumApi(`/webhooks/${encodeURIComponent(existingUid)}`, { method: 'DELETE' });
+    } catch {
+      // Recreate even if the previous webhook is already gone.
+    }
+  }
 
   const result = await podiumApi('/webhooks', {
     method: 'POST',
@@ -267,7 +335,7 @@ async function registerPodiumWebhook(req: Request): Promise<void> {
       webhookStatus: 'error',
       webhookError: message.slice(0, 300),
     });
-    return;
+    return { ok: false, eventTypes, error: message };
   }
   savePodiumConnection({
     webhookUid: extractUid(result.json),
@@ -275,6 +343,7 @@ async function registerPodiumWebhook(req: Request): Promise<void> {
     webhookError: '',
     locationUid,
   });
+  return { ok: true, eventTypes };
 }
 
 function contactFromUnknown(value: unknown): {
@@ -673,6 +742,163 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   };
 }
 
+function parseProductPrice(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(value * 100) / 100;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const num = Number(value.replace(/[$,]/g, ''));
+    return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+  }
+  const rec = asRecord(value);
+  const amount = rec.amount ?? rec.value ?? rec.price;
+  if (amount !== undefined) return parseProductPrice(amount);
+  return 0;
+}
+
+function parseProductImages(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : value ? [value] : [];
+  return items
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      const rec = asRecord(item);
+      return firstString(rec.url, rec.src, rec.href, rec.imageUrl);
+    })
+    .filter((item) => /^https?:\/\//i.test(item))
+    .slice(0, 12);
+}
+
+function productFromUnknown(value: unknown): PricebookItemRow | null {
+  const product = asRecord(value);
+  const uid = firstString(product.uid, product.id);
+  const name = firstString(product.name, product.title);
+  if (!uid && !name) return null;
+  const categoryValue = product.category;
+  const category =
+    typeof categoryValue === 'string'
+      ? categoryValue
+      : firstString(asRecord(categoryValue).name, asRecord(categoryValue).title);
+  const ts = nowIso();
+  const existing = uid ? getPricebookItemByPodiumUid(uid) : null;
+  return {
+    id: existing?.id || (uid ? `pb_${uid}` : makeDocId('pb')),
+    uid,
+    xid: firstString(product.xid, product.sku, product.externalId),
+    name: name || 'Podium product',
+    description: firstString(product.description, product.details),
+    price: parseProductPrice(product.price ?? product.unitPrice ?? product.amount),
+    images: parseProductImages(product.images ?? product.image ?? product.imageUrls),
+    category,
+    source: 'podium',
+    archived: false,
+    createdAt: existing?.createdAt || ts,
+    updatedAt: ts,
+  };
+}
+
+export async function syncPodiumProducts(): Promise<{
+  ok: boolean;
+  productsProcessed: number;
+  upserted: number;
+  count: number;
+  lastSyncAt: string | null;
+  message: string;
+  needsReconnect: boolean;
+}> {
+  if (!isPodiumConfigured()) {
+    throw new Error('Podium client credentials are not configured.');
+  }
+  if (!getPodiumConnection()?.refreshToken && !getPodiumConnection()?.accessToken) {
+    throw new Error('Connect Podium before syncing the Pricebook.');
+  }
+  const granted = grantedScopesFromConnection();
+  if (granted.length > 0 && !granted.includes('read_products')) {
+    const message =
+      'This Podium connection does not include read_products. Reconnect Podium OAuth to grant Pricebook access.';
+    setMeta('pricebook_last_sync_error', message);
+    throw new Error(message);
+  }
+
+  const locationUid = getPodiumLocationUid();
+  let products: JsonRecord[] = [];
+  try {
+    products = await paginatePodium(
+      `/products?limit=100&locationUid=${encodeURIComponent(locationUid)}`,
+      50
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Podium product sync failed.';
+    const needsReconnect = /scope|unauthorized|forbidden|401|403|read_products/i.test(message);
+    const friendly = needsReconnect
+      ? `${message} Reconnect Podium OAuth to pick up the read_products scope.`
+      : message;
+    setMeta('pricebook_last_sync_error', friendly.slice(0, 400));
+    throw new Error(friendly);
+  }
+
+  let upserted = 0;
+  for (const product of products) {
+    const mapped = productFromUnknown(product);
+    if (!mapped) continue;
+    upsertPricebookItem(mapped);
+    upserted += 1;
+  }
+  const syncedAt = new Date().toISOString();
+  setMeta('pricebook_last_sync_at', syncedAt);
+  setMeta('pricebook_last_sync_count', String(products.length));
+  setMeta('pricebook_last_sync_error', '');
+  const count = countPricebookItems(false);
+  const message =
+    products.length === 0
+      ? 'Podium returned 0 products. Add HVAC items manually or import a CSV/JSON Pricebook, then reconnect OAuth if read_products was just added.'
+      : `Synced ${upserted} Podium product${upserted === 1 ? '' : 's'} into the Pricebook.`;
+  return {
+    ok: true,
+    productsProcessed: products.length,
+    upserted,
+    count,
+    lastSyncAt: syncedAt,
+    message,
+    needsReconnect: false,
+  };
+}
+
+export async function sendPodiumEstimateMessage(input: {
+  body: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  locationUid: string;
+}): Promise<{ uid: string }> {
+  const phone = input.phone.trim();
+  const email = input.email.trim();
+  const channel = phone
+    ? { type: 'phone', identifier: phone }
+    : { type: 'email', identifier: email };
+  const payload: JsonRecord = {
+    body: input.body,
+    locationUid: input.locationUid,
+    channel,
+    contactName: input.contactName || undefined,
+    senderName: 'Monomoy Mechanical',
+    setOpenInbox: true,
+  };
+  if (channel.type === 'email') {
+    payload.subject = 'Your Monomoy Mechanical HVAC estimate';
+  }
+  const result = await podiumApi('/messages', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!result.ok) {
+    const message =
+      firstString(result.json.message, result.json.error, result.json.error_description) ||
+      `Podium message send failed (${result.status}).`;
+    throw new Error(message);
+  }
+  return { uid: extractUid(result.json) };
+}
+
 function isoOrNull(ms: number): string | null {
   return ms > 0 ? new Date(ms).toISOString() : null;
 }
@@ -733,7 +959,17 @@ export function buildPodiumStatus(req: Request) {
     redirectUri: podiumRedirectUri(req),
     webhookUrl: podiumWebhookUrl(req),
     scopes: [...PODIUM_OAUTH_SCOPES],
-    eventTypes: [...PODIUM_WEBHOOK_EVENT_TYPES],
+    grantedScopes: parseScopeList(connection?.scopes),
+    hasReadProducts: parseScopeList(connection?.scopes).includes('read_products'),
+    eventTypes: webhookEventsForScopes(
+      parseScopeList(connection?.scopes).length > 0
+        ? parseScopeList(connection?.scopes)
+        : [...PODIUM_OAUTH_SCOPES]
+    ),
+    requestedEventTypes: [...PODIUM_WEBHOOK_EVENT_TYPES],
+    pricebookCount: countPricebookItems(false),
+    pricebookLastSyncAt: getMeta('pricebook_last_sync_at') || null,
+    pricebookLastSyncError: getMeta('pricebook_last_sync_error') || null,
     recentEvents,
     syncedLeads,
   };
@@ -860,6 +1096,37 @@ export function registerPodiumRoutes(app: Express): void {
     } catch (err) {
       console.error('Podium sync failed:', err instanceof Error ? err.message : err);
       sendError(res, 502, err instanceof Error ? err.message : 'Podium sync failed.');
+    }
+  });
+
+  app.post('/api/podium/register-webhook', async (req, res) => {
+    try {
+      if (!isPodiumConfigured()) {
+        sendError(res, 400, 'Podium client credentials are not configured.');
+        return;
+      }
+      if (!getPodiumConnection()?.refreshToken && !getPodiumConnection()?.accessToken) {
+        sendError(res, 400, 'Connect Podium before registering webhooks.');
+        return;
+      }
+      const result = await registerPodiumWebhook(req);
+      if (!result.ok) {
+        sendError(res, 502, result.error || 'Webhook registration failed.');
+        return;
+      }
+      res.json({
+        ok: true,
+        webhookStatus: getPodiumConnection()?.webhookStatus || 'registered',
+        webhookUid: getPodiumConnection()?.webhookUid || null,
+        eventTypes: result.eventTypes,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Webhook registration failed.';
+      savePodiumConnection({
+        webhookStatus: 'error',
+        webhookError: message.slice(0, 300),
+      });
+      sendError(res, 502, message);
     }
   });
 

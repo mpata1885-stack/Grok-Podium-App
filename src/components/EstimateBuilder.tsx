@@ -1,0 +1,642 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Send,
+  Trash2,
+} from 'lucide-react';
+import {
+  fetchPricebook,
+  searchEstimateCustomers,
+  sendEstimateViaPodium,
+  syncPodiumNow,
+  updateEstimate,
+} from '../dataClient';
+import type {
+  CustomerSearchHit,
+  EstimateLineItem,
+  EstimateTier,
+  EstimateTierKey,
+  HvacEstimate,
+  PricebookItem,
+} from '../types/estimates';
+import { ESTIMATE_STATUSES, ESTIMATE_TIER_KEYS } from '../types/estimates';
+import { formatMoney, makeLineId, tierDiscountTotal, tierSubtotal, tierTotal } from '../utils/estimateMath';
+import { podiumContactUrl } from '../utils/podium';
+
+interface EstimateBuilderProps {
+  estimate: HvacEstimate;
+  onBack: () => void;
+  onSaved: (estimate: HvacEstimate) => void;
+  onToast: (message: string) => void;
+}
+
+function shareUrl(token: string): string {
+  return `${window.location.origin}/estimate/${token}`;
+}
+
+export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
+  estimate,
+  onBack,
+  onSaved,
+  onToast,
+}) => {
+  const [draft, setDraft] = useState<HvacEstimate>(estimate);
+  const [saving, setSaving] = useState(false);
+  const [customerQuery, setCustomerQuery] = useState(estimate.customerName);
+  const [customerHits, setCustomerHits] = useState<CustomerSearchHit[]>([]);
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [syncingContacts, setSyncingContacts] = useState(false);
+  const [pickerTier, setPickerTier] = useState<EstimateTierKey | null>(null);
+  const [pricebookQuery, setPricebookQuery] = useState('');
+  const [pricebookItems, setPricebookItems] = useState<PricebookItem[]>([]);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendMessage, setSendMessage] = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    setDraft(estimate);
+    setCustomerQuery(estimate.customerName);
+  }, [estimate]);
+
+  useEffect(() => {
+    if (!customerOpen) return;
+    const handle = window.setTimeout(() => {
+      void searchEstimateCustomers(customerQuery)
+        .then(setCustomerHits)
+        .catch(() => setCustomerHits([]));
+    }, 180);
+    return () => window.clearTimeout(handle);
+  }, [customerOpen, customerQuery]);
+
+  useEffect(() => {
+    if (!pickerTier) return;
+    void fetchPricebook(pricebookQuery)
+      .then((result) => setPricebookItems(result.items))
+      .catch(() => setPricebookItems([]));
+  }, [pickerTier, pricebookQuery]);
+
+  const publicLink = useMemo(() => shareUrl(draft.shareToken), [draft.shareToken]);
+
+  const patchTier = (key: EstimateTierKey, updates: Partial<EstimateTier>) => {
+    setDraft((prev) => ({
+      ...prev,
+      tiers: prev.tiers.map((tier) => (tier.key === key ? { ...tier, ...updates } : tier)),
+    }));
+  };
+
+  const patchLine = (tierKey: EstimateTierKey, lineId: string, updates: Partial<EstimateLineItem>) => {
+    setDraft((prev) => ({
+      ...prev,
+      tiers: prev.tiers.map((tier) =>
+        tier.key === tierKey
+          ? {
+              ...tier,
+              lineItems: tier.lineItems.map((item) => (item.id === lineId ? { ...item, ...updates } : item)),
+            }
+          : tier
+      ),
+    }));
+  };
+
+  const addLine = (tierKey: EstimateTierKey, item?: Partial<EstimateLineItem>) => {
+    const line: EstimateLineItem = {
+      id: makeLineId(),
+      pricebookItemId: item?.pricebookItemId || '',
+      name: item?.name || '',
+      description: item?.description || '',
+      quantity: item?.quantity ?? 1,
+      unitPrice: item?.unitPrice ?? 0,
+      optional: item?.optional ?? false,
+      selected: item?.selected ?? true,
+      kind: item?.kind || 'item',
+    };
+    setDraft((prev) => ({
+      ...prev,
+      tiers: prev.tiers.map((tier) =>
+        tier.key === tierKey ? { ...tier, lineItems: [...tier.lineItems, line] } : tier
+      ),
+    }));
+  };
+
+  const save = async (next = draft) => {
+    setSaving(true);
+    try {
+      const saved = await updateEstimate(next.id, next);
+      setDraft(saved);
+      onSaved(saved);
+      onToast(`Saved ${saved.estimateNumber}.`);
+      return saved;
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save estimate.');
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const applyCustomer = (hit: CustomerSearchHit) => {
+    setDraft((prev) => ({
+      ...prev,
+      customerName: hit.customerName,
+      customerPhone: hit.customerPhone,
+      customerEmail: hit.customerEmail,
+      customerAddress: hit.customerAddress,
+      podiumContactUid: hit.podiumContactUid,
+      podiumUrl: hit.podiumUrl || podiumContactUrl(hit.podiumContactUid),
+    }));
+    setCustomerQuery(hit.customerName);
+    setCustomerOpen(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded-md cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Estimates
+          </button>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-blue-950 truncate">{draft.estimateNumber}</div>
+            <div className="text-[11px] text-slate-500">Good / Better / Best builder</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(publicLink).then(
+                () => onToast('Share link copied.'),
+                () => onToast(publicLink)
+              );
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded-md cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copy Link
+          </button>
+          <a
+            href={publicLink}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded-md"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Print / Save PDF
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              const first = draft.customerName.split(' ')[0] || 'there';
+              setSendMessage(
+                `Hi ${first}, here is your Monomoy Mechanical Good / Better / Best HVAC estimate ${draft.estimateNumber}: ${publicLink}`
+              );
+              setSendOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-brand-orange-600 hover:bg-brand-orange-700 rounded-md cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Send via Podium
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void save()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+            Save
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+        <div className="flex flex-col md:flex-row gap-2">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={customerQuery}
+              onChange={(e) => {
+                setCustomerQuery(e.target.value);
+                setDraft((prev) => ({ ...prev, customerName: e.target.value }));
+                setCustomerOpen(true);
+              }}
+              onFocus={() => setCustomerOpen(true)}
+              placeholder="Type a customer name from synced Podium contacts"
+              className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md"
+            />
+            {customerOpen && customerHits.length > 0 ? (
+              <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto">
+                {customerHits.map((hit) => (
+                  <button
+                    key={`${hit.id}-${hit.podiumContactUid}`}
+                    type="button"
+                    onClick={() => applyCustomer(hit)}
+                    className="w-full text-left px-3 py-2 hover:bg-blue-50 cursor-pointer"
+                  >
+                    <div className="text-xs font-semibold text-slate-900">{hit.customerName}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {[hit.customerPhone, hit.customerEmail, hit.customerAddress].filter(Boolean).join(' · ')}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            disabled={syncingContacts}
+            onClick={() => {
+              setSyncingContacts(true);
+              void syncPodiumNow()
+                .then((result) => {
+                  onToast(`Synced Podium contacts: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`);
+                  return searchEstimateCustomers(customerQuery).then(setCustomerHits);
+                })
+                .catch((err) => onToast(err instanceof Error ? err.message : 'Contact sync failed.'))
+                .finally(() => setSyncingContacts(false));
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-md disabled:opacity-60 cursor-pointer"
+          >
+            {syncingContacts ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            Refresh contacts
+          </button>
+        </div>
+
+        <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+          <input
+            value={draft.customerName}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customerName: e.target.value }))}
+            placeholder="Customer name"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <input
+            value={draft.customerPhone}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customerPhone: e.target.value }))}
+            placeholder="Phone"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <input
+            value={draft.customerEmail}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customerEmail: e.target.value }))}
+            placeholder="Email"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <input
+            value={draft.customerAddress}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
+            placeholder="Address"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2 md:col-span-2"
+          />
+          <input
+            value={draft.podiumContactUid}
+            onChange={(e) =>
+              setDraft((prev) => ({
+                ...prev,
+                podiumContactUid: e.target.value,
+                podiumUrl: prev.podiumUrl || podiumContactUrl(e.target.value),
+              }))
+            }
+            placeholder="Podium contact UID"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <input
+            value={draft.salesRep}
+            onChange={(e) => setDraft((prev) => ({ ...prev, salesRep: e.target.value }))}
+            placeholder="Sales rep"
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <input
+            type="date"
+            value={draft.expirationDate}
+            onChange={(e) => setDraft((prev) => ({ ...prev, expirationDate: e.target.value }))}
+            className="text-xs border border-slate-300 rounded-md px-3 py-2"
+          />
+          <select
+            value={draft.status}
+            onChange={(e) => setDraft((prev) => ({ ...prev, status: e.target.value as HvacEstimate['status'] }))}
+            className="text-xs border border-slate-300 rounded-md px-3 py-2 bg-white"
+          >
+            {ESTIMATE_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+        </div>
+        {draft.podiumUrl ? (
+          <a
+            href={draft.podiumUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-800"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Open Podium
+          </a>
+        ) : null}
+        <textarea
+          value={draft.notes}
+          onChange={(e) => setDraft((prev) => ({ ...prev, notes: e.target.value }))}
+          placeholder="General estimate notes, Mass Save rebate notes, or install details"
+          rows={3}
+          className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+        />
+      </div>
+
+      <div className="grid gap-3 grid-cols-1 xl:grid-cols-3">
+        {ESTIMATE_TIER_KEYS.map((key) => {
+          const tier = draft.tiers.find((item) => item.key === key) || draft.tiers[0];
+          const recommended = draft.recommendedTier === key;
+          return (
+            <section
+              key={key}
+              className={`rounded-xl border bg-white p-4 space-y-3 ${
+                recommended ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <input
+                  value={tier.title}
+                  onChange={(e) => patchTier(key, { title: e.target.value })}
+                  className="text-sm font-bold text-blue-950 border-0 p-0 w-full focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      recommendedTier: key,
+                      tiers: prev.tiers.map((item) => ({ ...item, recommended: item.key === key })),
+                    }))
+                  }
+                  className={`shrink-0 px-2 py-1 text-[10px] font-semibold rounded-full border cursor-pointer ${
+                    recommended
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-600 border-slate-300'
+                  }`}
+                >
+                  {recommended ? 'Recommended' : 'Mark recommended'}
+                </button>
+              </div>
+              <input
+                value={tier.subtitle}
+                onChange={(e) => patchTier(key, { subtitle: e.target.value })}
+                placeholder="Subtitle, model, SEER/AFUE"
+                className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
+              />
+              <textarea
+                value={tier.summary}
+                onChange={(e) => patchTier(key, { summary: e.target.value })}
+                placeholder="Warranty, rebate, and scope summary"
+                rows={2}
+                className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
+              />
+
+              <div className="space-y-2">
+                {tier.lineItems.map((item) => (
+                  <div key={item.id} className="rounded-md border border-slate-200 p-2 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={item.name}
+                        onChange={(e) => patchLine(key, item.id, { name: e.target.value })}
+                        placeholder="Line item"
+                        className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchTier(key, { lineItems: tier.lineItems.filter((line) => line.id !== item.id) })
+                        }
+                        className="p-1 text-slate-400 hover:text-red-700 cursor-pointer"
+                        aria-label="Remove line item"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      value={item.description}
+                      onChange={(e) => patchLine(key, item.id, { description: e.target.value })}
+                      placeholder="Description"
+                      className="w-full text-[11px] border border-slate-300 rounded-md px-2 py-1"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        type="number"
+                        value={item.quantity}
+                        onChange={(e) => patchLine(key, item.id, { quantity: Number(e.target.value) })}
+                        className="text-xs border border-slate-300 rounded-md px-2 py-1"
+                      />
+                      <input
+                        type="number"
+                        value={item.unitPrice}
+                        onChange={(e) => patchLine(key, item.id, { unitPrice: Number(e.target.value) })}
+                        className="text-xs border border-slate-300 rounded-md px-2 py-1"
+                      />
+                      <select
+                        value={item.kind}
+                        onChange={(e) =>
+                          patchLine(key, item.id, { kind: e.target.value as EstimateLineItem['kind'] })
+                        }
+                        className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                      >
+                        <option value="item">Item</option>
+                        <option value="addon">Add-on</option>
+                        <option value="discount">Discount</option>
+                      </select>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={item.optional}
+                        onChange={(e) => patchLine(key, item.id, { optional: e.target.checked })}
+                      />
+                      Optional
+                      {item.optional ? (
+                        <>
+                          <input
+                            type="checkbox"
+                            checked={item.selected}
+                            onChange={(e) => patchLine(key, item.id, { selected: e.target.checked })}
+                          />
+                          Included
+                        </>
+                      ) : null}
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerTier(key);
+                    setPricebookQuery('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-md cursor-pointer"
+                >
+                  <Search className="w-3 h-3" />
+                  Pricebook
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addLine(key)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  Custom item
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addLine(key, { name: 'Discount / rebate', kind: 'discount', unitPrice: 0 })}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
+                >
+                  Discount
+                </button>
+              </div>
+
+              <div className="border-t border-slate-200 pt-2 text-xs space-y-1">
+                <div className="flex justify-between text-slate-600">
+                  <span>Subtotal</span>
+                  <span className="font-mono tabular-nums">{formatMoney(tierSubtotal(tier))}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Discounts / rebates</span>
+                  <span className="font-mono tabular-nums">-{formatMoney(tierDiscountTotal(tier))}</span>
+                </div>
+                <div className="flex justify-between font-bold text-blue-950">
+                  <span>Total</span>
+                  <span className="font-mono tabular-nums">{formatMoney(tierTotal(tier))}</span>
+                </div>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {pickerTier ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+          <div className="w-full max-w-xl rounded-xl border border-blue-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+              <h3 className="text-sm font-bold text-blue-950">Add from Pricebook</h3>
+              <button type="button" onClick={() => setPickerTier(null)} className="text-xs font-semibold text-slate-600 cursor-pointer">
+                Close
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <input
+                value={pricebookQuery}
+                onChange={(e) => setPricebookQuery(e.target.value)}
+                placeholder="Search Pricebook"
+                className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+              />
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-md">
+                {pricebookItems.length === 0 ? (
+                  <div className="px-3 py-6 text-xs text-slate-500 text-center">No matching Pricebook items.</div>
+                ) : (
+                  pricebookItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        addLine(pickerTier, {
+                          pricebookItemId: item.id,
+                          name: item.name,
+                          description: item.description,
+                          unitPrice: item.price,
+                        });
+                        setPickerTier(null);
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-50 cursor-pointer"
+                    >
+                      <div className="flex justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{item.name}</span>
+                        <span className="text-xs font-mono tabular-nums">{formatMoney(item.price)}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">{item.description || item.category}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {sendOpen ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+          <div className="w-full max-w-lg rounded-xl border border-blue-200 bg-white shadow-xl">
+            <div className="px-4 py-3 border-b border-slate-200">
+              <h3 className="text-sm font-bold text-blue-950">Send via Podium</h3>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Preview the message, then send it through the connected Podium location.
+              </p>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <div className="font-semibold text-slate-700">Recipient</div>
+                <div>{draft.customerName || 'Customer'}</div>
+                <div className="text-slate-500">{[draft.customerPhone, draft.customerEmail].filter(Boolean).join(' · ') || 'Add a phone or email first'}</div>
+              </div>
+              <textarea
+                value={sendMessage}
+                onChange={(e) => setSendMessage(e.target.value)}
+                rows={5}
+                className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSendOpen(false)}
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => {
+                    setSending(true);
+                    void save()
+                      .then((saved) => {
+                        if (!saved) throw new Error('Save the estimate before sending.');
+                        return sendEstimateViaPodium(saved.id, {
+                          message: sendMessage,
+                          phone: saved.customerPhone,
+                          email: saved.customerEmail,
+                        });
+                      })
+                      .then((sent) => {
+                        setDraft(sent);
+                        onSaved(sent);
+                        setSendOpen(false);
+                        onToast(`Sent ${sent.estimateNumber} through Podium.`);
+                      })
+                      .catch((err) => onToast(err instanceof Error ? err.message : 'Could not send through Podium.'))
+                      .finally(() => setSending(false));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+                >
+                  {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  Send message
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+};

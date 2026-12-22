@@ -7,6 +7,7 @@ import { GenerateContentResponse, GoogleGenAI, ThinkingLevel, Type } from '@goog
 import { getIdentity } from './cursor/identity.ts';
 import { openStore } from './server/store.ts';
 import { isPublicPodiumPath, registerPodiumRoutes, type PodiumRequest } from './server/podium.ts';
+import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -1233,7 +1234,7 @@ async function startServer() {
   });
 
   app.use('/api', (req, res, next) => {
-    if (req.path === '/health' || isPublicPodiumPath(req.path)) {
+    if (req.path === '/health' || isPublicPodiumPath(req.path) || isPublicEstimatePath(req.path)) {
       next();
       return;
     }
@@ -1241,6 +1242,7 @@ async function startServer() {
   });
   registerWorkspaceRoutes(app);
   registerPodiumRoutes(app);
+  registerEstimateRoutes(app);
 
   // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
   app.post(['/api/servicetitan/parse', '/api/podium/parse'], requireAppIdentity, async (req, res) => {

@@ -76,7 +76,13 @@ export interface PodiumStatus {
   redirectUri: string;
   webhookUrl: string;
   scopes: string[];
+  grantedScopes?: string[];
+  hasReadProducts?: boolean;
   eventTypes: string[];
+  requestedEventTypes?: string[];
+  pricebookCount?: number;
+  pricebookLastSyncAt?: string | null;
+  pricebookLastSyncError?: string | null;
   recentEvents: Array<{
     id: string;
     eventType: string;
@@ -112,6 +118,27 @@ export async function syncPodiumNow(): Promise<{
 
 export async function disconnectPodium(): Promise<void> {
   await api('/api/podium/disconnect', { method: 'POST', body: '{}' });
+}
+
+export async function registerPodiumWebhook(): Promise<{
+  ok: boolean;
+  webhookStatus: string;
+  webhookUid: string | null;
+  eventTypes: string[];
+}> {
+  return api('/api/podium/register-webhook', { method: 'POST', body: '{}' });
+}
+
+export async function syncPodiumProducts(): Promise<{
+  ok: boolean;
+  productsProcessed: number;
+  upserted: number;
+  count: number;
+  lastSyncAt: string | null;
+  message: string;
+  needsReconnect: boolean;
+}> {
+  return api('/api/podium/sync-products', { method: 'POST', body: '{}' });
 }
 
 export async function updateWorkspaceProfile(
@@ -333,6 +360,180 @@ export async function copyLeadPhotosToJob(
   } catch (err) {
     console.warn('Skipped copying lead photos to sold estimate:', err);
     return 0;
+  }
+}
+
+export async function searchEstimateCustomers(query: string): Promise<import('./types/estimates').CustomerSearchHit[]> {
+  const result = await api<{ customers: import('./types/estimates').CustomerSearchHit[] }>(
+    `/api/customers/search?q=${encodeURIComponent(query)}`
+  );
+  return result.customers;
+}
+
+export async function fetchPricebook(query = '', includeArchived = false): Promise<{
+  items: import('./types/estimates').PricebookItem[];
+  count: number;
+  lastSyncAt: string | null;
+  lastSyncError: string | null;
+  lastSyncCount: number;
+}> {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (includeArchived) params.set('includeArchived', '1');
+  return api(`/api/pricebook?${params.toString()}`);
+}
+
+export async function createPricebookItem(
+  input: Partial<import('./types/estimates').PricebookItem>
+): Promise<import('./types/estimates').PricebookItem> {
+  const result = await api<{ item: import('./types/estimates').PricebookItem }>('/api/pricebook', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.item;
+}
+
+export async function updatePricebookItem(
+  id: string,
+  updates: Partial<import('./types/estimates').PricebookItem>
+): Promise<import('./types/estimates').PricebookItem> {
+  const result = await api<{ item: import('./types/estimates').PricebookItem }>(
+    `/api/pricebook/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(updates) }
+  );
+  return result.item;
+}
+
+export async function archivePricebookItem(id: string): Promise<void> {
+  await api(`/api/pricebook/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function importPricebook(payload: { csv?: string; json?: string }): Promise<{
+  imported: number;
+  skipped: number;
+  count: number;
+}> {
+  return api('/api/pricebook/import', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function fetchEstimates(query = '', status = ''): Promise<import('./types/estimates').HvacEstimate[]> {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (status) params.set('status', status);
+  const result = await api<{ estimates: import('./types/estimates').HvacEstimate[] }>(
+    `/api/estimates?${params.toString()}`
+  );
+  return result.estimates;
+}
+
+export async function createEstimate(
+  input: Partial<import('./types/estimates').HvacEstimate> = {}
+): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>('/api/estimates', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return result.estimate;
+}
+
+export async function fetchEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}`
+  );
+  return result.estimate;
+}
+
+export async function updateEstimate(
+  id: string,
+  updates: Partial<import('./types/estimates').HvacEstimate>
+): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(updates) }
+  );
+  return result.estimate;
+}
+
+export async function duplicateEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}/duplicate`,
+    { method: 'POST', body: '{}' }
+  );
+  return result.estimate;
+}
+
+export async function deleteEstimate(id: string): Promise<void> {
+  await api(`/api/estimates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function sendEstimateViaPodium(
+  id: string,
+  payload: { message: string; phone?: string; email?: string }
+): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}/send`,
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+  return result.estimate;
+}
+
+export async function fetchPublicEstimate(shareToken: string): Promise<{
+  estimateNumber: string;
+  status: import('./types/estimates').EstimateStatus;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  customerAddress: string;
+  salesRep: string;
+  notes: string;
+  expirationDate: string;
+  recommendedTier: import('./types/estimates').EstimateTierKey;
+  tiers: import('./types/estimates').EstimateTier[];
+  acceptedTier: import('./types/estimates').EstimateTierKey | '';
+  acceptedAt: string;
+  acceptedNote: string;
+  companyName: string;
+}> {
+  const res = await fetch(`/api/public/estimates/${encodeURIComponent(shareToken)}`);
+  const payload = (await res.json().catch(() => ({}))) as {
+    estimate?: {
+      estimateNumber: string;
+      status: import('./types/estimates').EstimateStatus;
+      customerName: string;
+      customerPhone: string;
+      customerEmail: string;
+      customerAddress: string;
+      salesRep: string;
+      notes: string;
+      expirationDate: string;
+      recommendedTier: import('./types/estimates').EstimateTierKey;
+      tiers: import('./types/estimates').EstimateTier[];
+      acceptedTier: import('./types/estimates').EstimateTierKey | '';
+      acceptedAt: string;
+      acceptedNote: string;
+      companyName: string;
+    };
+    error?: string;
+  };
+  if (!res.ok || !payload.estimate) {
+    throw new Error(payload.error || 'Unable to load this estimate.');
+  }
+  return payload.estimate;
+}
+
+export async function approvePublicEstimate(
+  shareToken: string,
+  tier: import('./types/estimates').EstimateTierKey,
+  note = ''
+): Promise<void> {
+  const res = await fetch(`/api/public/estimates/${encodeURIComponent(shareToken)}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tier, note }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || 'Unable to approve this estimate.');
   }
 }
 

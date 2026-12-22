@@ -80,6 +80,8 @@ import { DrawerMode, JobDrawerModal } from './components/JobDrawerModal';
 import { StreetViewModal, StreetViewTarget } from './components/StreetViewModal';
 import { LeadPhotosModal, PhotoModalTarget } from './components/LeadPhotosModal';
 import { PodiumIntegrationPanel } from './components/PodiumIntegrationPanel';
+import { EstimateWorkspace } from './EstimateWorkspace';
+import { PublicEstimatePage } from './components/PublicEstimatePage';
 import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
@@ -1508,7 +1510,13 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   );
 };
 
+function readPublicEstimateToken(): string {
+  const match = window.location.pathname.match(/^\/estimate\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
 export default function App() {
+  const publicEstimateToken = readPublicEstimateToken();
   const [user, setUser] = useState<AppUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1569,32 +1577,16 @@ export default function App() {
     // Identity is provided by Grok Build sign-in for this private app.
   };
 
+  if (publicEstimateToken) {
+    return (
+      <ErrorBoundary>
+        <PublicEstimatePage shareToken={publicEstimateToken} />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
-      {/* Persistent Top-Level Google Maps Platform Quota Notice (GHP Demo Key Defense) */}
-      {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
-      {!MAPS_API_KEY && (
-        <div className="bg-slate-50 border-b border-slate-200 text-slate-700 px-4 py-2 text-xs text-center">
-          Google Maps is not configured yet. Scheduling, CRM, and dispatch still work; map, Places, and Street View stay unavailable until a Maps key is added.
-        </div>
-      )}
-
       {!authReady ? (
         <div className="min-h-screen flex items-center justify-center bg-[#EEF6F1]">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
@@ -1617,21 +1609,7 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <APIProvider
-          apiKey={MAPS_API_KEY || 'maps-key-not-configured'}
-          libraries={['places', 'routes', 'marker', 'streetView']}
-          language="en"
-          region="US"
-        >
-          <DispatchWorkspace
-            key={user.uid}
-            user={user}
-            theme={theme}
-            onChangeTheme={setTheme}
-            onSignOut={handleSignOut}
-            onSwitchAccount={handleSwitchAccount}
-          />
-        </APIProvider>
+        <EstimateWorkspace key={user.uid} user={user} />
       )}
     </ErrorBoundary>
   );

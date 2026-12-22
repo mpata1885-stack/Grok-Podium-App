@@ -70,7 +70,49 @@ export function openStore(): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS idx_podium_webhook_events_received
       ON podium_webhook_events (received_at DESC);
+    CREATE TABLE IF NOT EXISTS pricebook_items (
+      id TEXT PRIMARY KEY,
+      podium_uid TEXT,
+      xid TEXT,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      price REAL NOT NULL DEFAULT 0,
+      images TEXT NOT NULL DEFAULT '[]',
+      category TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'manual',
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pricebook_items_name
+      ON pricebook_items (name);
+    CREATE INDEX IF NOT EXISTS idx_pricebook_items_archived
+      ON pricebook_items (archived, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS estimates (
+      id TEXT PRIMARY KEY,
+      share_token TEXT NOT NULL UNIQUE,
+      estimate_number TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      customer_name TEXT NOT NULL DEFAULT '',
+      search_text TEXT NOT NULL DEFAULT '',
+      data TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_estimates_updated
+      ON estimates (updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_estimates_status
+      ON estimates (status);
   `);
+  try {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pricebook_items_podium_uid
+        ON pricebook_items (podium_uid)
+        WHERE podium_uid IS NOT NULL AND podium_uid != '';
+    `);
+  } catch {
+    // Older SQLite builds still work with application-level upserts.
+  }
   return db;
 }
 
@@ -326,4 +368,217 @@ export function countPodiumWebhookEvents(): number {
     .prepare('SELECT COUNT(*) AS count FROM podium_webhook_events')
     .get() as { count: number };
   return Number(row?.count || 0);
+}
+
+export function getMeta(key: string): string {
+  const row = openStore()
+    .prepare('SELECT value FROM meta WHERE key = ?')
+    .get(key) as { value: string } | undefined;
+  return row ? asString(row.value) : '';
+}
+
+export function setMeta(key: string, value: string): void {
+  openStore()
+    .prepare(
+      `INSERT INTO meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    )
+    .run(key, value);
+}
+
+export interface PricebookItemRow {
+  id: string;
+  uid: string;
+  xid: string;
+  name: string;
+  description: string;
+  price: number;
+  images: string[];
+  category: string;
+  source: string;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function parseImages(raw: string): string[] {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value.map((item) => asString(item).trim()).filter(Boolean).slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+function mapPricebookRow(row: Record<string, unknown>): PricebookItemRow {
+  return {
+    id: asString(row.id),
+    uid: asString(row.podium_uid),
+    xid: asString(row.xid),
+    name: asString(row.name),
+    description: asString(row.description),
+    price: asNumber(row.price),
+    images: parseImages(asString(row.images) || '[]'),
+    category: asString(row.category),
+    source: asString(row.source) || 'manual',
+    archived: Number(row.archived || 0) === 1,
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+export function listPricebookItems(includeArchived = false): PricebookItemRow[] {
+  const sql = includeArchived
+    ? `SELECT * FROM pricebook_items ORDER BY archived ASC, name COLLATE NOCASE ASC`
+    : `SELECT * FROM pricebook_items WHERE archived = 0 ORDER BY name COLLATE NOCASE ASC`;
+  const rows = openStore().prepare(sql).all() as Array<Record<string, unknown>>;
+  return rows.map(mapPricebookRow);
+}
+
+export function getPricebookItem(id: string): PricebookItemRow | null {
+  const row = openStore()
+    .prepare('SELECT * FROM pricebook_items WHERE id = ?')
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapPricebookRow(row) : null;
+}
+
+export function getPricebookItemByPodiumUid(uid: string): PricebookItemRow | null {
+  if (!uid) return null;
+  const row = openStore()
+    .prepare('SELECT * FROM pricebook_items WHERE podium_uid = ?')
+    .get(uid) as Record<string, unknown> | undefined;
+  return row ? mapPricebookRow(row) : null;
+}
+
+export function countPricebookItems(includeArchived = false): number {
+  const sql = includeArchived
+    ? 'SELECT COUNT(*) AS count FROM pricebook_items'
+    : 'SELECT COUNT(*) AS count FROM pricebook_items WHERE archived = 0';
+  const row = openStore().prepare(sql).get() as { count: number };
+  return Number(row?.count || 0);
+}
+
+export function upsertPricebookItem(item: PricebookItemRow): PricebookItemRow {
+  openStore()
+    .prepare(
+      `INSERT INTO pricebook_items (
+         id, podium_uid, xid, name, description, price, images, category, source, archived, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         podium_uid = excluded.podium_uid,
+         xid = excluded.xid,
+         name = excluded.name,
+         description = excluded.description,
+         price = excluded.price,
+         images = excluded.images,
+         category = excluded.category,
+         source = excluded.source,
+         archived = excluded.archived,
+         updated_at = excluded.updated_at`
+    )
+    .run(
+      item.id,
+      item.uid || null,
+      item.xid,
+      item.name,
+      item.description,
+      item.price,
+      JSON.stringify(item.images || []),
+      item.category,
+      item.source,
+      item.archived ? 1 : 0,
+      item.createdAt,
+      item.updatedAt
+    );
+  return getPricebookItem(item.id) || item;
+}
+
+export interface EstimateRow {
+  id: string;
+  shareToken: string;
+  estimateNumber: string;
+  status: string;
+  customerName: string;
+  searchText: string;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function mapEstimateRow(row: Record<string, unknown>): EstimateRow {
+  return {
+    id: asString(row.id),
+    shareToken: asString(row.share_token),
+    estimateNumber: asString(row.estimate_number),
+    status: asString(row.status),
+    customerName: asString(row.customer_name),
+    searchText: asString(row.search_text),
+    data: parseDoc(asString(row.data)),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+export function listEstimates(): EstimateRow[] {
+  const rows = openStore()
+    .prepare('SELECT * FROM estimates ORDER BY updated_at DESC')
+    .all() as Array<Record<string, unknown>>;
+  return rows.map(mapEstimateRow);
+}
+
+export function getEstimate(id: string): EstimateRow | null {
+  const row = openStore()
+    .prepare('SELECT * FROM estimates WHERE id = ?')
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapEstimateRow(row) : null;
+}
+
+export function getEstimateByShareToken(shareToken: string): EstimateRow | null {
+  if (!shareToken) return null;
+  const row = openStore()
+    .prepare('SELECT * FROM estimates WHERE share_token = ?')
+    .get(shareToken) as Record<string, unknown> | undefined;
+  return row ? mapEstimateRow(row) : null;
+}
+
+export function putEstimate(row: EstimateRow): EstimateRow {
+  openStore()
+    .prepare(
+      `INSERT INTO estimates (
+         id, share_token, estimate_number, status, customer_name, search_text, data, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         share_token = excluded.share_token,
+         estimate_number = excluded.estimate_number,
+         status = excluded.status,
+         customer_name = excluded.customer_name,
+         search_text = excluded.search_text,
+         data = excluded.data,
+         updated_at = excluded.updated_at`
+    )
+    .run(
+      row.id,
+      row.shareToken,
+      row.estimateNumber,
+      row.status,
+      row.customerName,
+      row.searchText,
+      JSON.stringify(row.data),
+      row.createdAt,
+      row.updatedAt
+    );
+  return getEstimate(row.id) || row;
+}
+
+export function deleteEstimate(id: string): boolean {
+  const result = openStore().prepare('DELETE FROM estimates WHERE id = ?').run(id);
+  return Number(result.changes || 0) > 0;
+}
+
+export function nextEstimateNumber(): string {
+  const current = Number(getMeta('estimate_seq') || '1000');
+  const next = (Number.isFinite(current) ? Math.max(1000, current) : 1000) + 1;
+  setMeta('estimate_seq', String(next));
+  return `EST-${next}`;
 }
