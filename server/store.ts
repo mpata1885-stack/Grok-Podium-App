@@ -88,6 +88,8 @@ export function openStore(): DatabaseSync {
       ON pricebook_items (name);
     CREATE INDEX IF NOT EXISTS idx_pricebook_items_archived
       ON pricebook_items (archived, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_pricebook_items_category
+      ON pricebook_items (category);
     CREATE TABLE IF NOT EXISTS estimates (
       id TEXT PRIMARY KEY,
       share_token TEXT NOT NULL UNIQUE,
@@ -434,6 +436,76 @@ export function listPricebookItems(includeArchived = false): PricebookItemRow[] 
     : `SELECT * FROM pricebook_items WHERE archived = 0 ORDER BY name COLLATE NOCASE ASC`;
   const rows = openStore().prepare(sql).all() as Array<Record<string, unknown>>;
   return rows.map(mapPricebookRow);
+}
+
+export interface PricebookSearchQuery {
+  q?: string;
+  category?: string;
+  includeArchived?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PricebookSearchResult {
+  items: PricebookItemRow[];
+  total: number;
+  categories: string[];
+}
+
+function pricebookSearchWhere(query: PricebookSearchQuery): { sql: string; params: Array<string | number> } {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  if (!query.includeArchived) {
+    clauses.push('archived = 0');
+  }
+  const category = String(query.category || '').trim();
+  if (category) {
+    clauses.push('category = ?');
+    params.push(category);
+  }
+  const q = String(query.q || '').trim().toLowerCase();
+  if (q) {
+    const like = `%${q.replace(/[%_]/g, '')}%`;
+    clauses.push(
+      `(lower(name) LIKE ? OR lower(description) LIKE ? OR lower(category) LIKE ? OR lower(xid) LIKE ? OR lower(ifnull(podium_uid, '')) LIKE ?)`
+    );
+    params.push(like, like, like, like, like);
+  }
+  return {
+    sql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+    params,
+  };
+}
+
+export function listPricebookCategories(includeArchived = false): string[] {
+  const sql = includeArchived
+    ? `SELECT DISTINCT category FROM pricebook_items WHERE category != '' ORDER BY category COLLATE NOCASE ASC`
+    : `SELECT DISTINCT category FROM pricebook_items WHERE archived = 0 AND category != '' ORDER BY category COLLATE NOCASE ASC`;
+  const rows = openStore().prepare(sql).all() as Array<{ category: string }>;
+  return rows.map((row) => asString(row.category)).filter(Boolean);
+}
+
+export function searchPricebookItems(query: PricebookSearchQuery = {}): PricebookSearchResult {
+  const { sql, params } = pricebookSearchWhere(query);
+  const totalRow = openStore()
+    .prepare(`SELECT COUNT(*) AS count FROM pricebook_items ${sql}`)
+    .get(...params) as { count: number };
+  const total = Number(totalRow?.count || 0);
+  const limitRaw = Number(query.limit);
+  const offsetRaw = Number(query.offset);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.round(limitRaw)) : 0;
+  const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.round(offsetRaw) : 0;
+  const pageSql =
+    limit > 0
+      ? `SELECT * FROM pricebook_items ${sql} ORDER BY archived ASC, name COLLATE NOCASE ASC LIMIT ? OFFSET ?`
+      : `SELECT * FROM pricebook_items ${sql} ORDER BY archived ASC, name COLLATE NOCASE ASC`;
+  const pageParams = limit > 0 ? [...params, limit, offset] : params;
+  const rows = openStore().prepare(pageSql).all(...pageParams) as Array<Record<string, unknown>>;
+  return {
+    items: rows.map(mapPricebookRow),
+    total,
+    categories: listPricebookCategories(Boolean(query.includeArchived)),
+  };
 }
 
 export function getPricebookItem(id: string): PricebookItemRow | null {

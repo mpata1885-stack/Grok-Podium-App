@@ -113,6 +113,14 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
     void loadStatus();
   }, [open, loadStatus]);
 
+  useEffect(() => {
+    if (!open || !status?.syncInProgress) return;
+    const handle = window.setInterval(() => {
+      void loadStatus();
+    }, 1500);
+    return () => window.clearInterval(handle);
+  }, [open, status?.syncInProgress, loadStatus]);
+
   if (!open) return null;
 
   const statusTone =
@@ -328,6 +336,14 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Last contact sync</div>
                   <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
+                  {status.syncInProgress ? (
+                    <div className="mt-1 text-[11px] text-blue-800">
+                      Syncing… {status.syncContactsProcessed ?? 0} contacts across {status.syncPagesProcessed ?? 0} pages
+                    </div>
+                  ) : null}
+                  {status.syncError ? (
+                    <div className="mt-1 text-[11px] text-red-700">{status.syncError}</div>
+                  ) : null}
                 </div>
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Webhook events</div>
