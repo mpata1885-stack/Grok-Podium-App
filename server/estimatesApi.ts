@@ -57,6 +57,7 @@ import {
   resolvePublicBaseUrl,
   sendMicrosoftMail,
 } from './microsoft.ts';
+import { getFinancingApplyUrl } from './financing.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -400,6 +401,8 @@ function publicEstimateView(estimate: HvacEstimate) {
     acceptedAt: estimate.acceptedAt,
     acceptedNote: estimate.acceptedNote,
     companyName: 'Monomoy Mechanical',
+    createdAt: estimate.createdAt,
+    financingApplyUrl: getFinancingApplyUrl(),
   };
 }
 
@@ -927,7 +930,12 @@ export function registerEstimateRoutes(app: Express): void {
     }
     const origin = resolvePublicBaseUrl(req);
     const viewUrl = `${origin}/estimate/${estimate.shareToken}`;
-    const html = buildEstimateEmailHtml({ estimate, personalNote, viewUrl });
+    const html = buildEstimateEmailHtml({
+      estimate,
+      personalNote,
+      viewUrl,
+      financingApplyUrl: getFinancingApplyUrl(),
+    });
     try {
       await sendMicrosoftMail({
         to: [to],
