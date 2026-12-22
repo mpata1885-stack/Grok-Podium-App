@@ -8,6 +8,7 @@ import {
   formatPodiumContactSyncSummary,
   podiumContactSyncKey,
   podiumConversationMessagesPath,
+  localLeadRecencyMs,
   podiumIdTimestampMs,
   podiumRecordRecencyMs,
   rankFetchedPodiumContacts,
@@ -231,6 +232,21 @@ async function testMultiPagePaginationKeepsNewestFromLaterPages() {
   assert.equal(
     formatPodiumContactSyncSummary(50, 587),
     'Synced 50 most recent contacts (scanned 587 total)'
+  );
+}
+
+{
+  const uuidV7 = uuidV7FromMs(Date.parse('2026-12-18T00:00:00.000Z'));
+  const recency = localLeadRecencyMs({
+    podiumContactUid: uuidV7,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-06-01T00:00:00.000Z',
+    podiumSyncedAt: '2026-12-22T12:00:00.000Z',
+  });
+  assert.equal(recency, Date.parse('2026-12-22T12:00:00.000Z'));
+  assert.equal(
+    localLeadRecencyMs({ podiumContactUid: uuidV7 }),
+    Date.parse('2026-12-18T00:00:00.000Z')
   );
 }
 

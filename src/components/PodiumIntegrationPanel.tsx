@@ -10,11 +10,14 @@ import {
 } from 'lucide-react';
 import {
   disconnectPodium,
+  fetchPodiumLocations,
   fetchPodiumStatus,
   registerPodiumWebhook,
   requestWorkspaceRefresh,
+  switchPodiumLocation,
   syncPodiumNow,
   syncPodiumProducts,
+  type PodiumLocationOption,
   type PodiumStatus,
 } from '../dataClient';
 import { Microsoft365Card } from './Microsoft365Card';
@@ -93,8 +96,10 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
   variant = 'modal',
 }) => {
   const [status, setStatus] = useState<PodiumStatus | null>(null);
+  const [locations, setLocations] = useState<PodiumLocationOption[]>([]);
+  const [locationName, setLocationName] = useState('');
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | null>(null);
+  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | 'location' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -103,6 +108,18 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
     try {
       const next = await fetchPodiumStatus();
       setStatus(next);
+      setLocationName(next.locationName || '');
+      if (next.connected) {
+        try {
+          const listed = await fetchPodiumLocations();
+          setLocations(listed.locations);
+          setLocationName(listed.currentLocationName || next.locationName || '');
+        } catch {
+          setLocations([]);
+        }
+      } else {
+        setLocations([]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Podium status.');
     } finally {
@@ -318,10 +335,68 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 </p>
               ) : null}
 
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Connected Podium location
+                </div>
+                <div className="text-sm font-semibold text-slate-900">
+                  {locationName || status.locationName || 'Location name unavailable'}
+                </div>
+                <CopyField label="Location UID" value={status.locationUid} />
+                {status.connected && locations.filter((location) => !location.archived).length > 1 ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-slate-600">
+                      This Podium account has more than one location. Switch to sync contacts and webhooks for the
+                      selected location.
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {locations
+                        .filter((location) => !location.archived)
+                        .map((location) => {
+                          const selected = location.uid === status.locationUid;
+                          return (
+                            <button
+                              key={location.uid}
+                              type="button"
+                              disabled={busy !== null || selected}
+                              onClick={() => {
+                                setBusy('location');
+                                void switchPodiumLocation(location.uid)
+                                  .then((result) => {
+                                    onToast(
+                                      `Switched to ${result.locationName || result.locationUid}. Refreshing the 50 most recent contacts.`
+                                    );
+                                    requestWorkspaceRefresh();
+                                    return loadStatus();
+                                  })
+                                  .catch((err) => {
+                                    onToast(err instanceof Error ? err.message : 'Could not switch Podium location.');
+                                  })
+                                  .finally(() => setBusy(null));
+                              }}
+                              className={`w-full text-left rounded-md border px-3 py-2 text-xs cursor-pointer disabled:cursor-default ${
+                                selected
+                                  ? 'border-blue-300 bg-blue-50 text-blue-950'
+                                  : 'border-slate-200 bg-white hover:bg-blue-50 text-slate-800'
+                              }`}
+                            >
+                              <div className="font-semibold">
+                                {location.name || 'Unnamed location'}
+                                {selected ? ' · current' : ''}
+                                {busy === 'location' && !selected ? ' · switching…' : ''}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-slate-600">{location.uid}</div>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
               <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
                 <CopyField label="Redirect URI" value={status.redirectUri} />
                 <CopyField label="Webhook URL" value={status.webhookUrl} />
-                <CopyField label="Location UID" value={status.locationUid} />
                 <CopyField label="Requested OAuth scopes" value={status.scopes.join(' ')} />
                 <CopyField
                   label="Granted OAuth scopes"

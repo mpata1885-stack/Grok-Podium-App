@@ -103,7 +103,8 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
       .catch(() => {
         if (!cancelled) setCustomerHits([]);
       });
-    if (customerQuery.trim().length < 2) {
+    const identifierQuery = /@/.test(customerQuery) || customerQuery.replace(/\D+/g, '').length >= 7;
+    if (!identifierQuery) {
       setSearchingPodium(false);
       return () => {
         cancelled = true;
@@ -115,8 +116,8 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
         .then((result) => {
           if (cancelled) return;
           setCustomerHits((prev) => {
-            const merged = [...result.customers];
-            for (const hit of prev) {
+            const merged = [...prev];
+            for (const hit of result.customers) {
               const exists = merged.some(
                 (item) =>
                   item.id === hit.id ||
@@ -125,7 +126,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               );
               if (!exists) merged.push(hit);
             }
-            return merged.slice(0, 20);
+            return merged.slice(0, 50);
           });
         })
         .catch(() => undefined)
@@ -356,9 +357,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               placeholder="Type a customer name, phone, or email"
               className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-md"
             />
-            {customerOpen && customerQuery.trim() && customerHits.length === 0 && !searchingPodium ? (
+            {customerOpen && customerHits.length === 0 && !searchingPodium ? (
               <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg px-3 py-2 text-[11px] text-slate-500">
-                No matching customers yet. Live Podium search runs after 2 characters.
+                {customerQuery.trim()
+                  ? 'No matching customers in the 50 newest contacts. Phone or email lookup can still find a Podium contact.'
+                  : 'No recent customers yet. Sync Podium contacts to populate this list.'}
               </div>
             ) : null}
             {customerOpen && (customerHits.length > 0 || searchingPodium) ? (
