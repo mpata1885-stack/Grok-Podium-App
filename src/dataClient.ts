@@ -623,7 +623,7 @@ export async function disconnectMicrosoft365(): Promise<void> {
 
 export async function sendEstimateEmail(
   id: string,
-  payload: { to?: string; cc?: string; subject?: string; personalNote?: string }
+  payload: { to?: string; cc?: string; subject?: string; personalNote?: string; systemSummary?: string }
 ): Promise<{
   estimate: import('./types/estimates').HvacEstimate;
   from: string;

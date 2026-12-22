@@ -133,6 +133,7 @@ export function openStore(): DatabaseSync {
   ensureColumn(db, 'estimates', 'emailed_at', 'TEXT');
   ensureColumn(db, 'estimates', 'emailed_to', 'TEXT');
   ensureColumn(db, 'estimates', 'email_send_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'estimates', 'system_summary', "TEXT NOT NULL DEFAULT ''");
   return db;
 }
 
@@ -607,6 +608,7 @@ export interface EstimateRow {
   emailedAt: string;
   emailedTo: string;
   emailSendCount: number;
+  systemSummary: string;
 }
 
 function mapEstimateRow(row: Record<string, unknown>): EstimateRow {
@@ -623,6 +625,7 @@ function mapEstimateRow(row: Record<string, unknown>): EstimateRow {
     emailedAt: asString(row.emailed_at),
     emailedTo: asString(row.emailed_to),
     emailSendCount: asNumber(row.email_send_count),
+    systemSummary: asString(row.system_summary),
   };
 }
 
@@ -653,8 +656,8 @@ export function putEstimate(row: EstimateRow): EstimateRow {
     .prepare(
       `INSERT INTO estimates (
          id, share_token, estimate_number, status, customer_name, search_text, data, created_at, updated_at,
-         emailed_at, emailed_to, email_send_count
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         emailed_at, emailed_to, email_send_count, system_summary
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          share_token = excluded.share_token,
          estimate_number = excluded.estimate_number,
@@ -665,7 +668,8 @@ export function putEstimate(row: EstimateRow): EstimateRow {
          updated_at = excluded.updated_at,
          emailed_at = excluded.emailed_at,
          emailed_to = excluded.emailed_to,
-         email_send_count = excluded.email_send_count`
+         email_send_count = excluded.email_send_count,
+         system_summary = excluded.system_summary`
     )
     .run(
       row.id,
@@ -679,7 +683,8 @@ export function putEstimate(row: EstimateRow): EstimateRow {
       row.updatedAt,
       row.emailedAt || '',
       row.emailedTo || '',
-      Number.isFinite(row.emailSendCount) ? Math.max(0, Math.round(row.emailSendCount)) : 0
+      Number.isFinite(row.emailSendCount) ? Math.max(0, Math.round(row.emailSendCount)) : 0,
+      row.systemSummary || ''
     );
   return getEstimate(row.id) || row;
 }
