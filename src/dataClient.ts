@@ -63,6 +63,57 @@ export async function fetchWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
   return api<WorkspaceSnapshot>('/api/workspace/snapshot');
 }
 
+export interface PodiumStatus {
+  configured: boolean;
+  connected: boolean;
+  statusLabel: 'Not configured' | 'Ready to connect' | 'Connected';
+  locationUid: string;
+  webhookStatus: string;
+  webhookUid: string | null;
+  webhookError: string | null;
+  lastSyncAt: string | null;
+  recentEventCount: number;
+  redirectUri: string;
+  webhookUrl: string;
+  scopes: string[];
+  eventTypes: string[];
+  recentEvents: Array<{
+    id: string;
+    eventType: string;
+    receivedAt: string;
+    processed: boolean;
+    leadId: string | null;
+    leadCollection: string | null;
+  }>;
+  syncedLeads: Array<{
+    id: string;
+    customerName: string;
+    customerPhone: string;
+    customerEmail: string;
+    podiumContactUid: string;
+    updatedAt: string;
+  }>;
+}
+
+export async function fetchPodiumStatus(): Promise<PodiumStatus> {
+  return api<PodiumStatus>('/api/podium/status');
+}
+
+export async function syncPodiumNow(): Promise<{
+  ok: boolean;
+  contactsProcessed: number;
+  conversationsProcessed: number;
+  leadsCreated: number;
+  leadsUpdated: number;
+  lastSyncAt: string | null;
+}> {
+  return api('/api/podium/sync', { method: 'POST', body: '{}' });
+}
+
+export async function disconnectPodium(): Promise<void> {
+  await api('/api/podium/disconnect', { method: 'POST', body: '{}' });
+}
+
 export async function updateWorkspaceProfile(
   _workspaceId: string,
   updates: Partial<

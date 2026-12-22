@@ -224,6 +224,8 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     soldEstimateIds: Array.isArray(d.soldEstimateIds)
       ? d.soldEstimateIds.filter((v): v is string => typeof v === 'string')
       : [],
+    source: d.source ? String(d.source) : undefined,
+    podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
   };
 }
 
@@ -826,6 +828,12 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (input.soldEstimateIds !== undefined) {
       payload.soldEstimateIds = sanitizeSoldEstimateIds(input.soldEstimateIds as string[]);
     }
+    if (typeof input.source === 'string' && input.source.trim()) {
+      payload.source = clampStr(input.source, 40);
+    }
+    if (typeof input.podiumContactUid === 'string' && input.podiumContactUid.trim()) {
+      payload.podiumContactUid = clampStr(input.podiumContactUid, 80);
+    }
     putDoc('salesLeads', id, payload);
     res.json({ id });
   });
@@ -847,6 +855,10 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.lng !== undefined) payload.lng = clampCoord(Number(updates.lng), -180, 180);
     if (updates.customerPhone !== undefined) payload.customerPhone = clampStr(String(updates.customerPhone), VALIDATION_LIMITS.phoneMax);
     if (updates.customerEmail !== undefined) payload.customerEmail = clampStr(String(updates.customerEmail), VALIDATION_LIMITS.emailMax);
+    if (updates.source !== undefined) payload.source = clampStr(String(updates.source), 40);
+    if (updates.podiumContactUid !== undefined) {
+      payload.podiumContactUid = clampStr(String(updates.podiumContactUid), 80);
+    }
     {
       const incoming = incomingUrl(updates, 'podiumPageUrl', 'estimatePageUrl', 'podiumUrl');
       if (incoming !== undefined) {

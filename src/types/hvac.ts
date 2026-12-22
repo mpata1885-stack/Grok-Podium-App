@@ -262,6 +262,8 @@ export interface SalesLead {
   podiumPageUrl?: string;
   estimates: SalesLeadEstimate[];
   status: SalesLeadStatus;
+  source?: string;
+  podiumContactUid?: string;
   salesRep?: string;
   called?: boolean;
   texted?: boolean;

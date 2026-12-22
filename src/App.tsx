@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Leaf,
   Loader2,
+  Link2,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -78,6 +79,7 @@ import { DispatchChatView } from './components/DispatchChatView';
 import { DrawerMode, JobDrawerModal } from './components/JobDrawerModal';
 import { StreetViewModal, StreetViewTarget } from './components/StreetViewModal';
 import { LeadPhotosModal, PhotoModalTarget } from './components/LeadPhotosModal';
+import { PodiumIntegrationPanel } from './components/PodiumIntegrationPanel';
 import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
@@ -188,6 +190,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   const [drawerMode, setDrawerMode] = useState<DrawerMode | null>(null);
   const [streetViewTarget, setStreetViewTarget] = useState<StreetViewTarget | null>(null);
   const [photoModalTarget, setPhotoModalTarget] = useState<PhotoModalTarget | null>(null);
+  const [podiumPanelOpen, setPodiumPanelOpen] = useState(false);
   const [intakeTargetJobId, setIntakeTargetJobId] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -197,6 +200,25 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const podium = params.get('podium');
+    if (!podium) return;
+    setPodiumPanelOpen(true);
+    if (podium === 'connected') {
+      showToast('Podium connected. Webhook registration completed.');
+    } else if (podium === 'connected_webhook_pending') {
+      showToast('Podium connected. Webhook registration needs attention.');
+    } else if (podium === 'error') {
+      const reason = params.get('reason') || 'OAuth did not complete.';
+      showToast(`Podium connection failed: ${reason}`);
+    }
+    params.delete('podium');
+    params.delete('reason');
+    const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', next);
+  }, [showToast]);
 
   // Bootstrap shared Monomoy Mechanical workspace from the independent server store
   useEffect(() => {
@@ -1030,6 +1052,17 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               </button>
             </div>
             <nav className="flex-1 p-3 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPodiumPanelOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer text-blue-100/85 hover:bg-blue-800/75 hover:text-white"
+              >
+                <Link2 className="w-4 h-4" />
+                <span>Podium</span>
+              </button>
               {navItems.map((item) => (
                 <button
                   key={item.id}
@@ -1073,8 +1106,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           <div className="w-1/2 bg-blue-500" />
           <div className="w-1/2 bg-brand-orange-500" />
         </div>
-        <header className="h-14 bg-white border-b border-blue-200/80 px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-14 bg-white border-b border-blue-200/80 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -1099,20 +1132,29 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             <div className="md:hidden">
               <AppLogoMark size="sm" />
             </div>
-            <h1 className="text-base font-bold text-blue-950 truncate">
+            <h1 className="text-sm sm:text-base font-bold text-blue-950 truncate">
               {sectionHeading[activeNav]}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {user.email && (
               <div
                 title={`Signed in as ${user.email}`}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-md max-w-[220px]"
+                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-md max-w-[220px]"
               >
                 <span className="truncate">{user.email}</span>
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => setPodiumPanelOpen(true)}
+              aria-label="Podium"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-blue-800 bg-white hover:bg-blue-50 border border-blue-200 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Podium</span>
+            </button>
             {activeNav !== 'intake' && (
               <button
                 type="button"
@@ -1120,19 +1162,21 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   setIntakeTargetJobId('');
                   setActiveNav('intake');
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                aria-label="Import Estimate"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
                 <Inbox className="w-3.5 h-3.5" />
-                <span>Import Estimate</span>
+                <span className="hidden md:inline">Import Estimate</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setDrawerMode({})}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-brand-orange-600 hover:bg-brand-orange-700 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              aria-label="New Install Job"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-brand-orange-600 hover:bg-brand-orange-700 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New Install Job</span>
+              <span className="hidden md:inline">New Install Job</span>
             </button>
           </div>
         </header>
@@ -1443,6 +1487,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       <LeadPhotosModal
         target={photoModalTarget}
         onClose={() => setPhotoModalTarget(null)}
+      />
+
+      <PodiumIntegrationPanel
+        open={podiumPanelOpen}
+        onClose={() => setPodiumPanelOpen(false)}
+        onToast={showToast}
       />
 
       {/* Transient Confirmation Toast */}
