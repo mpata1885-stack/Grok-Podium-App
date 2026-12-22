@@ -533,7 +533,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
               {activeIsPdf ? (
                 loadingPdf ? (
                   <div className="py-12 flex flex-col items-center gap-2 text-slate-300 text-xs">
-                    <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+                    <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
                     <span>Loading PDF document...</span>
                   </div>
                 ) : pdfLoadError ? (

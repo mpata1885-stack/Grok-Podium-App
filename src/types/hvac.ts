@@ -64,9 +64,9 @@ export const SALES_LEAD_STATUS_META: Record<
 > = {
   open: {
     label: 'Open',
-    textClass: 'text-blue-800',
-    bgClass: 'bg-blue-50',
-    borderClass: 'border-blue-200',
+    textClass: 'text-cyan-800',
+    bgClass: 'bg-cyan-50',
+    borderClass: 'border-cyan-200',
   },
   follow_up: {
     label: 'Follow-Up',
@@ -331,9 +331,9 @@ export const PLUMBING_LEAD_STATUS_META: Record<
 > = {
   open: {
     label: 'Open',
-    textClass: 'text-blue-800',
-    bgClass: 'bg-blue-50',
-    borderClass: 'border-blue-200',
+    textClass: 'text-cyan-800',
+    bgClass: 'bg-cyan-50',
+    borderClass: 'border-cyan-200',
   },
   scheduled: {
     label: 'Scheduled',
@@ -513,7 +513,7 @@ export const DEFAULT_TEAM_SEED: DefaultTechSeed[] = [
     role: 'install',
     vanLabel: 'Install Truck I-01',
     phone: '',
-    color: '#0369A1',
+    color: '#157A4A',
     skills: ['Gas furnace/boiler', 'Ductwork', 'Plumbing/Gas'],
   },
   {
@@ -540,7 +540,7 @@ export const DEFAULT_TEAM_SEED: DefaultTechSeed[] = [
     role: 'install',
     vanLabel: 'Install Truck I-04',
     phone: '',
-    color: '#1D4ED8',
+    color: '#11633C',
     skills: ['Gas furnace/boiler', 'Ductwork', 'Plumbing/Gas'],
   },
   {
@@ -567,7 +567,7 @@ export const DEFAULT_TEAM_SEED: DefaultTechSeed[] = [
     role: 'install',
     vanLabel: 'Install Truck I-07',
     phone: '',
-    color: '#0369A1',
+    color: '#1F945C',
     skills: ['Ductwork', 'Gas furnace/boiler'],
   },
   {

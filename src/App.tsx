@@ -865,16 +865,16 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#EEF4FA]">
+    <div className="min-h-screen flex bg-[#EEF6F1]">
       {/* Desktop Fixed Sidebar — Expands to Full Menu or Collapses to Compact Icon Rail */}
       <aside
         className={`hidden md:flex md:flex-col bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0 transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-16' : 'w-60'
         }`}
       >
-        {/* Dual-tone HVAC Cooling Blue + Heating Orange hairline echoing the enamel logo */}
+        {/* Dual-tone HVAC Forest Green + Heating Orange hairline echoing the enamel logo */}
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-          <div className="w-1/2 bg-sky-400" />
+          <div className="w-1/2 bg-emerald-400" />
           <div className="w-1/2 bg-brand-orange-500" />
         </div>
 
@@ -889,7 +889,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               onClick={toggleSidebar}
               title="Expand side menu"
               aria-label="Expand side menu"
-              className="cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400/70"
+              className="cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400/70"
             >
               <AppLogoMark size="sm" />
             </button>
@@ -936,13 +936,13 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                     : 'justify-between px-3 py-2 text-xs font-semibold'
                 } ${
                   active
-                    ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-sky-300/35'
+                    ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-emerald-300/35'
                     : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
                 }`}
               >
                 {sidebarCollapsed ? (
                   <>
-                    <span className={active ? 'text-sky-100' : 'text-blue-200/90'}>
+                    <span className={active ? 'text-emerald-100' : 'text-blue-200/90'}>
                       {item.icon}
                     </span>
                     {item.count !== undefined && item.count > 0 && (
@@ -950,7 +950,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                         className={`absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-[15px] text-center ${
                           active
                             ? 'bg-white text-blue-900'
-                            : 'bg-blue-800 text-sky-200 ring-1 ring-blue-700'
+                            : 'bg-blue-800 text-emerald-200 ring-1 ring-blue-700'
                         }`}
                       >
                         {item.count > 99 ? '99+' : item.count}
@@ -960,7 +960,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 ) : (
                   <>
                     <span className="flex items-center gap-2.5 whitespace-nowrap">
-                      <span className={active ? 'text-sky-200' : 'text-blue-300/85'}>
+                      <span className={active ? 'text-emerald-200' : 'text-blue-300/85'}>
                         {item.icon}
                       </span>
                       <span>{item.label}</span>
@@ -968,7 +968,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                     {item.count !== undefined && (
                       <span
                         className={`font-mono tabular-nums text-[11px] ${
-                          active ? 'text-sky-100 font-semibold' : 'text-blue-300/80'
+                          active ? 'text-emerald-100 font-semibold' : 'text-blue-300/80'
                         }`}
                       >
                         {item.count}
@@ -1033,7 +1033,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           />
           <div className="relative w-64 bg-gradient-to-b from-blue-900 to-blue-950 text-blue-50 h-full border-r border-blue-800 flex flex-col z-10">
             <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-              <div className="w-1/2 bg-sky-400" />
+              <div className="w-1/2 bg-emerald-400" />
               <div className="w-1/2 bg-brand-orange-500" />
             </div>
             <div className="h-14 px-4 flex items-center justify-between border-b border-blue-800/80">
@@ -1596,14 +1596,14 @@ export default function App() {
       )}
 
       {!authReady ? (
-        <div className="min-h-screen flex items-center justify-center bg-[#EEF4FA]">
+        <div className="min-h-screen flex items-center justify-center bg-[#EEF6F1]">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             <span>Connecting to Monomoy Mechanical...</span>
           </div>
         </div>
       ) : !user ? (
-        <div className="min-h-screen bg-[#EEF4FA] flex flex-col justify-center px-6 py-12">
+        <div className="min-h-screen bg-[#EEF6F1] flex flex-col justify-center px-6 py-12">
           <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm p-8 space-y-3">
             <h1 className="text-lg font-bold text-blue-950">Monomoy Mechanical</h1>
             <p className="text-sm text-slate-600">

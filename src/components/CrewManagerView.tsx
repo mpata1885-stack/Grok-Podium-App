@@ -38,13 +38,13 @@ interface CrewManagerViewProps {
 }
 
 const TECH_COLORS = [
-  '#1D4ED8',
+  '#157A4A',
   '#0F766E',
-  '#0369A1',
+  '#1F945C',
   '#4338CA',
   '#334155',
   '#155E75',
-  '#1E40AF',
+  '#11633C',
   '#3730A3',
 ];
 
@@ -79,7 +79,7 @@ export const CrewManagerView: React.FC<CrewManagerViewProps> = ({
   const [role, setRole] = useState<TechRole>('install');
   const [vanLabel, setVanLabel] = useState('');
   const [phone, setPhone] = useState('');
-  const [color, setColor] = useState('#1D4ED8');
+  const [color, setColor] = useState('#157A4A');
   const [status, setStatus] = useState<TechStatus>('available');
   const [skills, setSkills] = useState<string[]>([]);
   const [baseAddress, setBaseAddress] = useState('');
@@ -186,13 +186,13 @@ export const CrewManagerView: React.FC<CrewManagerViewProps> = ({
       listRole === 'emergency'
         ? 'bg-red-50/75 border-red-200'
         : listRole === 'helper'
-          ? 'bg-sky-50/80 border-sky-200'
+          ? 'bg-teal-50/80 border-teal-200'
           : 'bg-blue-50/80 border-blue-200';
     const cardBorder =
       listRole === 'emergency'
         ? 'border-red-200'
         : listRole === 'helper'
-          ? 'border-sky-200'
+          ? 'border-teal-200'
           : 'border-blue-200';
     return (
       <div className={`bg-white border ${cardBorder} rounded-lg overflow-hidden`}>
