@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronRight, Loader2, Mail, Phone, Printer, X } from 'lucide-react';
+import { Check, Loader2, Mail, Phone, Printer, X } from 'lucide-react';
 import { approvePublicEstimate, fetchPublicEstimate } from '../dataClient';
 import type { EstimateLineItem, EstimateTier, EstimateTierKey } from '../types/estimates';
 import {
@@ -10,13 +10,7 @@ import {
   tierSubtotal,
   tierTotal,
 } from '../utils/estimateMath';
-import {
-  DEFAULT_FINANCING_APPLY_URL,
-  FINANCING_PROVIDER_NAME,
-  FINANCING_TERMS_COPY,
-  monthlyPaymentLabel,
-  resolveFinancingApplyUrl,
-} from '../utils/financing';
+import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../utils/financing';
 
 const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_ihibpjihibpjihib_39d0fe7d.jpg';
 const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
@@ -35,7 +29,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   const [error, setError] = useState<string | null>(null);
   const [viewTier, setViewTier] = useState<EstimateTier | null>(null);
   const [signTier, setSignTier] = useState<EstimateTier | null>(null);
-  const [termsOpen, setTermsOpen] = useState(false);
   const [signerName, setSignerName] = useState('');
   const [note, setNote] = useState('');
   const [approving, setApproving] = useState(false);
@@ -56,7 +49,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
       if (event.key !== 'Escape') return;
       setViewTier(null);
       setSignTier(null);
-      setTermsOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -208,7 +200,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                       setApproveError(null);
                       setSignTier(tier);
                     }}
-                    onOpenTerms={() => setTermsOpen(true)}
                   />
                 ))}
               </div>
@@ -236,9 +227,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
           onClose={() => setSignTier(null)}
           onConfirm={submitApproval}
         />
-      ) : null}
-      {termsOpen ? (
-        <TermsModal financingApplyUrl={financingApplyUrl} onClose={() => setTermsOpen(false)} />
       ) : null}
     </div>
   );
@@ -295,8 +283,7 @@ const OptionCard: React.FC<{
   financingApplyUrl: string;
   onView: () => void;
   onSign: () => void;
-  onOpenTerms: () => void;
-}> = ({ tier, recommended, accepted, locked, financingApplyUrl, onView, onSign, onOpenTerms }) => {
+}> = ({ tier, recommended, accepted, locked, financingApplyUrl, onView, onSign }) => {
   const [expanded, setExpanded] = useState(false);
   const included = useMemo(() => tier.lineItems.filter(isLineIncluded), [tier.lineItems]);
   const total = tierTotal(tier);
@@ -362,28 +349,14 @@ const OptionCard: React.FC<{
           <div className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">{formatMoney(total)}</div>
         </div>
 
-        {total > 0 ? (
-          <div className="rounded-lg bg-emerald-50 border border-emerald-100 px-3 py-3 text-center">
-            <div className="text-[13px] leading-snug font-semibold text-emerald-950 text-balance">{monthlyPaymentLabel(total)}</div>
-            <a
-              href={financingApplyUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center gap-0.5 text-sm font-bold text-emerald-800 hover:text-emerald-950"
-            >
-              Apply for Financing
-              <ChevronRight className="w-4 h-4" />
-            </a>
-            <div className="mt-2 flex items-center justify-center gap-2 text-[11px] text-slate-600">
-              <span className="inline-flex items-center rounded-full bg-white border border-slate-200 px-2 py-0.5 font-semibold text-slate-700">
-                {FINANCING_PROVIDER_NAME}
-              </span>
-              <button type="button" onClick={onOpenTerms} className="font-semibold text-emerald-800 cursor-pointer">
-                Financing Terms
-              </button>
-            </div>
-          </div>
-        ) : null}
+        <a
+          href={financingApplyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="print-hidden mt-1 inline-flex w-full items-center justify-center rounded-md border border-emerald-700 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+        >
+          Apply for Financing
+        </a>
       </div>
       <div className="print-hidden grid grid-cols-2 border-t border-slate-200">
         <button
@@ -512,21 +485,6 @@ const SignModal: React.FC<{
         Sign & Accept
       </button>
     </div>
-  </ModalShell>
-);
-
-const TermsModal: React.FC<{ financingApplyUrl: string; onClose: () => void }> = ({ financingApplyUrl, onClose }) => (
-  <ModalShell title="Financing Terms" onClose={onClose}>
-    <p className="text-sm text-slate-700 leading-relaxed">{FINANCING_TERMS_COPY}</p>
-    <a
-      href={financingApplyUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="mt-4 inline-flex items-center gap-0.5 text-sm font-bold text-emerald-800"
-    >
-      Apply for Financing
-      <ChevronRight className="w-4 h-4" />
-    </a>
   </ModalShell>
 );
 

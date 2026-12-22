@@ -1,11 +1,6 @@
 import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
 import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
-import {
-  DEFAULT_FINANCING_APPLY_URL,
-  monthlyPayment,
-  monthlyPaymentLabel,
-  resolveFinancingApplyUrl,
-} from '../src/utils/financing.ts';
+import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../src/utils/financing.ts';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const CONTACT_PHONE = '(508) 987-4822';
@@ -69,15 +64,9 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, financingApply
   const badge = recommended
     ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#047857;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
     : '';
-  const financingHtml =
-    total > 0
-      ? `<div style="margin-top:12px;padding:10px 10px 12px 10px;background:#f0fdf6;border:1px solid #d5f0e1;border-radius:10px;">
-            <div style="font-size:12px;line-height:1.45;color:#0f4f32;font-weight:600;">${escapeHtml(monthlyPaymentLabel(total))}</div>
-            <div style="margin-top:8px;">
-              <a href="${escapeHtml(financingApplyUrl)}" style="color:#047857;font-size:13px;font-weight:700;text-decoration:none;">Apply for Financing ›</a>
-            </div>
-          </div>`
-      : '';
+  const financingHtml = `<div style="margin-top:12px;">
+              <a href="${escapeHtml(financingApplyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:8px 12px;border-radius:8px;border:1px solid #047857;background:#ffffff;color:#047857;font-size:13px;font-weight:700;text-decoration:none;">Apply for Financing</a>
+            </div>`;
   return `
     <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d5f0e1;border-radius:12px;background:#ffffff;overflow:hidden;">
@@ -211,12 +200,10 @@ export function buildEstimateEmailText(input: {
     '',
     ...estimate.tiers.flatMap((tier) => {
       const total = tierTotal(tier);
-      const rows = [`${optionTitle(tier)}: ${formatMoney(total)}${tier.summary ? ` — ${tier.summary}` : ''}`];
-      if (total > 0 && monthlyPayment(total) > 0) {
-        rows.push(`  ${monthlyPaymentLabel(total)}`);
-        rows.push(`  Apply for Financing: ${financingApplyUrl}`);
-      }
-      return rows;
+      return [
+        `${optionTitle(tier)}: ${formatMoney(total)}${tier.summary ? ` — ${tier.summary}` : ''}`,
+        `  Apply for Financing: ${financingApplyUrl}`,
+      ];
     }),
     '',
     `View & Approve Estimate: ${viewUrl}`,
