@@ -46,13 +46,18 @@ import {
   type PricebookItemRow,
 } from './store.ts';
 import {
+  contactFromUnknown,
   hydrateStoredLeadFromPodium,
+  lookupPodiumContactByIdentifier,
   mergeCustomerSearchHits,
+  podiumQueryLooksLikeIdentifier,
   PodiumSendError,
   resolvePodiumLocationUid,
   sendPodiumEstimateMessage,
   syncPodiumProducts,
+  upsertLeadFromPodium,
 } from './podium.ts';
+import { localLeadRecencyMs, PODIUM_CONTACT_SYNC_LIMIT } from './podiumContactSync.ts';
 import {
   buildEstimateEmailHtml,
   defaultEstimateEmailSubject,
@@ -460,8 +465,8 @@ function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerS
   };
 }
 
-function collectCustomerHits(): CustomerSearchHit[] {
-  const hits: CustomerSearchHit[] = [];
+function collectCustomerHits(): Array<CustomerSearchHit & { recencyMs: number }> {
+  const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
   const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
     { name: 'salesLeads', source: 'Podium / Sales' },
     { name: 'plumbingLeads', source: 'Plumbing' },
@@ -470,23 +475,29 @@ function collectCustomerHits(): CustomerSearchHit[] {
   for (const collection of collections) {
     for (const row of listDocs(collection.name)) {
       const hit = leadToCustomer(row.id, row.data, collection.source);
-      if (hit) hits.push(hit);
+      if (hit) hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
     }
   }
   return hits;
 }
 
-function mergeCustomerHits(hits: CustomerSearchHit[]): CustomerSearchHit[] {
-  return mergeCustomerSearchHits(hits);
+function stripCustomerHitRecency(hit: CustomerSearchHit & { recencyMs?: number }): CustomerSearchHit {
+  const { recencyMs: _recencyMs, ...rest } = hit;
+  return rest;
 }
 
-function customerCompleteness(hit: CustomerSearchHit): number {
-  return (
-    (hit.customerEmail ? 4 : 0) +
-    (hit.customerAddress ? 4 : 0) +
-    (hit.customerPhone ? 2 : 0) +
-    (hit.podiumContactUid ? 1 : 0)
-  );
+function sortCustomerHitsNewestFirst(
+  hits: Array<CustomerSearchHit & { recencyMs?: number }>
+): Array<CustomerSearchHit & { recencyMs?: number }> {
+  return [...hits].sort((left, right) => {
+    const recency = Number(right.recencyMs || 0) - Number(left.recencyMs || 0);
+    if (recency !== 0) return recency;
+    return left.customerName.localeCompare(right.customerName);
+  });
+}
+
+function mergeCustomerHits(hits: CustomerSearchHit[]): CustomerSearchHit[] {
+  return mergeCustomerSearchHits(hits);
 }
 
 function customerMatchesQuery(hit: CustomerSearchHit, query: string): boolean {
@@ -503,28 +514,73 @@ function customerMatchesQuery(hit: CustomerSearchHit, query: string): boolean {
   return Boolean(digits && phoneDigits(hit.customerPhone).includes(digits));
 }
 
-function customerSearchRank(hit: CustomerSearchHit, query: string): number {
-  const name = hit.customerName.toLowerCase();
-  let rank = customerCompleteness(hit);
-  if (query && name === query) rank += 40;
-  else if (query && name.startsWith(query)) rank += 20;
-  else if (query && name.includes(query)) rank += 10;
-  return rank;
+function newestEstimateCustomers(limit = PODIUM_CONTACT_SYNC_LIMIT): Array<CustomerSearchHit & { recencyMs?: number }> {
+  return sortCustomerHitsNewestFirst(mergeCustomerHits(collectCustomerHits())).slice(0, Math.max(0, limit));
 }
 
-export function searchCustomers(query: string, limit = 12): CustomerSearchHit[] {
+function mappedLiveContactToHit(contact: Record<string, unknown>, leadId: string): CustomerSearchHit | null {
+  const mapped = contactFromUnknown(contact);
+  const customerName = clampStr(mapped.name, VALIDATION_LIMITS.nameMax);
+  if (!customerName && !mapped.phone && !mapped.email && !mapped.uid) return null;
+  return {
+    id: leadId,
+    customerName: customerName || mapped.phone || mapped.email || 'Podium contact',
+    customerPhone: clampPhone(mapped.phone, VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(mapped.email, VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
+    podiumContactUid: clampStr(mapped.uid, 80),
+    podiumUrl: podiumContactUrl(mapped.uid),
+    source: 'Podium live',
+  };
+}
+
+export async function searchCustomers(
+  query: string,
+  limit = PODIUM_CONTACT_SYNC_LIMIT
+): Promise<CustomerSearchHit[]> {
   const q = query.trim().toLowerCase();
-  return mergeCustomerHits(collectCustomerHits())
-    .filter((hit) => customerMatchesQuery(hit, q))
-    .sort((a, b) => {
-      const rank = customerSearchRank(b, q) - customerSearchRank(a, q);
-      if (rank !== 0) return rank;
-      return a.customerName.localeCompare(b.customerName);
-    })
-    .slice(0, limit);
+  const newest = newestEstimateCustomers(PODIUM_CONTACT_SYNC_LIMIT).filter((hit) => customerMatchesQuery(hit, q));
+  const results: Array<CustomerSearchHit & { recencyMs?: number }> = [...newest];
+
+  if (query.trim() && podiumQueryLooksLikeIdentifier(query)) {
+    try {
+      const live = await lookupPodiumContactByIdentifier(query);
+      if (live) {
+        const mappedName = asString(live.name);
+        const mappedPhone = asString(live.phoneNumber || live.phone);
+        const mappedEmail = asString(live.email);
+        const mappedUid = asString(live.uid);
+        const mappedAddress = asString(live.address);
+        const mapped = contactFromUnknown(live);
+        const upserted = upsertLeadFromPodium({
+          contactUid: mapped.uid || mappedUid,
+          name: mapped.name || mappedName,
+          phone: mapped.phone || mappedPhone,
+          email: mapped.email || mappedEmail,
+          address: mapped.address || mappedAddress,
+          note: 'Discovered via live Podium identifier lookup.',
+        });
+        const liveHit = mappedLiveContactToHit(live, upserted.leadId);
+        if (liveHit) {
+          const alreadyPresent = results.some(
+            (hit) =>
+              hit.id === liveHit.id ||
+              (liveHit.podiumContactUid && hit.podiumContactUid === liveHit.podiumContactUid)
+          );
+          if (!alreadyPresent) results.unshift({ ...liveHit, recencyMs: Date.now() });
+        }
+      }
+    } catch (err) {
+      console.warn('Estimate customer identifier lookup skipped:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  return sortCustomerHitsNewestFirst(results)
+    .slice(0, Math.max(0, limit))
+    .map(stripCustomerHitRecency);
 }
 
-function findCustomerHitById(id: string): CustomerSearchHit | null {
+export function findCustomerHitById(id: string): CustomerSearchHit | null {
   const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
     { name: 'salesLeads', source: 'Podium / Sales' },
     { name: 'plumbingLeads', source: 'Plumbing' },
@@ -641,9 +697,13 @@ export function isPublicEstimatePath(pathname: string): boolean {
 }
 
 export function registerEstimateRoutes(app: Express): void {
-  app.get('/api/customers/search', (req, res) => {
+  app.get('/api/customers/search', async (req, res) => {
     const q = asString(req.query.q);
-    res.json({ customers: searchCustomers(q, 20) });
+    try {
+      res.json({ customers: await searchCustomers(q, PODIUM_CONTACT_SYNC_LIMIT) });
+    } catch (err) {
+      sendError(res, 502, err instanceof Error ? err.message : 'Customer search failed.');
+    }
   });
 
   app.post('/api/customers/hydrate', async (req, res) => {
@@ -663,7 +723,7 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 404, 'Customer was not found.');
       return;
     }
-    res.json({ customer });
+    res.json({ customer: stripCustomerHitRecency(customer) });
   });
 
   const sendPricebookSearch = (req: Request, res: Response, forcePaged: boolean) => {

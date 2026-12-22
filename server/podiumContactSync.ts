@@ -92,6 +92,25 @@ function timestampFallbackFromIds(record: JsonRecord): number {
   return 0;
 }
 
+/** Recency for a stored lead/contact: latest of sync/update/create stamps, then a valid ID timestamp. */
+export function localLeadRecencyMs(data: JsonRecord): number {
+  const stamps = [
+    data.podiumSyncedAt,
+    data.podium_synced_at,
+    data.updatedAt,
+    data.updated_at,
+    data.createdAt,
+    data.created_at,
+    data.createdDate,
+    data.created_date,
+  ]
+    .map(parseTimestampMs)
+    .filter((value) => value > 0);
+  const uidStamp = podiumIdTimestampMs(firstString(data.podiumContactUid, data.contactUid, data.uid));
+  if (uidStamp > 0) stamps.push(uidStamp);
+  return stamps.length > 0 ? Math.max(...stamps) : 0;
+}
+
 /** Recency used to keep the 50 newest Podium contacts: latest activity, then a valid ID timestamp. */
 export function podiumRecordRecencyMs(record: JsonRecord): number {
   const source = nestedContactRecord(record);
