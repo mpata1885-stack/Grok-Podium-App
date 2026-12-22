@@ -36,6 +36,12 @@ export function resolvePodiumUrl(...candidates: Array<string | undefined | null>
   return DEFAULT_PODIUM_URL;
 }
 
+export function podiumContactUrl(contactUid: string | undefined | null): string {
+  const uid = (contactUid || '').trim();
+  if (!uid) return DEFAULT_PODIUM_URL;
+  return `https://app.podium.com/inbox?locationUid=${encodeURIComponent(PODIUM_LOCATION_UID)}&contactUid=${encodeURIComponent(uid)}`;
+}
+
 export function readStoredPodiumUrl(record: Record<string, unknown> | null | undefined): string {
   if (!record) return '';
   const preferred = [

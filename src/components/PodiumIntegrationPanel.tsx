@@ -11,7 +11,9 @@ import {
 import {
   disconnectPodium,
   fetchPodiumStatus,
+  registerPodiumWebhook,
   syncPodiumNow,
+  syncPodiumProducts,
   type PodiumStatus,
 } from '../dataClient';
 
@@ -19,6 +21,7 @@ interface PodiumIntegrationPanelProps {
   open: boolean;
   onClose: () => void;
   onToast: (message: string) => void;
+  variant?: 'modal' | 'page';
 }
 
 async function copyText(value: string): Promise<boolean> {
@@ -85,10 +88,11 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
   open,
   onClose,
   onToast,
+  variant = 'modal',
 }) => {
   const [status, setStatus] = useState<PodiumStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<'sync' | 'disconnect' | null>(null);
+  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -118,13 +122,12 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
         ? 'bg-amber-50 text-amber-900 border-amber-200'
         : 'bg-slate-100 text-slate-700 border-slate-200';
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+  const panel = (
       <div
-        role="dialog"
-        aria-modal="true"
+        role={variant === 'modal' ? 'dialog' : undefined}
+        aria-modal={variant === 'modal' ? true : undefined}
         aria-labelledby="podium-panel-title"
-        className="w-full max-w-3xl rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden"
+        className={`w-full ${variant === 'page' ? '' : 'max-w-3xl'} rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden`}
       >
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
@@ -135,17 +138,19 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              Connect Podium OAuth 2, register webhooks, and sync HVAC leads into DispatchFlow.
+              Connect Podium OAuth 2, register webhooks, sync contacts, and refresh the HVAC Pricebook.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
-            aria-label="Close Podium panel"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {variant === 'modal' ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              aria-label="Close Podium panel"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : null}
         </div>
 
         <div className="space-y-5 px-5 py-4">
@@ -197,7 +202,48 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
                       >
                         {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                        Sync Now
+                        Sync Contacts
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setBusy('products');
+                          void syncPodiumProducts()
+                            .then((result) => {
+                              onToast(result.message);
+                              return loadStatus();
+                            })
+                            .catch((err) => {
+                              onToast(err instanceof Error ? err.message : 'Pricebook sync failed.');
+                            })
+                            .finally(() => setBusy(null));
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md disabled:opacity-60 cursor-pointer"
+                      >
+                        {busy === 'products' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        Sync Pricebook
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setBusy('webhook');
+                          void registerPodiumWebhook()
+                            .then((result) => {
+                              onToast(`Webhook registered for ${result.eventTypes.length} event types.`);
+                              return loadStatus();
+                            })
+                            .catch((err) => {
+                              onToast(err instanceof Error ? err.message : 'Webhook registration failed.');
+                              return loadStatus();
+                            })
+                            .finally(() => setBusy(null));
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-white hover:bg-blue-50 border border-blue-200 rounded-md disabled:opacity-60 cursor-pointer"
+                      >
+                        {busy === 'webhook' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        Retry Webhook
                       </button>
                       <button
                         type="button"
@@ -248,16 +294,39 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 </p>
               ) : null}
 
+              {status.connected && status.hasReadProducts === false ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                  This connection does not include <code>read_products</code>. Reconnect Podium OAuth to grant Pricebook access.
+                </p>
+              ) : null}
+
+              {status.pricebookLastSyncError ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                  Pricebook sync: {status.pricebookLastSyncError}
+                </p>
+              ) : null}
+
               <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
                 <CopyField label="Redirect URI" value={status.redirectUri} />
                 <CopyField label="Webhook URL" value={status.webhookUrl} />
                 <CopyField label="Location UID" value={status.locationUid} />
-                <CopyField label="OAuth scopes" value={status.scopes.join(' ')} />
+                <CopyField label="Requested OAuth scopes" value={status.scopes.join(' ')} />
+                <CopyField
+                  label="Granted OAuth scopes"
+                  value={
+                    status.connected
+                      ? (status.grantedScopes && status.grantedScopes.length > 0
+                          ? status.grantedScopes
+                          : status.scopes
+                        ).join(' ')
+                      : 'Not connected'
+                  }
+                />
               </div>
 
-              <div className="grid gap-3 grid-cols-1 sm:grid-cols-3 text-xs">
+              <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 text-xs">
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-                  <div className="text-[11px] font-semibold text-slate-500">Last sync</div>
+                  <div className="text-[11px] font-semibold text-slate-500">Last contact sync</div>
                   <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
                 </div>
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
@@ -265,8 +334,12 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                   <div className="mt-0.5 font-medium text-slate-800">{status.recentEventCount}</div>
                 </div>
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-                  <div className="text-[11px] font-semibold text-slate-500">Subscribed events</div>
-                  <div className="mt-0.5 font-medium text-slate-800">{status.eventTypes.length} types</div>
+                  <div className="text-[11px] font-semibold text-slate-500">Webhook events in use</div>
+                  <div className="mt-0.5 font-medium text-slate-800">{status.eventTypes.join(', ') || 'None'}</div>
+                </div>
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-slate-500">Pricebook items</div>
+                  <div className="mt-0.5 font-medium text-slate-800">{status.pricebookCount ?? 0}</div>
                 </div>
               </div>
 
@@ -321,6 +394,15 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
           ) : null}
         </div>
       </div>
+  );
+
+  if (variant === 'page') {
+    return panel;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+      {panel}
     </div>
   );
 };

@@ -1,0 +1,787 @@
+import crypto from 'crypto';
+import type { Express, Request, Response } from 'express';
+import {
+  DEFAULT_TIER_COPY,
+  ESTIMATE_STATUSES,
+  ESTIMATE_TIER_KEYS,
+  type CustomerSearchHit,
+  type EstimateLineItem,
+  type EstimateLineKind,
+  type EstimateStatus,
+  type EstimateTier,
+  type EstimateTierKey,
+  type HvacEstimate,
+  type PricebookItem,
+} from '../src/types/estimates.ts';
+import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
+import { recommendedTierOf, roundMoney } from '../src/utils/estimateMath.ts';
+import { DEFAULT_PODIUM_URL, podiumContactUrl } from '../src/utils/podium.ts';
+import { clampDateStr, clampStr, makeDocId, nowIso } from './sanitize.ts';
+import {
+  countPricebookItems,
+  deleteEstimate,
+  getEstimate,
+  getEstimateByShareToken,
+  getMeta,
+  getPricebookItem,
+  getPricebookItemByPodiumUid,
+  listDocs,
+  listEstimates,
+  listPricebookItems,
+  nextEstimateNumber,
+  putEstimate,
+  setMeta,
+  upsertPricebookItem,
+  type EstimateRow,
+  type PricebookItemRow,
+} from './store.ts';
+import { getPodiumLocationUid, sendPodiumEstimateMessage, syncPodiumProducts } from './podium.ts';
+
+type JsonRecord = Record<string, unknown>;
+
+function actorName(req: Request): string {
+  const actor = (req as Request & { actor?: { name?: string; email?: string } }).actor;
+  return clampStr(actor?.name || actor?.email || 'Matt', 80) || 'Matt';
+}
+
+function sendError(res: Response, status: number, message: string): void {
+  res.status(status).json({ error: message });
+}
+
+function asRecord(value: unknown): JsonRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : {};
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : value == null ? '' : String(value);
+}
+
+function clampMoney(value: unknown, allowNegative = false): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  const rounded = roundMoney(num);
+  if (!allowNegative) return Math.max(0, Math.min(10_000_000, rounded));
+  return Math.max(-10_000_000, Math.min(10_000_000, rounded));
+}
+
+function clampQty(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(0, Math.min(9999, roundMoney(num)));
+}
+
+function clampStatus(value: unknown): EstimateStatus {
+  const raw = asString(value);
+  return (ESTIMATE_STATUSES as readonly string[]).includes(raw) ? (raw as EstimateStatus) : 'Draft';
+}
+
+function clampTierKey(value: unknown, fallback: EstimateTierKey = 'better'): EstimateTierKey {
+  const raw = asString(value);
+  return (ESTIMATE_TIER_KEYS as readonly string[]).includes(raw) ? (raw as EstimateTierKey) : fallback;
+}
+
+function clampKind(value: unknown): EstimateLineKind {
+  const raw = asString(value);
+  if (raw === 'addon' || raw === 'discount' || raw === 'item') return raw;
+  return 'item';
+}
+
+function sanitizeImages(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        const rec = asRecord(item);
+        return asString(rec.url || rec.src || rec.href).trim();
+      })
+      .filter((item) => /^https?:\/\//i.test(item))
+      .slice(0, 12);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value
+      .split(/[|,]/)
+      .map((item) => item.trim())
+      .filter((item) => /^https?:\/\//i.test(item))
+      .slice(0, 12);
+  }
+  return [];
+}
+
+function mapPricebook(row: PricebookItemRow): PricebookItem {
+  return { ...row };
+}
+
+function emptyLine(): EstimateLineItem {
+  return {
+    id: makeDocId('line'),
+    pricebookItemId: '',
+    name: '',
+    description: '',
+    quantity: 1,
+    unitPrice: 0,
+    optional: false,
+    selected: true,
+    kind: 'item',
+  };
+}
+
+function sanitizeLine(raw: unknown): EstimateLineItem | null {
+  const item = asRecord(raw);
+  const name = clampStr(asString(item.name), 160);
+  const description = clampStr(asString(item.description), 800);
+  if (!name && !description && !asString(item.pricebookItemId)) return null;
+  const kind = clampKind(item.kind);
+  return {
+    id: clampStr(asString(item.id), 64) || makeDocId('line'),
+    pricebookItemId: clampStr(asString(item.pricebookItemId), 80),
+    name: name || 'Line item',
+    description,
+    quantity: clampQty(item.quantity ?? 1),
+    unitPrice: clampMoney(item.unitPrice, kind === 'discount'),
+    optional: Boolean(item.optional),
+    selected: item.selected === undefined ? true : Boolean(item.selected),
+    kind,
+  };
+}
+
+function defaultTier(key: EstimateTierKey, recommended: boolean): EstimateTier {
+  const copy = DEFAULT_TIER_COPY[key];
+  return {
+    key,
+    title: copy.title,
+    subtitle: copy.subtitle,
+    summary: copy.summary,
+    recommended,
+    lineItems: [],
+  };
+}
+
+function sanitizeTiers(raw: unknown, recommendedTier: EstimateTierKey): EstimateTier[] {
+  const incoming = Array.isArray(raw) ? raw.map(asRecord) : [];
+  return ESTIMATE_TIER_KEYS.map((key) => {
+    const found = incoming.find((tier) => asString(tier.key) === key) || {};
+    const copy = DEFAULT_TIER_COPY[key];
+    const lines = Array.isArray(found.lineItems)
+      ? found.lineItems.map(sanitizeLine).filter((item): item is EstimateLineItem => Boolean(item)).slice(0, 40)
+      : [];
+    return {
+      key,
+      title: clampStr(asString(found.title) || copy.title, 80) || copy.title,
+      subtitle: clampStr(asString(found.subtitle) || copy.subtitle, 160),
+      summary: clampStr(asString(found.summary) || copy.summary, 800),
+      recommended: key === recommendedTier,
+      lineItems: lines,
+    };
+  });
+}
+
+function searchTextFor(estimate: HvacEstimate): string {
+  return [
+    estimate.estimateNumber,
+    estimate.customerName,
+    estimate.customerPhone,
+    estimate.customerEmail,
+    estimate.customerAddress,
+    estimate.salesRep,
+    estimate.status,
+    estimate.notes,
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
+function hydrateEstimate(row: EstimateRow): HvacEstimate {
+  const data = row.data;
+  const recommendedTier = clampTierKey(data.recommendedTier, 'better');
+  const estimate: HvacEstimate = {
+    id: row.id,
+    shareToken: row.shareToken,
+    estimateNumber: row.estimateNumber,
+    status: clampStatus(row.status || data.status),
+    customerName: clampStr(asString(data.customerName) || row.customerName, VALIDATION_LIMITS.nameMax),
+    customerPhone: clampStr(asString(data.customerPhone), VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(asString(data.customerEmail), VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(asString(data.customerAddress), VALIDATION_LIMITS.addressMax),
+    podiumContactUid: clampStr(asString(data.podiumContactUid), 80),
+    podiumUrl: clampStr(asString(data.podiumUrl) || DEFAULT_PODIUM_URL, VALIDATION_LIMITS.podiumUrlMax),
+    salesRep: clampStr(asString(data.salesRep), 80),
+    notes: clampStr(asString(data.notes), 4000),
+    expirationDate: clampDateStr(asString(data.expirationDate)),
+    recommendedTier,
+    tiers: sanitizeTiers(data.tiers, recommendedTier),
+    acceptedTier: data.acceptedTier ? clampTierKey(data.acceptedTier, 'better') : '',
+    acceptedAt: asString(data.acceptedAt),
+    acceptedNote: clampStr(asString(data.acceptedNote), 1000),
+    sentAt: asString(data.sentAt),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+  if (estimate.acceptedTier && !(ESTIMATE_TIER_KEYS as readonly string[]).includes(estimate.acceptedTier)) {
+    estimate.acceptedTier = '';
+  }
+  return estimate;
+}
+
+function persistEstimate(estimate: HvacEstimate): HvacEstimate {
+  const next: HvacEstimate = {
+    ...estimate,
+    recommendedTier: recommendedTierOf(estimate),
+    tiers: sanitizeTiers(estimate.tiers, recommendedTierOf(estimate)),
+    updatedAt: nowIso(),
+  };
+  putEstimate({
+    id: next.id,
+    shareToken: next.shareToken,
+    estimateNumber: next.estimateNumber,
+    status: next.status,
+    customerName: next.customerName,
+    searchText: searchTextFor(next),
+    data: next as unknown as Record<string, unknown>,
+    createdAt: next.createdAt,
+    updatedAt: next.updatedAt,
+  });
+  return hydrateEstimate(getEstimate(next.id)!);
+}
+
+function defaultExpiration(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 30);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstimate {
+  const ts = nowIso();
+  const recommendedTier = clampTierKey(input.recommendedTier, 'better');
+  const contactUid = clampStr(asString(input.podiumContactUid), 80);
+  const estimate: HvacEstimate = {
+    id: makeDocId('gbb'),
+    shareToken: crypto.randomBytes(16).toString('hex'),
+    estimateNumber: nextEstimateNumber(),
+    status: 'Draft',
+    customerName: clampStr(asString(input.customerName), VALIDATION_LIMITS.nameMax),
+    customerPhone: clampStr(asString(input.customerPhone), VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(asString(input.customerEmail), VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(asString(input.customerAddress), VALIDATION_LIMITS.addressMax),
+    podiumContactUid: contactUid,
+    podiumUrl: clampStr(asString(input.podiumUrl) || podiumContactUrl(contactUid), VALIDATION_LIMITS.podiumUrlMax),
+    salesRep: clampStr(asString(input.salesRep) || salesRepFallback, 80),
+    notes: clampStr(asString(input.notes), 4000),
+    expirationDate: clampDateStr(asString(input.expirationDate)) || defaultExpiration(),
+    recommendedTier,
+    tiers: sanitizeTiers(input.tiers, recommendedTier).map((tier) =>
+      tier.lineItems.length === 0 && !input.tiers ? defaultTier(tier.key, tier.key === recommendedTier) : tier
+    ),
+    acceptedTier: '',
+    acceptedAt: '',
+    acceptedNote: '',
+    sentAt: '',
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  if (!Array.isArray(input.tiers)) {
+    estimate.tiers = ESTIMATE_TIER_KEYS.map((key) => defaultTier(key, key === recommendedTier));
+  }
+  return persistEstimate(estimate);
+}
+
+function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEstimate {
+  const recommendedTier = patch.recommendedTier
+    ? clampTierKey(patch.recommendedTier, existing.recommendedTier)
+    : existing.recommendedTier;
+  const contactUid =
+    patch.podiumContactUid !== undefined
+      ? clampStr(asString(patch.podiumContactUid), 80)
+      : existing.podiumContactUid;
+  const next: HvacEstimate = {
+    ...existing,
+    status: patch.status !== undefined ? clampStatus(patch.status) : existing.status,
+    customerName:
+      patch.customerName !== undefined
+        ? clampStr(asString(patch.customerName), VALIDATION_LIMITS.nameMax)
+        : existing.customerName,
+    customerPhone:
+      patch.customerPhone !== undefined
+        ? clampStr(asString(patch.customerPhone), VALIDATION_LIMITS.phoneMax)
+        : existing.customerPhone,
+    customerEmail:
+      patch.customerEmail !== undefined
+        ? clampStr(asString(patch.customerEmail), VALIDATION_LIMITS.emailMax)
+        : existing.customerEmail,
+    customerAddress:
+      patch.customerAddress !== undefined
+        ? clampStr(asString(patch.customerAddress), VALIDATION_LIMITS.addressMax)
+        : existing.customerAddress,
+    podiumContactUid: contactUid,
+    podiumUrl:
+      patch.podiumUrl !== undefined
+        ? clampStr(asString(patch.podiumUrl), VALIDATION_LIMITS.podiumUrlMax)
+        : contactUid && !existing.podiumUrl
+          ? podiumContactUrl(contactUid)
+          : existing.podiumUrl,
+    salesRep: patch.salesRep !== undefined ? clampStr(asString(patch.salesRep), 80) : existing.salesRep,
+    notes: patch.notes !== undefined ? clampStr(asString(patch.notes), 4000) : existing.notes,
+    expirationDate:
+      patch.expirationDate !== undefined
+        ? clampDateStr(asString(patch.expirationDate))
+        : existing.expirationDate,
+    recommendedTier,
+    tiers: patch.tiers !== undefined ? sanitizeTiers(patch.tiers, recommendedTier) : existing.tiers,
+  };
+  return persistEstimate(next);
+}
+
+function publicEstimateView(estimate: HvacEstimate) {
+  return {
+    estimateNumber: estimate.estimateNumber,
+    status: estimate.status,
+    customerName: estimate.customerName,
+    customerPhone: estimate.customerPhone,
+    customerEmail: estimate.customerEmail,
+    customerAddress: estimate.customerAddress,
+    salesRep: estimate.salesRep,
+    notes: estimate.notes,
+    expirationDate: estimate.expirationDate,
+    recommendedTier: estimate.recommendedTier,
+    tiers: estimate.tiers,
+    acceptedTier: estimate.acceptedTier,
+    acceptedAt: estimate.acceptedAt,
+    acceptedNote: estimate.acceptedNote,
+    companyName: 'Monomoy Mechanical',
+  };
+}
+
+function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerSearchHit | null {
+  const customerName = clampStr(asString(data.customerName), VALIDATION_LIMITS.nameMax);
+  if (!customerName) return null;
+  const podiumContactUid = clampStr(asString(data.podiumContactUid), 80);
+  const storedUrl = clampStr(
+    asString(data.podiumUrl || data.podiumPageUrl || data.estimatePageUrl || data.serviceTitanUrl),
+    VALIDATION_LIMITS.podiumUrlMax
+  );
+  return {
+    id,
+    customerName,
+    customerPhone: clampStr(asString(data.customerPhone), VALIDATION_LIMITS.phoneMax),
+    customerEmail: clampStr(asString(data.customerEmail), VALIDATION_LIMITS.emailMax),
+    customerAddress: clampStr(asString(data.address), VALIDATION_LIMITS.addressMax),
+    podiumContactUid,
+    podiumUrl: storedUrl || podiumContactUrl(podiumContactUid),
+    source,
+  };
+}
+
+export function searchCustomers(query: string, limit = 12): CustomerSearchHit[] {
+  const q = query.trim().toLowerCase();
+  const hits: CustomerSearchHit[] = [];
+  const seen = new Set<string>();
+  const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
+    { name: 'salesLeads', source: 'Podium / Sales' },
+    { name: 'plumbingLeads', source: 'Plumbing' },
+    { name: 'installJobs', source: 'Install' },
+  ];
+  for (const collection of collections) {
+    for (const row of listDocs(collection.name)) {
+      const hit = leadToCustomer(row.id, row.data, collection.source);
+      if (!hit) continue;
+      const haystack = [
+        hit.customerName,
+        hit.customerPhone,
+        hit.customerEmail,
+        hit.customerAddress,
+        hit.podiumContactUid,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (q && !haystack.includes(q)) continue;
+      const key = `${hit.customerName.toLowerCase()}|${hit.customerPhone}|${hit.podiumContactUid}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
+      if (hits.length >= limit) return hits;
+    }
+  }
+  return hits;
+}
+
+function parseCsv(text: string): JsonRecord[] {
+  const rows: string[][] = [];
+  let current = '';
+  let row: string[] = [];
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(current);
+      current = '';
+    } else if (ch === '\n') {
+      row.push(current);
+      rows.push(row);
+      row = [];
+      current = '';
+    } else if (ch !== '\r') {
+      current += ch;
+    }
+  }
+  if (current || row.length) {
+    row.push(current);
+    rows.push(row);
+  }
+  if (rows.length === 0) return [];
+  const headers = rows[0].map((header) => header.trim().toLowerCase().replace(/[^a-z0-9]+/g, ''));
+  return rows.slice(1).flatMap((cols) => {
+    if (cols.every((col) => !col.trim())) return [];
+    const rec: JsonRecord = {};
+    headers.forEach((header, index) => {
+      rec[header] = cols[index] ?? '';
+    });
+    return [rec];
+  });
+}
+
+function normalizeImportRecord(raw: JsonRecord): JsonRecord {
+  const lower: JsonRecord = {};
+  for (const [key, value] of Object.entries(raw)) {
+    lower[key.toLowerCase().replace(/[^a-z0-9]+/g, '')] = value;
+  }
+  return {
+    uid: lower.uid || lower.podiumuid || lower.productuid || '',
+    xid: lower.xid || lower.sku || lower.externalid || '',
+    name: lower.name || lower.item || lower.product || lower.title || '',
+    description: lower.description || lower.desc || lower.details || '',
+    price: lower.price || lower.unitprice || lower.amount || 0,
+    images: lower.images || lower.image || lower.imageurl || '',
+    category: lower.category || lower.type || '',
+  };
+}
+
+function upsertImportedItem(raw: JsonRecord, source: string): PricebookItemRow | null {
+  const mapped = normalizeImportRecord(raw);
+  const name = clampStr(asString(mapped.name), 160);
+  if (!name) return null;
+  const uid = clampStr(asString(mapped.uid), 80);
+  const existing = uid ? getPricebookItemByPodiumUid(uid) : null;
+  const ts = nowIso();
+  const item: PricebookItemRow = {
+    id: existing?.id || (uid ? `pb_${uid}` : makeDocId('pb')),
+    uid,
+    xid: clampStr(asString(mapped.xid), 80),
+    name,
+    description: clampStr(asString(mapped.description), 2000),
+    price: clampMoney(mapped.price),
+    images: sanitizeImages(mapped.images),
+    category: clampStr(asString(mapped.category), 80),
+    source,
+    archived: false,
+    createdAt: existing?.createdAt || ts,
+    updatedAt: ts,
+  };
+  return upsertPricebookItem(item);
+}
+
+export function isPublicEstimatePath(pathname: string): boolean {
+  return pathname.startsWith('/public/estimates/');
+}
+
+export function registerEstimateRoutes(app: Express): void {
+  app.get('/api/customers/search', (req, res) => {
+    const q = asString(req.query.q);
+    res.json({ customers: searchCustomers(q, 20) });
+  });
+
+  app.get('/api/pricebook', (req, res) => {
+    const includeArchived = asString(req.query.includeArchived) === '1';
+    const q = asString(req.query.q).trim().toLowerCase();
+    const items = listPricebookItems(includeArchived)
+      .filter((item) => {
+        if (!q) return true;
+        return [item.name, item.description, item.category, item.xid, item.uid]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .map(mapPricebook);
+    res.json({
+      items,
+      count: countPricebookItems(false),
+      lastSyncAt: getMeta('pricebook_last_sync_at') || null,
+      lastSyncError: getMeta('pricebook_last_sync_error') || null,
+      lastSyncCount: Number(getMeta('pricebook_last_sync_count') || '0') || 0,
+    });
+  });
+
+  app.post('/api/pricebook', (req, res) => {
+    const body = asRecord(req.body);
+    const name = clampStr(asString(body.name), 160);
+    if (!name) {
+      sendError(res, 400, 'Pricebook item name is required.');
+      return;
+    }
+    const ts = nowIso();
+    const item = upsertPricebookItem({
+      id: makeDocId('pb'),
+      uid: clampStr(asString(body.uid), 80),
+      xid: clampStr(asString(body.xid), 80),
+      name,
+      description: clampStr(asString(body.description), 2000),
+      price: clampMoney(body.price),
+      images: sanitizeImages(body.images),
+      category: clampStr(asString(body.category), 80),
+      source: 'manual',
+      archived: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    res.json({ item: mapPricebook(item) });
+  });
+
+  app.patch('/api/pricebook/:id', (req, res) => {
+    const existing = getPricebookItem(req.params.id);
+    if (!existing) {
+      sendError(res, 404, 'Pricebook item not found.');
+      return;
+    }
+    const body = asRecord(req.body);
+    const next = upsertPricebookItem({
+      ...existing,
+      uid: body.uid !== undefined ? clampStr(asString(body.uid), 80) : existing.uid,
+      xid: body.xid !== undefined ? clampStr(asString(body.xid), 80) : existing.xid,
+      name: body.name !== undefined ? clampStr(asString(body.name), 160) || existing.name : existing.name,
+      description:
+        body.description !== undefined ? clampStr(asString(body.description), 2000) : existing.description,
+      price: body.price !== undefined ? clampMoney(body.price) : existing.price,
+      images: body.images !== undefined ? sanitizeImages(body.images) : existing.images,
+      category: body.category !== undefined ? clampStr(asString(body.category), 80) : existing.category,
+      archived: body.archived !== undefined ? Boolean(body.archived) : existing.archived,
+      source: existing.source === 'podium' && body.source !== 'podium' ? existing.source : existing.source,
+      updatedAt: nowIso(),
+    });
+    res.json({ item: mapPricebook(next) });
+  });
+
+  app.delete('/api/pricebook/:id', (req, res) => {
+    const existing = getPricebookItem(req.params.id);
+    if (!existing) {
+      sendError(res, 404, 'Pricebook item not found.');
+      return;
+    }
+    const next = upsertPricebookItem({ ...existing, archived: true, updatedAt: nowIso() });
+    res.json({ item: mapPricebook(next) });
+  });
+
+  app.post('/api/pricebook/import', (req, res) => {
+    const body = asRecord(req.body);
+    let records: JsonRecord[] = [];
+    if (Array.isArray(body.items)) {
+      records = body.items.map(asRecord);
+    } else if (typeof body.json === 'string' && body.json.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(body.json);
+        records = Array.isArray(parsed)
+          ? parsed.map(asRecord)
+          : Array.isArray(asRecord(parsed).items)
+            ? (asRecord(parsed).items as unknown[]).map(asRecord)
+            : [];
+      } catch {
+        sendError(res, 400, 'JSON import must be an array of items or { items: [...] }.');
+        return;
+      }
+    } else if (typeof body.csv === 'string' && body.csv.trim()) {
+      records = parseCsv(body.csv);
+    } else {
+      sendError(res, 400, 'Provide CSV text, JSON text, or an items array to import.');
+      return;
+    }
+    let imported = 0;
+    let skipped = 0;
+    for (const record of records.slice(0, 2000)) {
+      const saved = upsertImportedItem(record, 'import');
+      if (saved) imported += 1;
+      else skipped += 1;
+    }
+    res.json({ ok: true, imported, skipped, count: countPricebookItems(false) });
+  });
+
+  app.post('/api/podium/sync-products', async (_req, res) => {
+    try {
+      const result = await syncPodiumProducts();
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Podium product sync failed.';
+      setMeta('pricebook_last_sync_error', message.slice(0, 400));
+      sendError(res, 502, message);
+    }
+  });
+
+  app.get('/api/estimates', (req, res) => {
+    const q = asString(req.query.q).trim().toLowerCase();
+    const status = asString(req.query.status).trim();
+    const estimates = listEstimates()
+      .map(hydrateEstimate)
+      .filter((estimate) => {
+        if (status && estimate.status !== status) return false;
+        if (!q) return true;
+        return searchTextFor(estimate).includes(q);
+      });
+    res.json({ estimates });
+  });
+
+  app.post('/api/estimates', (req, res) => {
+    const estimate = createEstimate(asRecord(req.body), actorName(req));
+    res.json({ estimate });
+  });
+
+  app.get('/api/estimates/:id', (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    res.json({ estimate: hydrateEstimate(row) });
+  });
+
+  app.patch('/api/estimates/:id', (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = applyEstimatePatch(hydrateEstimate(row), asRecord(req.body));
+    res.json({ estimate });
+  });
+
+  app.post('/api/estimates/:id/duplicate', (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const source = hydrateEstimate(row);
+    const copy = createEstimate(
+      {
+        ...source,
+        customerName: source.customerName,
+        status: 'Draft',
+      },
+      source.salesRep || actorName(req)
+    );
+    const duplicated = persistEstimate({
+      ...copy,
+      customerName: source.customerName,
+      customerPhone: source.customerPhone,
+      customerEmail: source.customerEmail,
+      customerAddress: source.customerAddress,
+      podiumContactUid: source.podiumContactUid,
+      podiumUrl: source.podiumUrl,
+      salesRep: source.salesRep,
+      notes: source.notes,
+      expirationDate: source.expirationDate,
+      recommendedTier: source.recommendedTier,
+      tiers: source.tiers.map((tier) => ({
+        ...tier,
+        lineItems: tier.lineItems.map((item) => ({ ...item, id: makeDocId('line') })),
+      })),
+      status: 'Draft',
+      acceptedTier: '',
+      acceptedAt: '',
+      acceptedNote: '',
+      sentAt: '',
+    });
+    res.json({ estimate: duplicated });
+  });
+
+  app.delete('/api/estimates/:id', (req, res) => {
+    if (!deleteEstimate(req.params.id)) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/estimates/:id/send', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    const body = asRecord(req.body);
+    const message = clampStr(asString(body.message), 1600);
+    if (!message) {
+      sendError(res, 400, 'Message text is required.');
+      return;
+    }
+    const phone = clampStr(asString(body.phone) || estimate.customerPhone, VALIDATION_LIMITS.phoneMax);
+    const email = clampStr(asString(body.email) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
+    if (!phone && !email) {
+      sendError(res, 400, 'Add a customer phone or email before sending through Podium.');
+      return;
+    }
+    try {
+      const sent = await sendPodiumEstimateMessage({
+        body: message,
+        contactName: estimate.customerName,
+        phone,
+        email,
+        locationUid: getPodiumLocationUid(),
+      });
+      const next = persistEstimate({
+        ...estimate,
+        status: estimate.status === 'Accepted' ? 'Accepted' : 'Sent',
+        sentAt: nowIso(),
+      });
+      res.json({ ok: true, estimate: next, podium: sent });
+    } catch (err) {
+      sendError(res, 502, err instanceof Error ? err.message : 'Unable to send the estimate through Podium.');
+    }
+  });
+
+  app.get('/api/public/estimates/:shareToken', (req, res) => {
+    const row = getEstimateByShareToken(req.params.shareToken);
+    if (!row) {
+      sendError(res, 404, 'This estimate link is invalid or has expired.');
+      return;
+    }
+    res.json({ estimate: publicEstimateView(hydrateEstimate(row)) });
+  });
+
+  app.post('/api/public/estimates/:shareToken/approve', (req, res) => {
+    const row = getEstimateByShareToken(req.params.shareToken);
+    if (!row) {
+      sendError(res, 404, 'This estimate link is invalid or has expired.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    if (estimate.status === 'Declined') {
+      sendError(res, 400, 'This estimate is no longer available to approve.');
+      return;
+    }
+    const body = asRecord(req.body);
+    const tier = clampTierKey(body.tier, estimate.recommendedTier);
+    const next = persistEstimate({
+      ...estimate,
+      status: 'Accepted',
+      acceptedTier: tier,
+      acceptedAt: nowIso(),
+      acceptedNote: clampStr(asString(body.note), 1000),
+    });
+    res.json({ ok: true, estimate: publicEstimateView(next) });
+  });
+}
+
+export { emptyLine };
