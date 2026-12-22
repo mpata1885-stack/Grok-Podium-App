@@ -11,6 +11,12 @@ import type {
 
 export const DEFAULT_COMPANY_NAME = 'Monomoy Mechanical';
 export const SHARED_WORKSPACE_ID = 'monomoy_mechanical_shared';
+export const WORKSPACE_REFRESH_EVENT = 'dispatchflow:workspace-refresh';
+
+export function requestWorkspaceRefresh(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+}
 
 export interface AppUser {
   uid: string;
@@ -72,6 +78,9 @@ export interface PodiumStatus {
   webhookUid: string | null;
   webhookError: string | null;
   lastSyncAt: string | null;
+  lastSyncContactsScanned?: number;
+  lastSyncContactsKept?: number;
+  lastSyncMessage?: string | null;
   recentEventCount: number;
   redirectUri: string;
   webhookUrl: string;
@@ -85,10 +94,12 @@ export interface PodiumStatus {
   pricebookLastSyncError?: string | null;
   syncInProgress?: boolean;
   syncContactsProcessed?: number;
+  syncContactsScanned?: number;
   syncPagesProcessed?: number;
   syncConversationsProcessed?: number;
   syncLeadsCreated?: number;
   syncLeadsUpdated?: number;
+  syncMessage?: string | null;
   syncError?: string | null;
   syncStartedAt?: string | null;
   syncFinishedAt?: string | null;
@@ -118,9 +129,11 @@ export async function syncPodiumNow(): Promise<{
   ok: boolean;
   started?: boolean;
   contactsProcessed: number;
+  contactsScanned: number;
   conversationsProcessed: number;
   leadsCreated: number;
   leadsUpdated: number;
+  message: string;
   lastSyncAt: string | null;
   syncInProgress?: boolean;
   syncError?: string | null;
@@ -129,14 +142,24 @@ export async function syncPodiumNow(): Promise<{
     ok: boolean;
     started?: boolean;
     contactsProcessed: number;
+    contactsScanned?: number;
     conversationsProcessed: number;
     leadsCreated: number;
     leadsUpdated: number;
+    message?: string | null;
     lastSyncAt: string | null;
     syncInProgress?: boolean;
     syncError?: string | null;
   }>('/api/podium/sync', { method: 'POST', body: '{}' });
-  if (!started.syncInProgress) return started;
+  if (!started.syncInProgress) {
+    return {
+      ...started,
+      contactsScanned: started.contactsScanned || 0,
+      message:
+        started.message ||
+        `Synced ${started.contactsProcessed} most recent contacts (scanned ${started.contactsScanned || 0} total)`,
+    };
+  }
 
   const deadline = Date.now() + 15 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -144,13 +167,20 @@ export async function syncPodiumNow(): Promise<{
     const status = await fetchPodiumStatus();
     if (!status.syncInProgress) {
       if (status.syncError) throw new Error(status.syncError);
+      const contactsProcessed = status.syncContactsProcessed || status.lastSyncContactsKept || 0;
+      const contactsScanned = status.syncContactsScanned || status.lastSyncContactsScanned || 0;
       return {
         ok: true,
         started: true,
-        contactsProcessed: status.syncContactsProcessed || 0,
+        contactsProcessed,
+        contactsScanned,
         conversationsProcessed: status.syncConversationsProcessed || 0,
         leadsCreated: status.syncLeadsCreated || 0,
         leadsUpdated: status.syncLeadsUpdated || 0,
+        message:
+          status.syncMessage ||
+          status.lastSyncMessage ||
+          `Synced ${contactsProcessed} most recent contacts (scanned ${contactsScanned} total)`,
         lastSyncAt: status.lastSyncAt,
         syncInProgress: false,
         syncError: status.syncError || null,

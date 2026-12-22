@@ -14,10 +14,18 @@ import {
 } from '../src/utils/phone.ts';
 import { podiumContactUrl } from '../src/utils/podium.ts';
 import {
+  PODIUM_CONTACT_LIST_FALLBACK_PATH,
+  PODIUM_CONTACT_LIST_PATH,
   PODIUM_CONTACT_SYNC_LIMIT,
+  PODIUM_CONTACT_SYNC_MAX_PAGES,
+  PODIUM_CONVERSATION_PAGE_LIMIT,
+  PODIUM_CONVERSATION_SYNC_MAX_PAGES,
+  formatPodiumContactSyncSummary,
   podiumContactSyncKey,
+  podiumConversationMessagesPath,
   podiumRecordRecencyMs,
   selectMostRecentPodiumContacts,
+  sortPodiumRecordsNewestFirst,
 } from './podiumContactSync.ts';
 import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
@@ -105,7 +113,7 @@ const PODIUM_API_BASE = 'https://api.podium.com/v4';
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 60 * 60 * 1000;
 const SYSTEM_OWNER_ID = 'podium';
-const CONTACT_SYNC_MAX_PAGES = 1;
+const CONTACT_SYNC_MAX_PAGES = PODIUM_CONTACT_SYNC_MAX_PAGES;
 const CONTACT_PAGE_DELAY_MS = 80;
 const PODIUM_429_MAX_RETRIES = 5;
 const LIVE_SEARCH_HYDRATE_LIMIT = 10;
@@ -1402,26 +1410,22 @@ async function paginatePodium(
 }
 
 async function fetchPodiumContactsForSync(): Promise<JsonRecord[]> {
-  const attempts = [
-    `/contacts?limit=${PODIUM_CONTACT_SYNC_LIMIT}&order=desc`,
-    `/contacts?limit=${PODIUM_CONTACT_SYNC_LIMIT}`,
-  ];
+  const attempts = [PODIUM_CONTACT_LIST_PATH, PODIUM_CONTACT_LIST_FALLBACK_PATH];
   let lastError: unknown;
   for (const path of attempts) {
     try {
       return await paginatePodium(path, CONTACT_SYNC_MAX_PAGES, {
         delayMs: CONTACT_PAGE_DELAY_MS,
-        maxItems: PODIUM_CONTACT_SYNC_LIMIT,
         onPage: ({ page, total }) => {
           podiumSyncProgress.syncPagesProcessed = page;
-          podiumSyncProgress.syncContactsProcessed = Math.min(total, PODIUM_CONTACT_SYNC_LIMIT);
+          podiumSyncProgress.syncContactsScanned = total;
         },
       });
     } catch (err) {
       lastError = err;
       const message = err instanceof Error ? err.message : '';
-      if (path.includes('order=desc') && /\b(400|404|422)\b/.test(message)) {
-        console.warn(`Podium contact list rejected order=desc; retrying without sort. ${message}`);
+      if (path === PODIUM_CONTACT_LIST_PATH && /\b(400|404|422)\b/.test(message)) {
+        console.warn(`Podium contact list rejected ${path}; retrying with a smaller page size. ${message}`);
         continue;
       }
       throw err;
@@ -1430,13 +1434,39 @@ async function fetchPodiumContactsForSync(): Promise<JsonRecord[]> {
   throw lastError instanceof Error ? lastError : new Error('Podium contact sync failed.');
 }
 
+async function fetchPodiumConversationsForSync(locationUid: string): Promise<JsonRecord[]> {
+  const attempts = [
+    `/conversations?limit=${PODIUM_CONVERSATION_PAGE_LIMIT}&locationUid=${encodeURIComponent(locationUid)}&order=desc`,
+    `/conversations?limit=${PODIUM_CONVERSATION_PAGE_LIMIT}&locationUid=${encodeURIComponent(locationUid)}`,
+  ];
+  let lastError: unknown;
+  for (const path of attempts) {
+    try {
+      return await paginatePodium(path, PODIUM_CONVERSATION_SYNC_MAX_PAGES, {
+        delayMs: CONTACT_PAGE_DELAY_MS,
+      });
+    } catch (err) {
+      lastError = err;
+      const message = err instanceof Error ? err.message : '';
+      if (path.includes('order=desc') && /\b(400|404|422)\b/.test(message)) {
+        console.warn(`Podium conversation list rejected order=desc; retrying without sort. ${message}`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Podium conversation sync failed.');
+}
+
 export interface PodiumSyncProgress {
   syncInProgress: boolean;
   syncContactsProcessed: number;
+  syncContactsScanned: number;
   syncPagesProcessed: number;
   syncConversationsProcessed: number;
   syncLeadsCreated: number;
   syncLeadsUpdated: number;
+  syncMessage: string | null;
   syncError: string | null;
   syncStartedAt: string | null;
   syncFinishedAt: string | null;
@@ -1445,10 +1475,12 @@ export interface PodiumSyncProgress {
 const podiumSyncProgress: PodiumSyncProgress = {
   syncInProgress: false,
   syncContactsProcessed: 0,
+  syncContactsScanned: 0,
   syncPagesProcessed: 0,
   syncConversationsProcessed: 0,
   syncLeadsCreated: 0,
   syncLeadsUpdated: 0,
+  syncMessage: null,
   syncError: null,
   syncStartedAt: null,
   syncFinishedAt: null,
@@ -1462,25 +1494,27 @@ export function getPodiumSyncProgress(): PodiumSyncProgress {
 
 export async function syncPodiumIntoDispatchFlow(): Promise<{
   contactsProcessed: number;
+  contactsScanned: number;
   conversationsProcessed: number;
   leadsCreated: number;
   leadsUpdated: number;
+  message: string;
 }> {
   const locationUid = await resolvePodiumLocationUid();
   let leadsCreated = 0;
   let leadsUpdated = 0;
   podiumSyncProgress.syncContactsProcessed = 0;
+  podiumSyncProgress.syncContactsScanned = 0;
   podiumSyncProgress.syncPagesProcessed = 0;
   podiumSyncProgress.syncConversationsProcessed = 0;
   podiumSyncProgress.syncLeadsCreated = 0;
   podiumSyncProgress.syncLeadsUpdated = 0;
+  podiumSyncProgress.syncMessage = null;
 
   const listedContacts = await fetchPodiumContactsForSync();
-  const conversations = await paginatePodium(
-    `/conversations?limit=${PODIUM_CONTACT_SYNC_LIMIT}&locationUid=${encodeURIComponent(locationUid)}&order=desc`,
-    CONTACT_SYNC_MAX_PAGES,
-    { delayMs: CONTACT_PAGE_DELAY_MS, maxItems: PODIUM_CONTACT_SYNC_LIMIT }
-  );
+  const conversations = await fetchPodiumConversationsForSync(locationUid);
+  const contactsScanned = listedContacts.length;
+  podiumSyncProgress.syncContactsScanned = contactsScanned;
 
   type SyncCandidate = {
     kind: 'contact' | 'conversation';
@@ -1505,12 +1539,12 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       };
     }),
   ];
-  const recentContacts = selectMostRecentPodiumContacts(rankedCandidates, PODIUM_CONTACT_SYNC_LIMIT);
-  const recentKeys = new Set(recentContacts.map((item) => item.key));
+  const selectedContacts = selectMostRecentPodiumContacts(rankedCandidates, PODIUM_CONTACT_SYNC_LIMIT);
+  const recentKeys = new Set(selectedContacts.map((item) => item.key));
   const recentUids = new Set<string>();
-  podiumSyncProgress.syncContactsProcessed = recentContacts.length;
+  podiumSyncProgress.syncContactsProcessed = selectedContacts.length;
 
-  for (const candidate of recentContacts) {
+  for (const candidate of selectedContacts) {
     const mapped =
       candidate.value.kind === 'conversation'
         ? contactFromConversation(candidate.value.conversation || candidate.value.contact)
@@ -1578,10 +1612,9 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     const conversationUid = contact.conversationUid;
     if (!conversationUid) continue;
     try {
-      const messages = await paginatePodium(
-        `/conversations/${encodeURIComponent(conversationUid)}/messages?limit=20&order=desc`,
-        1
-      );
+      const messages = sortPodiumRecordsNewestFirst(
+        await paginatePodium(podiumConversationMessagesPath(conversationUid), 3)
+      ).slice(0, 20);
       for (const message of messages.slice(0, 5)) {
         const messageBody = firstString(message.body);
         if (!messageBody) continue;
@@ -1602,12 +1635,19 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     }
   }
 
+  const message = formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
+  setMeta('podium_last_contact_sync_scanned', String(contactsScanned));
+  setMeta('podium_last_contact_sync_kept', String(selectedContacts.length));
+  setMeta('podium_last_contact_sync_message', message);
+  podiumSyncProgress.syncMessage = message;
   return {
-    contactsProcessed: recentContacts.length,
+    contactsProcessed: selectedContacts.length,
+    contactsScanned,
     conversationsProcessed: podiumSyncProgress.syncConversationsProcessed,
     leadsCreated,
     leadsUpdated,
+    message,
   };
 }
 
@@ -1620,13 +1660,17 @@ export function startPodiumContactSync(): PodiumSyncProgress {
   podiumSyncProgress.syncStartedAt = new Date().toISOString();
   podiumSyncProgress.syncFinishedAt = null;
   podiumSyncProgress.syncContactsProcessed = 0;
+  podiumSyncProgress.syncContactsScanned = 0;
   podiumSyncProgress.syncPagesProcessed = 0;
+  podiumSyncProgress.syncMessage = null;
   podiumSyncJob = syncPodiumIntoDispatchFlow()
     .then((result) => {
       podiumSyncProgress.syncContactsProcessed = result.contactsProcessed;
+      podiumSyncProgress.syncContactsScanned = result.contactsScanned;
       podiumSyncProgress.syncConversationsProcessed = result.conversationsProcessed;
       podiumSyncProgress.syncLeadsCreated = result.leadsCreated;
       podiumSyncProgress.syncLeadsUpdated = result.leadsUpdated;
+      podiumSyncProgress.syncMessage = result.message;
       podiumSyncProgress.syncError = null;
     })
     .catch((err) => {
@@ -1888,6 +1932,9 @@ export function buildPodiumStatus(req: Request) {
     webhookUid: connection?.webhookUid || null,
     webhookError: connection?.webhookError || null,
     lastSyncAt: isoOrNull(connection?.lastSyncAt || 0),
+    lastSyncContactsScanned: Number(getMeta('podium_last_contact_sync_scanned') || '0') || 0,
+    lastSyncContactsKept: Number(getMeta('podium_last_contact_sync_kept') || '0') || 0,
+    lastSyncMessage: getMeta('podium_last_contact_sync_message') || null,
     recentEventCount: countPodiumWebhookEvents(),
     redirectUri: podiumRedirectUri(req),
     webhookUrl: podiumWebhookUrl(req),
@@ -2106,9 +2153,11 @@ export function registerPodiumRoutes(app: Express): void {
         ok: true,
         started: true,
         contactsProcessed: progress.syncContactsProcessed,
+        contactsScanned: progress.syncContactsScanned,
         conversationsProcessed: progress.syncConversationsProcessed,
         leadsCreated: progress.syncLeadsCreated,
         leadsUpdated: progress.syncLeadsUpdated,
+        message: progress.syncMessage,
         lastSyncAt: isoOrNull(getPodiumConnection()?.lastSyncAt || 0),
         ...progress,
       });

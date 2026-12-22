@@ -29,6 +29,7 @@ import {
   ensureWorkspaceAndRoster,
   fetchSessionUser,
   fetchWorkspaceSnapshot,
+  WORKSPACE_REFRESH_EVENT,
   removeInstallJob,
   removePlumbingLead,
   removeSalesLead,
@@ -265,9 +266,14 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     const timer = window.setInterval(() => {
       void applySnapshot(false);
     }, 2500);
+    const onWorkspaceRefresh = () => {
+      void applySnapshot(false);
+    };
+    window.addEventListener(WORKSPACE_REFRESH_EVENT, onWorkspaceRefresh);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener(WORKSPACE_REFRESH_EVENT, onWorkspaceRefresh);
     };
   }, [user.uid, showToast, retryKey]);
 

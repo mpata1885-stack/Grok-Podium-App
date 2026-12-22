@@ -12,6 +12,7 @@ import {
   disconnectPodium,
   fetchPodiumStatus,
   registerPodiumWebhook,
+  requestWorkspaceRefresh,
   syncPodiumNow,
   syncPodiumProducts,
   type PodiumStatus,
@@ -199,8 +200,9 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                           void syncPodiumNow()
                             .then((result) => {
                               onToast(
-                                `Podium sync complete for the 50 most recent contacts: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`
+                                `${result.message}: ${result.leadsCreated} new, ${result.leadsUpdated} updated.`
                               );
+                              requestWorkspaceRefresh();
                               return loadStatus();
                             })
                             .catch((err) => {
@@ -338,10 +340,22 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Last contact sync</div>
                   <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
-                  <div className="mt-1 text-[11px] text-slate-500">Adds and updates the 50 most recent Podium contacts.</div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    Scans every Podium contact, then adds and updates the 50 most recent.
+                  </div>
                   {status.syncInProgress ? (
                     <div className="mt-1 text-[11px] text-blue-800">
-                      Syncing the 50 most recent contacts… {status.syncContactsProcessed ?? 0} of 50
+                      Scanning Podium contacts… {status.syncContactsScanned ?? 0} found
+                      {status.syncContactsProcessed
+                        ? ` · keeping ${status.syncContactsProcessed} most recent`
+                        : ''}
+                    </div>
+                  ) : status.lastSyncMessage ? (
+                    <div className="mt-1 text-[11px] text-slate-700">{status.lastSyncMessage}</div>
+                  ) : status.lastSyncContactsScanned ? (
+                    <div className="mt-1 text-[11px] text-slate-700">
+                      Synced {status.lastSyncContactsKept ?? 0} most recent contacts (scanned{' '}
+                      {status.lastSyncContactsScanned} total)
                     </div>
                   ) : null}
                   {status.syncError ? (
