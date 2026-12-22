@@ -231,7 +231,7 @@ export const StreetViewModal: React.FC<StreetViewModalProps> = ({ target, onClos
         {/* Header */}
         <div className="px-4 py-3 bg-gradient-to-r from-blue-900 to-blue-800 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Compass className="w-4 h-4 text-sky-300 shrink-0" />
+            <Compass className="w-4 h-4 text-emerald-300 shrink-0" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-white truncate">
                 {target.label && <span className="truncate">{target.label}</span>}

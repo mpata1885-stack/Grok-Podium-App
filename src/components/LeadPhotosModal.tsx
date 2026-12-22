@@ -42,7 +42,7 @@ export const LeadPhotosModal: React.FC<LeadPhotosModalProps> = ({ target, onClos
             {isDocuments ? (
               <FileText className="w-4 h-4 text-emerald-200 shrink-0" />
             ) : (
-              <Camera className="w-4 h-4 text-sky-200 shrink-0" />
+              <Camera className="w-4 h-4 text-emerald-200 shrink-0" />
             )}
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-white truncate">

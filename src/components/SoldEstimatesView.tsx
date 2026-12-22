@@ -497,9 +497,9 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
       title: 'Scheduled Installs',
       subtitle: 'Booked on the Weekly Install Crew Schedule or currently in progress',
       volumeLabel: 'Total Scheduled Sales Volume',
-      volumeToneClass: 'text-sky-800',
-      headerBgClass: 'bg-sky-50/80 hover:bg-sky-50 border-sky-200',
-      borderClass: 'border-sky-200',
+      volumeToneClass: 'text-teal-800',
+      headerBgClass: 'bg-teal-50/80 hover:bg-teal-50 border-teal-200',
+      borderClass: 'border-teal-200',
       emptyText: 'No scheduled installs match your current filter.',
       jobs: sections.scheduled,
       showScheduleInfo: true,
@@ -847,7 +847,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
             <label
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap select-none cursor-pointer ${
                 electricChecked
-                  ? 'bg-blue-50 border-blue-400 text-blue-900 hover:bg-blue-100'
+                  ? 'bg-teal-50 border-teal-400 text-teal-900 hover:bg-teal-100'
                   : needsGaveScheduleOrange
                     ? 'bg-white border-orange-300 text-slate-800 hover:bg-orange-50'
                     : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -859,7 +859,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                 onChange={(e) =>
                   void onUpdateJob(job.id, { electricChecked: e.target.checked })
                 }
-                className="w-3.5 h-3.5 rounded border-slate-400 text-blue-700 focus:ring-blue-600/30 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-slate-400 text-teal-700 focus:ring-teal-600/30 cursor-pointer"
               />
               <span>Electric</span>
             </label>

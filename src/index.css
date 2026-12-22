@@ -7,18 +7,18 @@
   --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* HVAC Cooling Blue — crisp coastal blue calibrated to the enamel house logo */
-  --color-blue-50: #ebf5ff;
-  --color-blue-100: #d6ebff;
-  --color-blue-200: #add6ff;
-  --color-blue-300: #76b9fc;
-  --color-blue-400: #3d97f5;
-  --color-blue-500: #1e7be0;
-  --color-blue-600: #1565c0;
-  --color-blue-700: #11529e;
-  --color-blue-800: #0f417d;
-  --color-blue-900: #0d3363;
-  --color-blue-950: #082040;
+  /* HVAC Forest Green — rich emerald/forest primary used by existing blue-* utility classes */
+  --color-blue-50: #edf8f2;
+  --color-blue-100: #d5f0e1;
+  --color-blue-200: #aee0c6;
+  --color-blue-300: #74c89a;
+  --color-blue-400: #3eae74;
+  --color-blue-500: #1f945c;
+  --color-blue-600: #157a4a;
+  --color-blue-700: #11633c;
+  --color-blue-800: #0f4f32;
+  --color-blue-900: #0d3f29;
+  --color-blue-950: #072618;
 
   /* HVAC Heating Orange — calibrated to the enamel chimney/heat half of the logo */
   --color-brand-orange-50: #fef2ee;
@@ -29,18 +29,18 @@
   --color-brand-orange-700: #bd3510;
   --color-brand-orange-900: #7a220a;
 
-  /* Cool Atlantic Mist & Brushed Steel Neutrals — crisp cool tint complementing HVAC blue */
-  --color-slate-50: #f4f8fc;
-  --color-slate-100: #e8f0f8;
-  --color-slate-200: #d3e0ee;
-  --color-slate-300: #b8cae0;
-  --color-slate-400: #7e93ad;
-  --color-slate-500: #586e87;
-  --color-slate-600: #3f536b;
-  --color-slate-700: #2d3e54;
-  --color-slate-800: #1d2b3d;
-  --color-slate-900: #121d2b;
-  --color-slate-950: #0a121c;
+  /* Neutral slate chrome — secondary surfaces stay gray so status colors remain easy to scan */
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
 }
 
 @layer base {
@@ -49,16 +49,16 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #eef4fa;
-    color: #121d2b;
+    background-color: #eef6f1;
+    color: #13201b;
   }
 
   html.dark,
   html.dark body,
   html.dark #root {
     color-scheme: dark;
-    background-color: #0b1420;
-    color: #e6eef8;
+    background-color: #0b1410;
+    color: #e7f2eb;
   }
 
   h1,
@@ -78,16 +78,18 @@
    App-Wide Dark Mode Surface, Text & Border Calibration
    Applies cleanly across all Monomoy Mechanical views, drawers, cards & inputs
    ============================================================================ */
+html.dark .bg-\[\#EEF6F1\],
 html.dark .bg-\[\#EEF4FA\],
+html.dark .bg-\[\#F3F8F5\],
 html.dark .bg-\[\#F2F1EE\] {
-  background-color: #0b1420 !important;
+  background-color: #0b1410 !important;
 }
 
 html.dark .bg-white,
 html.dark .bg-white\/95,
 html.dark .bg-white\/90,
 html.dark .bg-white\/80 {
-  background-color: #121f31 !important;
+  background-color: #12241c !important;
 }
 
 html.dark .bg-slate-50,
@@ -95,12 +97,12 @@ html.dark .bg-slate-50\/80,
 html.dark .bg-slate-50\/70,
 html.dark .bg-slate-50\/60,
 html.dark .bg-slate-50\/50 {
-  background-color: #17273c !important;
+  background-color: #173028 !important;
 }
 
 html.dark .bg-slate-100,
 html.dark .bg-slate-100\/80 {
-  background-color: #1c2e46 !important;
+  background-color: #1c3a30 !important;
 }
 
 html.dark .bg-blue-50,
@@ -110,12 +112,12 @@ html.dark .bg-blue-50\/70,
 html.dark .bg-blue-50\/60,
 html.dark .bg-blue-50\/50,
 html.dark .bg-blue-50\/40 {
-  background-color: #132844 !important;
+  background-color: #123226 !important;
 }
 
 html.dark .bg-blue-100,
 html.dark .bg-blue-100\/70 {
-  background-color: #193558 !important;
+  background-color: #184433 !important;
 }
 
 html.dark .bg-sky-50,
@@ -123,6 +125,20 @@ html.dark .bg-sky-50\/80,
 html.dark .bg-sky-50\/70,
 html.dark .bg-sky-50\/60 {
   background-color: #112a40 !important;
+}
+
+html.dark .bg-teal-50,
+html.dark .bg-teal-50\/80,
+html.dark .bg-teal-50\/70,
+html.dark .bg-teal-50\/60 {
+  background-color: #11332f !important;
+}
+
+html.dark .bg-cyan-50,
+html.dark .bg-cyan-50\/80,
+html.dark .bg-cyan-50\/70,
+html.dark .bg-cyan-50\/60 {
+  background-color: #11343c !important;
 }
 
 html.dark .bg-emerald-50,
@@ -185,13 +201,13 @@ html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-50\/60:hover,
 html.dark .hover\:bg-slate-100:hover,
 html.dark .hover\:bg-white:hover {
-  background-color: #1d314b !important;
+  background-color: #1d3a30 !important;
 }
 
 html.dark .hover\:bg-blue-50:hover,
 html.dark .hover\:bg-blue-50\/70:hover,
 html.dark .hover\:bg-blue-100:hover {
-  background-color: #1a375c !important;
+  background-color: #1a4a36 !important;
 }
 
 html.dark .hover\:bg-red-50:hover {
@@ -202,25 +218,45 @@ html.dark .hover\:bg-emerald-50:hover {
   background-color: #143b34 !important;
 }
 
+html.dark .hover\:bg-teal-50:hover,
+html.dark .hover\:bg-teal-100:hover {
+  background-color: #16443e !important;
+}
+
+html.dark .hover\:bg-cyan-50:hover,
+html.dark .hover\:bg-cyan-100:hover {
+  background-color: #164854 !important;
+}
+
 /* Borders & Dividers */
 html.dark .border-slate-100,
 html.dark .border-slate-200,
 html.dark .border-slate-200\/80,
 html.dark .border-slate-300,
 html.dark .border-slate-300\/90 {
-  border-color: #263952 !important;
+  border-color: #2a463c !important;
 }
 
 html.dark .border-blue-100,
 html.dark .border-blue-200,
 html.dark .border-blue-200\/80,
 html.dark .border-blue-300 {
-  border-color: #24456d !important;
+  border-color: #246348 !important;
 }
 
 html.dark .border-sky-200,
 html.dark .border-sky-300 {
   border-color: #1f4c6e !important;
+}
+
+html.dark .border-teal-200,
+html.dark .border-teal-300 {
+  border-color: #1d5c54 !important;
+}
+
+html.dark .border-cyan-200,
+html.dark .border-cyan-300 {
+  border-color: #1d5a68 !important;
 }
 
 html.dark .border-emerald-200,
@@ -249,7 +285,7 @@ html.dark .border-orange-400 {
 html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
 html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
 html.dark .divide-blue-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #22344c !important;
+  border-color: #234438 !important;
 }
 
 /* Typography in Dark Mode */
@@ -263,29 +299,41 @@ html.dark .text-\[\#1A2229\] {
 
 html.dark .text-slate-800,
 html.dark .text-slate-700 {
-  color: #d7e2ef !important;
+  color: #d7e6de !important;
 }
 
 html.dark .text-slate-600 {
-  color: #aebfd4 !important;
+  color: #b0c7bb !important;
 }
 
 html.dark .text-slate-500 {
-  color: #8ea4be !important;
+  color: #8eaa9c !important;
 }
 
 html.dark .text-slate-400 {
-  color: #6f86a3 !important;
+  color: #6f8d80 !important;
 }
 
 html.dark .text-blue-800,
 html.dark .text-blue-700 {
-  color: #7cc0ff !important;
+  color: #7ddea8 !important;
 }
 
 html.dark .text-sky-800,
 html.dark .text-sky-700 {
   color: #7dd3fc !important;
+}
+
+html.dark .text-teal-900,
+html.dark .text-teal-800,
+html.dark .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+html.dark .text-cyan-900,
+html.dark .text-cyan-800,
+html.dark .text-cyan-700 {
+  color: #67e8f9 !important;
 }
 
 html.dark .text-emerald-900,
@@ -324,17 +372,17 @@ html.dark .text-white {
 html.dark input:not([type="checkbox"]):not([type="radio"]),
 html.dark select,
 html.dark textarea {
-  background-color: #0d1827 !important;
+  background-color: #0d1c16 !important;
   color: #f1f5f9 !important;
-  border-color: #2e4563 !important;
+  border-color: #2e4d40 !important;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #768da8 !important;
+  color: #769486 !important;
 }
 
 html.dark option {
-  background-color: #0f1b2b;
+  background-color: #0f1f18;
   color: #f1f5f9;
 }

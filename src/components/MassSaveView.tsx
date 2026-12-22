@@ -90,21 +90,21 @@ function getJobStatusPresentation(job: InstallJob): {
   if (job.status === 'in_progress') {
     return {
       statusLabel: 'In Progress',
-      toneClass: 'bg-blue-50 text-blue-800 border-blue-200',
+      toneClass: 'bg-teal-50 text-teal-800 border-teal-200',
       category: 'active_jobs',
     };
   }
   if (job.startDate.trim()) {
     return {
       statusLabel: `Scheduled (${formatShortDate(job.startDate)})`,
-      toneClass: 'bg-blue-50 text-blue-800 border-blue-200',
+      toneClass: 'bg-teal-50 text-teal-800 border-teal-200',
       category: 'active_jobs',
     };
   }
   if (hasEstimateDeposit(job)) {
     return {
       statusLabel: job.isFinanced ? 'Sold · Financed' : 'Sold · Deposited',
-      toneClass: 'bg-sky-50 text-sky-800 border-sky-200',
+      toneClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
       category: 'active_jobs',
     };
   }

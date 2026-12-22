@@ -338,14 +338,14 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
                   onClick={() => setStatusFilter(tab.id)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-blue-600 text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`text-[11px] font-bold ${
-                      active ? 'text-slate-300' : 'text-slate-400'
+                      active ? 'text-blue-100' : 'text-slate-400'
                     }`}
                   >
                     {tab.count}

@@ -189,7 +189,7 @@ const OnDemandRouteLayer: React.FC<{
         const polylines = primary.createPolylines();
         polylines.forEach((poly) => {
           poly.setOptions({
-            strokeColor: isEmergency ? '#DC2626' : '#1565C0',
+            strokeColor: isEmergency ? '#DC2626' : '#157A4A',
             strokeWeight: 5,
             strokeOpacity: 0.92,
             zIndex: 25,
@@ -823,7 +823,7 @@ export const LiveRouteMap: React.FC<LiveRouteMapProps> = ({
                           : isToday
                             ? 'bg-blue-700 border border-white'
                             : isScheduled
-                              ? 'bg-sky-700 border border-white'
+                              ? 'bg-teal-700 border border-white'
                               : 'bg-amber-600 border border-white'
                       }`}
                     >
