@@ -360,7 +360,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             {customerOpen && customerHits.length === 0 && !searchingPodium ? (
               <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg px-3 py-2 text-[11px] text-slate-500">
                 {customerQuery.trim()
-                  ? 'No matching customers in the 50 newest contacts. Phone or email lookup can still find a Podium contact.'
+                  ? 'No matching customers found. Phone or email lookup can still find a Podium contact.'
                   : 'No recent customers yet. Sync Podium contacts to populate this list.'}
               </div>
             ) : null}

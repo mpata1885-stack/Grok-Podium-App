@@ -30,10 +30,12 @@ import {
   PODIUM_CONVERSATION_PAGE_LIMIT,
   PODIUM_CONVERSATION_SYNC_MAX_PAGES,
   formatPodiumContactSyncSummary,
+  localLeadRecencyMs,
+  mergePodiumRecencyMs,
   podiumContactSyncKey,
   podiumConversationMessagesPath,
+  podiumIdTimestampMs,
   podiumRecordRecencyMs,
-  localLeadRecencyMs,
   selectMostRecentPodiumContacts,
   sortPodiumRecordsNewestFirst,
 } from './podiumContactSync.ts';
@@ -997,33 +999,30 @@ function mappedContactToHit(
   };
 }
 
-function newestSalesLeadRows(limit = PODIUM_CONTACT_SYNC_LIMIT): Array<{ id: string; data: JsonRecord }> {
-  return listDocs('salesLeads')
-    .map((row) => ({ ...row, recencyMs: localLeadRecencyMs(row.data) }))
-    .sort((left, right) => {
-      if (right.recencyMs !== left.recencyMs) return right.recencyMs - left.recencyMs;
-      return String(right.data.updatedAt || '').localeCompare(String(left.data.updatedAt || ''));
-    })
-    .slice(0, Math.max(0, limit))
-    .map(({ id, data }) => ({ id, data }));
+function salesLeadHitsNewestFirst(): Array<CustomerSearchHit & { recencyMs: number }> {
+  const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
+  for (const row of listDocs('salesLeads')) {
+    const hit = leadRowToHit(row.id, row.data, 'Podium / Sales');
+    if (!hit) continue;
+    hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
+  }
+  return hits.sort((left, right) => {
+    if (right.recencyMs !== left.recencyMs) return right.recencyMs - left.recencyMs;
+    return left.customerName.localeCompare(right.customerName);
+  });
 }
 
 function localSalesLeadHits(query: string): CustomerSearchHit[] {
   const q = query.trim().toLowerCase();
-  const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
-  for (const row of newestSalesLeadRows()) {
-    const hit = leadRowToHit(row.id, row.data, 'Podium / Sales');
-    if (!hit) continue;
-    if (q) {
-      const haystack = [hit.customerName, hit.customerPhone, hit.customerEmail, hit.customerAddress, hit.podiumContactUid]
-        .join(' ');
-      const digits = normalizePhone(q);
-      const phoneHit = Boolean(digits && normalizePhone(hit.customerPhone).includes(digits));
-      if (!contactTextMatchesQuery(haystack, q) && !phoneHit) continue;
-    }
-    hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
-  }
-  return hits.sort((left, right) => right.recencyMs - left.recencyMs);
+  const hits = salesLeadHitsNewestFirst().filter((hit) => {
+    if (!q) return true;
+    const haystack = [hit.customerName, hit.customerPhone, hit.customerEmail, hit.customerAddress, hit.podiumContactUid]
+      .join(' ');
+    const digits = normalizePhone(q);
+    const phoneHit = Boolean(digits && normalizePhone(hit.customerPhone).includes(digits));
+    return contactTextMatchesQuery(haystack, q) || phoneHit;
+  });
+  return hits.slice(0, PODIUM_CONTACT_SYNC_LIMIT);
 }
 
 function looksLikeEmail(value: string): boolean {
@@ -1156,6 +1155,7 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
       email: contact.email,
       address: contact.address,
       note: 'Discovered via live Podium contact search.',
+      podiumRecencyMs: mergePodiumRecencyMs(podiumIdTimestampMs(contact.uid)),
     });
     const hit = mappedContactToHit(contact, upserted.leadId, 'Podium live');
     if (hit) podiumHits.push(hit);
@@ -1218,6 +1218,18 @@ export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSe
   return mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit;
 }
 
+function eventPodiumRecencyMs(payload: JsonRecord, contactUid: string): number {
+  const data = asRecord(payload.data);
+  return mergePodiumRecencyMs(
+    podiumRecordRecencyMs(data),
+    podiumRecordRecencyMs(asRecord(data.contact)),
+    podiumRecordRecencyMs(asRecord(data.conversation)),
+    podiumRecordRecencyMs(asRecord(data.after)),
+    podiumRecordRecencyMs(payload),
+    podiumIdTimestampMs(contactUid)
+  );
+}
+
 function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
   contactUid: string;
   name: string;
@@ -1226,6 +1238,7 @@ function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
   address: string;
   note: string;
   conversationUid: string;
+  podiumRecencyMs: number;
 } {
   const data = asRecord(payload.data);
   const metadata = asRecord(payload.metadata);
@@ -1243,6 +1256,7 @@ function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
       address: contact.address,
       note: `Podium ${resolvedType}${contact.name ? ` for ${contact.name}` : ''}.`,
       conversationUid: firstString(asRecord(asArray(asRecord(data.after).conversations)[0]).uid),
+      podiumRecencyMs: eventPodiumRecencyMs(payload, contact.uid),
     };
   }
 
@@ -1269,14 +1283,16 @@ function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
     body ? `: ${body}` : '',
     phone ? ` (${phone})` : email ? ` (${email})` : '',
   ];
+  const contactUid = contact.uid || firstString(data.contactUid);
   return {
-    contactUid: contact.uid || firstString(data.contactUid),
+    contactUid,
     name: contact.name || firstString(data.contactName, data.customerName),
     phone,
     email,
     address: contact.address,
     note: noteParts.join('').trim(),
     conversationUid: firstString(conversation.uid, data.conversationUid),
+    podiumRecencyMs: eventPodiumRecencyMs(payload, contactUid),
   };
 }
 
@@ -1390,6 +1406,20 @@ function ensureSharedWorkspace(): void {
   });
 }
 
+function nextStoredPodiumRecencyMs(
+  contactUid: string,
+  incomingRecencyMs: number | undefined,
+  existing?: JsonRecord | null
+): number {
+  return mergePodiumRecencyMs(
+    incomingRecencyMs,
+    existing?.podiumRecencyMs,
+    existing?.podiumRecencyAt,
+    podiumIdTimestampMs(contactUid),
+    podiumIdTimestampMs(String(existing?.podiumContactUid || ''))
+  );
+}
+
 export function upsertLeadFromPodium(input: {
   contactUid: string;
   name: string;
@@ -1397,23 +1427,28 @@ export function upsertLeadFromPodium(input: {
   email: string;
   address: string;
   note: string;
+  podiumRecencyMs?: number;
 }): { leadId: string; collection: 'salesLeads' | 'plumbingLeads'; created: boolean } {
   ensureSharedWorkspace();
   const existing = findExistingLead(input);
   const ts = nowIso();
+  const podiumRecencyMs = nextStoredPodiumRecencyMs(input.contactUid, input.podiumRecencyMs, existing?.data);
   if (existing) {
-    const updates: JsonRecord = {
-      notes: appendNote(String(existing.data.notes || ''), input.note),
-      source: 'Podium',
-    };
+    const existingNotes = String(existing.data.notes || '');
+    const nextNotes = appendNote(existingNotes, input.note);
+    const updates: JsonRecord = {};
+    if (nextNotes !== existingNotes) updates.notes = nextNotes;
+    if (String(existing.data.source || '') !== 'Podium') updates.source = 'Podium';
     if (input.contactUid) {
       const existingUid = String(existing.data.podiumContactUid || '').trim();
       if (!existingUid || existingUid === input.contactUid) {
-        updates.podiumContactUid = clampStr(input.contactUid, 80);
+        const nextUid = clampStr(input.contactUid, 80);
+        if (nextUid !== existingUid) updates.podiumContactUid = nextUid;
       }
     }
     if (shouldOverwriteCustomerName(String(existing.data.customerName || ''), input.name)) {
-      updates.customerName = clampStr(input.name, VALIDATION_LIMITS.nameMax);
+      const nextName = clampStr(input.name, VALIDATION_LIMITS.nameMax);
+      if (nextName !== String(existing.data.customerName || '')) updates.customerName = nextName;
     }
     if (input.phone && !String(existing.data.customerPhone || '').trim()) {
       updates.customerPhone = clampPhone(input.phone, VALIDATION_LIMITS.phoneMax);
@@ -1424,12 +1459,21 @@ export function upsertLeadFromPodium(input: {
     if (input.address && !String(existing.data.address || '').trim()) {
       updates.address = clampStr(input.address, VALIDATION_LIMITS.addressMax);
     }
-    updates.podiumSyncedAt = ts;
+    const existingRecency = mergePodiumRecencyMs(existing.data.podiumRecencyMs, existing.data.podiumRecencyAt);
+    if (podiumRecencyMs > existingRecency) updates.podiumRecencyMs = podiumRecencyMs;
     if (existing.collection === 'salesLeads') {
-      if (input.note.toLowerCase().includes('inbound message')) updates.texted = true;
-      if (input.note.toLowerCase().includes('call')) updates.called = true;
-      if (input.note.toLowerCase().includes('voicemail')) updates.voicemail = true;
+      if (input.note.toLowerCase().includes('inbound message') && existing.data.texted !== true) {
+        updates.texted = true;
+      }
+      if (input.note.toLowerCase().includes('call') && existing.data.called !== true) updates.called = true;
+      if (input.note.toLowerCase().includes('voicemail') && existing.data.voicemail !== true) {
+        updates.voicemail = true;
+      }
     }
+    if (Object.keys(updates).length === 0) {
+      return { leadId: existing.id, collection: existing.collection, created: false };
+    }
+    updates.podiumSyncedAt = ts;
     patchDoc(existing.collection, existing.id, updates);
     return { leadId: existing.id, collection: existing.collection, created: false };
   }
@@ -1450,6 +1494,7 @@ export function upsertLeadFromPodium(input: {
     leadTag: 'no_estimate',
     source: 'Podium',
     podiumContactUid: clampStr(input.contactUid, 80),
+    podiumRecencyMs,
     podiumSyncedAt: ts,
     createdAt: ts,
     updatedAt: ts,
@@ -1736,6 +1781,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       email: mapped.email,
       address: mapped.address,
       note: 'Synced from Podium contacts.',
+      podiumRecencyMs: mergePodiumRecencyMs(candidate.recencyMs, podiumIdTimestampMs(mapped.uid)),
     });
     if (result.created) leadsCreated += 1;
     else leadsUpdated += 1;
@@ -1770,6 +1816,11 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     }
     const lastItem = asRecord(conversation.lastItem || conversation.lastMessage);
     const body = firstString(lastItem.body, conversation.lastItemBody, conversation.snippet);
+    let conversationRecencyMs = mergePodiumRecencyMs(
+      podiumRecordRecencyMs(conversation),
+      podiumRecordRecencyMs(lastItem),
+      podiumIdTimestampMs(contact.uid)
+    );
     const result = upsertLeadFromPodium({
       contactUid: contact.uid,
       name: contact.name,
@@ -1779,6 +1830,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       note: body
         ? `Synced Podium conversation: ${body}`
         : `Synced Podium conversation ${contact.conversationUid}.`,
+      podiumRecencyMs: conversationRecencyMs,
     });
     if (result.created) leadsCreated += 1;
     else leadsUpdated += 1;
@@ -1795,6 +1847,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       for (const message of messages.slice(0, 5)) {
         const messageBody = firstString(message.body);
         if (!messageBody) continue;
+        conversationRecencyMs = mergePodiumRecencyMs(conversationRecencyMs, podiumRecordRecencyMs(message));
         upsertLeadFromPodium({
           contactUid: contact.uid,
           name: contact.name,
@@ -1802,6 +1855,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
           email: contact.email,
           address: contact.address,
           note: `Podium message: ${messageBody}`,
+          podiumRecencyMs: conversationRecencyMs,
         });
       }
     } catch (err) {
