@@ -8,6 +8,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import {
   requestWorkspaceRefresh,
   sendEstimateViaPodium,
   syncPodiumNow,
+  unsellEstimate,
   updateEstimate,
   type PodiumContactCheckResult,
 } from '../dataClient';
@@ -86,6 +88,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
 }) => {
   const [draft, setDraft] = useState<HvacEstimate>(estimate);
   const [saving, setSaving] = useState(false);
+  const [unselling, setUnselling] = useState(false);
   const [customerQuery, setCustomerQuery] = useState(estimate.customerName);
   const [customerHits, setCustomerHits] = useState<CustomerSearchHit[]>([]);
   const [customerOpen, setCustomerOpen] = useState(false);
@@ -288,6 +291,34 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     return persistEstimate(next);
   };
 
+  const canUnsell = draft.status === 'Accepted' || Boolean(draft.acceptedTier || draft.acceptedAt || draft.acceptedNote);
+
+  const unsell = async () => {
+    if (!canUnsell) return;
+    if (
+      !window.confirm(
+        `Unsell ${draft.estimateNumber}? This clears the customer signature and accepted option so they can sign again.`
+      )
+    ) {
+      return;
+    }
+    setUnselling(true);
+    try {
+      if (draft.status === 'Accepted') {
+        const savedDraft = await save();
+        if (!savedDraft) return;
+      }
+      const saved = await unsellEstimate(draft.id);
+      setDraft(saved);
+      onSaved(saved);
+      onToast(`Unsold ${saved.estimateNumber}. The customer can sign again from the same link.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not unsell estimate.');
+    } finally {
+      setUnselling(false);
+    }
+  };
+
   const applyCustomerProperties = (
     properties: Array<{ uid: string; name: string; address: string }> | undefined,
     fallbackAddress: string
@@ -430,9 +461,20 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <Send className="w-3.5 h-3.5" />
             Send via Podium
           </button>
+          {canUnsell ? (
+            <button
+              type="button"
+              disabled={saving || unselling}
+              onClick={() => void unsell()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer"
+            >
+              {unselling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              Unsell
+            </button>
+          ) : null}
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || unselling}
             onClick={() => void save()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
           >
@@ -623,6 +665,25 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             ))}
           </select>
         </div>
+        {canUnsell ? (
+          <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] text-blue-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              Accepted
+              {draft.acceptedTier ? ` ${draft.acceptedTier}` : ''}
+              {draft.acceptedNote ? ` · ${draft.acceptedNote}` : ''}
+              . Unsell to clear the signature and let the customer sign again.
+            </div>
+            <button
+              type="button"
+              disabled={saving || unselling}
+              onClick={() => void unsell()}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              {unselling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              Unsell
+            </button>
+          </div>
+        ) : null}
         {draft.podiumUrl ? (
           <a
             href={draft.podiumUrl}

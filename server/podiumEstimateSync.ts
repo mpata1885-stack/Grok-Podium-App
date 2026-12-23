@@ -15,7 +15,7 @@ import { isBlockedPodiumLocation } from './podiumLocationGuard.ts';
 import { clampStr, nowIso } from './sanitize.ts';
 import { getEstimate, listDocs, putEstimate, type EstimateRow } from './store.ts';
 
-export type EstimatePodiumSyncEvent = 'created' | 'saved' | 'sent_email' | 'sent_podium' | 'accepted';
+export type EstimatePodiumSyncEvent = 'created' | 'saved' | 'sent_email' | 'sent_podium' | 'accepted' | 'unsold';
 
 export interface EstimatePodiumSyncOptions {
   event: EstimatePodiumSyncEvent;
@@ -38,6 +38,13 @@ function phoneDigits(value: string): string {
 
 function hostedEstimateUrl(baseUrl: string, shareToken: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/estimate/${shareToken}`;
+}
+
+export function approvedEstimatePriceValue(estimate: HvacEstimate): string {
+  if (estimate.status !== 'Accepted' || !estimate.acceptedTier) return '';
+  const accepted = estimate.tiers.find((tier) => tier.key === estimate.acceptedTier);
+  if (!accepted) return '';
+  return tierTotal(accepted).toFixed(2);
 }
 
 function signerNameFromNote(note: string, fallback: string): string {
@@ -81,6 +88,15 @@ export function formatEstimateAcceptedNote(estimate: HvacEstimate, estimateUrl: 
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function formatEstimateUnsoldNote(estimate: HvacEstimate, estimateUrl: string): string {
+  return [
+    `Estimate ${estimate.estimateNumber} unsold.`,
+    'Status: Sent',
+    'The previous customer signature and accepted option were cleared.',
+    `View estimate: ${estimateUrl}`,
+  ].join('\n');
 }
 
 function matchLeadForEstimate(estimate: HvacEstimate): JsonRecord | null {
@@ -130,7 +146,7 @@ function persistSyncFields(estimate: HvacEstimate, updates: Partial<HvacEstimate
 }
 
 function shouldPostNote(event: EstimatePodiumSyncEvent): boolean {
-  return event === 'sent_email' || event === 'sent_podium' || event === 'accepted';
+  return event === 'sent_email' || event === 'sent_podium' || event === 'accepted' || event === 'unsold';
 }
 
 export async function syncEstimateToPodiumBestEffort(
@@ -232,6 +248,7 @@ async function syncEstimateToPodium(
     latestEstimateNumber: estimate.estimateNumber,
     estimateStatus: estimate.status,
     estimateLink: estimateUrl,
+    approvedEstimatePrice: approvedEstimatePriceValue(estimate),
   });
 
   const syncedAt = nowIso();
@@ -262,7 +279,9 @@ async function syncEstimateToPodium(
   const noteBody =
     options.event === 'accepted'
       ? formatEstimateAcceptedNote(next, estimateUrl)
-      : formatEstimateSentNote(next, options.event === 'sent_email' ? 'email' : 'podium', estimateUrl);
+      : options.event === 'unsold'
+        ? formatEstimateUnsoldNote(next, estimateUrl)
+        : formatEstimateSentNote(next, options.event === 'sent_email' ? 'email' : 'podium', estimateUrl);
   await createPodiumConversationNote(
     conversationUid,
     noteBody,

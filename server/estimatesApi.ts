@@ -524,8 +524,30 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
         : existing.expirationDate,
     recommendedTier,
     tiers: patch.tiers !== undefined ? sanitizeTiers(patch.tiers, recommendedTier) : existing.tiers,
+    acceptedTier: existing.acceptedTier,
+    acceptedAt: existing.acceptedAt,
+    acceptedNote: existing.acceptedNote,
   };
+  if (next.status !== 'Accepted') {
+    next.acceptedTier = '';
+    next.acceptedAt = '';
+    next.acceptedNote = '';
+  }
   return persistEstimate(next);
+}
+
+function estimateHasStoredAcceptance(estimate: HvacEstimate): boolean {
+  return Boolean(estimate.acceptedTier || estimate.acceptedAt || estimate.acceptedNote);
+}
+
+function unsellEstimateRecord(estimate: HvacEstimate): HvacEstimate {
+  return persistEstimate({
+    ...estimate,
+    status: 'Sent',
+    acceptedTier: '',
+    acceptedAt: '',
+    acceptedNote: '',
+  });
 }
 
 function publicEstimateView(estimate: HvacEstimate) {
@@ -1092,6 +1114,23 @@ export function registerEstimateRoutes(app: Express): void {
         actorName(req),
         Boolean(body.confirmPodiumContactMismatch)
       ),
+    });
+  });
+
+  app.post('/api/estimates/:id/unsell', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    if (estimate.status !== 'Accepted' && !estimateHasStoredAcceptance(estimate)) {
+      sendError(res, 400, 'Only an accepted estimate can be unsold.');
+      return;
+    }
+    const unsold = unsellEstimateRecord(estimate);
+    res.json({
+      estimate: await syncPersistedEstimate(unsold, 'unsold', req, actorName(req)),
     });
   });
 

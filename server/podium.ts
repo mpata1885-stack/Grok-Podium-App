@@ -2418,18 +2418,26 @@ export const PODIUM_ESTIMATE_ATTRIBUTE_LABELS = {
   latestEstimateNumber: 'Latest Estimate #',
   estimateStatus: 'Estimate Status',
   estimateLink: 'Estimate Link',
+  approvedEstimatePrice: 'Approved Estimate Price',
 } as const;
 
 export const PODIUM_ESTIMATE_LINK_MISSING_ERROR =
   'Podium custom field "Estimate Link" was not found or is not writable with this API connection. Create it in Podium as a Link field; DispatchFlow will not create a plain-text replacement.';
 
 export type PodiumEstimateAttributeKey = keyof typeof PODIUM_ESTIMATE_ATTRIBUTE_LABELS;
-type PodiumWritableEstimateAttributeKey = 'latestEstimateNumber' | 'estimateStatus';
+type PodiumWritableEstimateAttributeKey = 'latestEstimateNumber' | 'estimateStatus' | 'approvedEstimatePrice';
+
+const PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES: Record<PodiumWritableEstimateAttributeKey, string> = {
+  latestEstimateNumber: 'STRING',
+  estimateStatus: 'STRING',
+  approvedEstimatePrice: 'FLOAT',
+};
 
 export interface PodiumEstimateContactAttributes {
   latestEstimateNumber: string;
   estimateStatus: string;
   estimateLink: string;
+  approvedEstimatePrice: string;
 }
 
 interface PodiumContactAttributeDefinition {
@@ -2483,7 +2491,8 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
     cachedEstimateContactAttributes.locationUid === locationUid &&
     cachedEstimateContactAttributes.attributes.latestEstimateNumber &&
     cachedEstimateContactAttributes.attributes.estimateStatus &&
-    cachedEstimateContactAttributes.attributes.estimateLink
+    cachedEstimateContactAttributes.attributes.estimateLink &&
+    cachedEstimateContactAttributes.attributes.approvedEstimatePrice
   ) {
     return cachedEstimateContactAttributes.attributes;
   }
@@ -2496,8 +2505,14 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
       latestEstimateNumber: firstString(parsed.latestEstimateNumber),
       estimateStatus: firstString(parsed.estimateStatus),
       estimateLink: firstString(parsed.estimateLink),
+      approvedEstimatePrice: firstString(parsed.approvedEstimatePrice),
     };
-    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.estimateLink) {
+    if (
+      !attributes.latestEstimateNumber ||
+      !attributes.estimateStatus ||
+      !attributes.estimateLink ||
+      !attributes.approvedEstimatePrice
+    ) {
       return null;
     }
     cachedEstimateContactAttributes = { locationUid, attributes };
@@ -2595,11 +2610,14 @@ async function listAttributesFromContact(
   return fallback;
 }
 
-async function createPodiumContactAttribute(label: string): Promise<PodiumContactAttributeDefinition> {
+async function createPodiumContactAttribute(
+  label: string,
+  dataType = 'STRING'
+): Promise<PodiumContactAttributeDefinition> {
   const result = await podiumApi('/contact_attributes', {
     method: 'POST',
     body: JSON.stringify({
-      dataType: 'STRING',
+      dataType,
       label,
       ownerResourceType: 'PRODUCT',
       isEncrypted: false,
@@ -2660,8 +2678,13 @@ export async function ensurePodiumEstimateContactAttributes(
     latestEstimateNumber: '',
     estimateStatus: '',
     estimateLink: '',
+    approvedEstimatePrice: '',
   };
-  for (const key of ['latestEstimateNumber', 'estimateStatus'] as PodiumWritableEstimateAttributeKey[]) {
+  for (const key of [
+    'latestEstimateNumber',
+    'estimateStatus',
+    'approvedEstimatePrice',
+  ] as PodiumWritableEstimateAttributeKey[]) {
     const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
     const existing = findAttributeByLabel(listed, label);
     if (existing) {
@@ -2669,7 +2692,7 @@ export async function ensurePodiumEstimateContactAttributes(
       continue;
     }
     try {
-      const created = await createPodiumContactAttribute(label);
+      const created = await createPodiumContactAttribute(label, PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES[key]);
       attributes[key] = created.uid;
       listed = mergeContactAttributes(listed, [created]);
     } catch (err) {
@@ -2745,6 +2768,7 @@ export async function updatePodiumContactEstimateAttributes(input: {
   latestEstimateNumber: string;
   estimateStatus: string;
   estimateLink: string;
+  approvedEstimatePrice: string;
 }): Promise<void> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
@@ -2758,6 +2782,12 @@ export async function updatePodiumContactEstimateAttributes(input: {
   const writeAll = async (attributes: PodiumEstimateContactAttributes) => {
     await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
     await setPodiumContactAttributeValue(identifiers, attributes.estimateStatus, input.estimateStatus);
+    if (!attributes.approvedEstimatePrice) {
+      throw new Error(
+        'Podium custom field "Approved Estimate Price" was not found and could not be created with this API connection.'
+      );
+    }
+    await setPodiumContactAttributeValue(identifiers, attributes.approvedEstimatePrice, input.approvedEstimatePrice);
     if (!attributes.estimateLink) {
       throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
     }
