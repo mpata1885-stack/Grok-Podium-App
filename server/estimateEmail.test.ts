@@ -6,10 +6,9 @@ import {
   buildEstimateEmailText,
   emailOptionPreviewText,
   optionEmailPreviewSource,
-  startEmailPreviewAtSystemSummary,
 } from './estimateEmail.ts';
 
-const FUJITSU_WITH_PREAMBLE =
+const FUJITSU_DESCRIPTION =
   '🔥❄️ Fujitsu XLTH Dual-Zone Hyper-Heat Mini-Split Installation ❄️🔥 SYSTEM SUMMARY • Furnish and install a Fujitsu XLTH dual-zone Hyper-Heat mini-split system with indoor heads, outdoor condenser, line sets, condensate management, electrical disconnect, and startup.';
 
 const FALLBACK_DESCRIPTION =
@@ -50,6 +49,11 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     customerAddress: '12 Shore Rd, Chatham, MA',
     podiumContactUid: '',
     podiumUrl: '',
+    podiumConversationUid: '',
+    podiumEstimateSyncedAt: '',
+    podiumNotePostedAt: '',
+    podiumSyncStatus: '',
+    podiumSyncError: '',
     salesRep: 'Matt',
     notes: '',
     expirationDate: '2027-01-21',
@@ -69,37 +73,17 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
 }
 
 {
-  const started = startEmailPreviewAtSystemSummary(FUJITSU_WITH_PREAMBLE);
-  assert.equal(started.startsWith('SYSTEM SUMMARY'), true);
-  assert.equal(started.includes('Fujitsu XLTH Dual-Zone'), false);
-  assert.equal(started.includes('🔥'), false);
-  assert.equal(started.includes('❄️'), false);
-}
-
-{
-  const preview = emailOptionPreviewText(FUJITSU_WITH_PREAMBLE);
+  const preview = emailOptionPreviewText(FUJITSU_DESCRIPTION);
   assert.equal(preview.truncated, true);
-  assert.equal(preview.preview.startsWith('SYSTEM SUMMARY'), true);
+  assert.equal(preview.preview.startsWith('🔥❄️ Fujitsu XLTH Dual-Zone Hyper-Heat Mini-Split Installation'), true);
+  assert.equal(preview.preview.includes('SYSTEM SUMMARY'), true);
   assert.equal(preview.preview.endsWith('…'), true);
-  assert.equal(preview.preview.includes('Fujitsu XLTH Dual-Zone'), false);
   assert.ok(preview.preview.length <= EMAIL_DESCRIPTION_PREVIEW_CHARS + 1);
-  const withoutEllipsis = preview.preview.slice(0, -1);
-  assert.equal(/\s$/.test(withoutEllipsis), false);
-  assert.equal(FUJITSU_WITH_PREAMBLE.includes(withoutEllipsis.replace(/^SYSTEM SUMMARY /, 'SYSTEM SUMMARY ')), true);
-}
-
-{
-  const mixedCase = emailOptionPreviewText(
-    'Preamble copy. system summary • Compact dual-zone install with Hyper-Heat outdoor unit and two wall heads.'
-  );
-  assert.equal(mixedCase.preview.toLowerCase().startsWith('system summary'), true);
-  assert.equal(mixedCase.preview.toLowerCase().includes('preamble copy'), false);
 }
 
 {
   const fallback = emailOptionPreviewText(FALLBACK_DESCRIPTION);
   assert.equal(fallback.preview.startsWith('Quality equipment sized for the home'), true);
-  assert.equal(fallback.preview.includes('SYSTEM SUMMARY'), false);
 }
 
 {
@@ -107,23 +91,11 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     tier({
       key: 'better',
       title: 'Better',
-      summary: FUJITSU_WITH_PREAMBLE,
+      summary: FUJITSU_DESCRIPTION,
       lineItems: [line('li-1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 8200)],
     })
   );
-  assert.equal(source.startsWith('SYSTEM SUMMARY'), true);
-}
-
-{
-  const source = optionEmailPreviewSource(
-    tier({
-      key: 'good',
-      title: 'Good',
-      summary: FALLBACK_DESCRIPTION,
-      lineItems: [line('li-2', 'Standard heat pump', 'Includes startup and haul-away.', 6400)],
-    })
-  );
-  assert.equal(source, FALLBACK_DESCRIPTION);
+  assert.equal(source.startsWith('🔥❄️ Fujitsu XLTH'), true);
 }
 
 {
@@ -139,7 +111,7 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
       key: 'better',
       title: 'Better',
       subtitle: 'Recommended efficiency',
-      summary: FUJITSU_WITH_PREAMBLE,
+      summary: FUJITSU_DESCRIPTION,
       recommended: true,
       lineItems: [line('b1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 9800)],
     }),
@@ -147,7 +119,7 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
       key: 'best',
       title: 'Best',
       subtitle: 'Premium performance',
-      summary: FUJITSU_WITH_PREAMBLE,
+      summary: FUJITSU_DESCRIPTION,
       lineItems: [line('x1', 'Fujitsu XLTH dual-zone package', 'Premium install package', 12400)],
     }),
   ]);
@@ -165,15 +137,17 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     financingApplyUrl: 'https://apply.svcfin.com/embedded',
   });
 
-  const totalIndex = html.indexOf('Total Price');
-  const summaryIndex = html.indexOf('SYSTEM SUMMARY');
+  const titleIndex = html.indexOf('Better — Recommended efficiency');
+  const fujitsuIndex = html.indexOf('Fujitsu XLTH Dual-Zone Hyper-Heat Mini-Split Installation');
+  const bulletIndex = html.indexOf('Fujitsu XLTH outdoor unit');
+  const totalIndex = html.indexOf('Total Price', fujitsuIndex);
   const viewIndex = html.indexOf('View &amp; Approve Estimate');
   const financingIndex = html.indexOf('Apply for Financing');
-  assert.ok(totalIndex >= 0 && summaryIndex > totalIndex);
+  assert.ok(titleIndex >= 0 && fujitsuIndex > titleIndex);
+  assert.ok(bulletIndex > fujitsuIndex);
+  assert.ok(totalIndex > bulletIndex);
   assert.ok(viewIndex >= 0 && financingIndex > viewIndex);
   assert.equal(html.split('Apply for Financing').length - 1, 1);
-  assert.equal(html.includes('Fujitsu XLTH Dual-Zone Hyper-Heat Mini-Split Installation'), false);
-  assert.equal(html.includes('🔥'), false);
   assert.match(html, /Show more/);
   assert.match(html, /expand=better#option-better/);
   assert.match(html, /https:\/\/apply\.svcfin\.com\/embedded/);
@@ -181,9 +155,8 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
   const textViewIndex = text.indexOf('View & Approve Estimate:');
   const textFinancingIndex = text.indexOf('Apply for Financing:');
   assert.ok(textViewIndex >= 0 && textFinancingIndex > textViewIndex);
-  assert.equal(text.includes('SYSTEM SUMMARY'), true);
-  assert.equal(text.includes('🔥❄️ Fujitsu XLTH'), false);
+  assert.equal(text.includes('Fujitsu XLTH Dual-Zone Hyper-Heat Mini-Split Installation'), true);
   assert.equal(text.split('Apply for Financing:').length - 1, 1);
 }
 
-console.log('Estimate email SYSTEM SUMMARY preview tests passed.');
+console.log('Estimate email Fujitsu preview and financing layout tests passed.');

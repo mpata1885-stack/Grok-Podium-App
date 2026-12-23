@@ -810,7 +810,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <div className="px-4 py-3 border-b border-slate-200">
               <h3 className="text-sm font-bold text-blue-950">Send via Podium</h3>
               <p className="text-[11px] text-slate-500 mt-1">
-                Preview the message, then send it through the connected Podium location.
+                Text messages go through Podium. Email sends the formatted Good / Better / Best estimate through Microsoft 365.
               </p>
             </div>
             <div className="p-4 space-y-3 text-xs">
@@ -858,15 +858,22 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                     <div className="mt-0.5 text-[11px] text-slate-500">
                       {draft.customerEmail.trim() || 'No email on file'}
                     </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">Formatted estimate via Microsoft 365</div>
                   </button>
                 </div>
               </div>
-              <textarea
-                value={sendMessage}
-                onChange={(e) => setSendMessage(e.target.value)}
-                rows={5}
-                className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
-              />
+              {sendChannel === 'email' ? (
+                <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-950">
+                  Podium email can only deliver a plain-text message. This send uses Microsoft 365 so the customer receives the formatted Good / Better / Best estimate.
+                </div>
+              ) : (
+                <textarea
+                  value={sendMessage}
+                  onChange={(e) => setSendMessage(e.target.value)}
+                  rows={5}
+                  className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+                />
+              )}
               {sendError ? (
                 <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
                   <div>{sendError}</div>
@@ -915,7 +922,9 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                         onSaved(sent);
                         setSendOpen(false);
                         onToast(
-                          `Sent ${sent.estimateNumber} through Podium ${sendChannel === 'email' ? 'email' : 'SMS'}.`
+                          sendChannel === 'email'
+                            ? `Sent formatted ${sent.estimateNumber} estimate through Microsoft 365.`
+                            : `Sent ${sent.estimateNumber} through Podium SMS.`
                         );
                       })
                       .catch((err) => {
