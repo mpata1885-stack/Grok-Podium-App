@@ -2491,8 +2491,7 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
     cachedEstimateContactAttributes.locationUid === locationUid &&
     cachedEstimateContactAttributes.attributes.latestEstimateNumber &&
     cachedEstimateContactAttributes.attributes.estimateStatus &&
-    cachedEstimateContactAttributes.attributes.estimateLink &&
-    cachedEstimateContactAttributes.attributes.approvedEstimatePrice
+    cachedEstimateContactAttributes.attributes.estimateLink
   ) {
     return cachedEstimateContactAttributes.attributes;
   }
@@ -2507,12 +2506,7 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
       estimateLink: firstString(parsed.estimateLink),
       approvedEstimatePrice: firstString(parsed.approvedEstimatePrice),
     };
-    if (
-      !attributes.latestEstimateNumber ||
-      !attributes.estimateStatus ||
-      !attributes.estimateLink ||
-      !attributes.approvedEstimatePrice
-    ) {
+    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.estimateLink) {
       return null;
     }
     cachedEstimateContactAttributes = { locationUid, attributes };
@@ -2634,6 +2628,29 @@ async function createPodiumContactAttribute(
   return mapped;
 }
 
+async function resolveOrCreateWritableEstimateAttribute(
+  listed: PodiumContactAttributeDefinition[],
+  key: PodiumWritableEstimateAttributeKey
+): Promise<{ uid: string; listed: PodiumContactAttributeDefinition[] }> {
+  const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
+  const existing = findAttributeByLabel(listed, label);
+  if (existing) return { uid: existing.uid, listed };
+  try {
+    const created = await createPodiumContactAttribute(label, PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES[key]);
+    return { uid: created.uid, listed: mergeContactAttributes(listed, [created]) };
+  } catch (err) {
+    const refreshed = mergeContactAttributes(
+      await listPodiumContactAttributes(),
+      await listOrganizationPodiumContactAttributes()
+    );
+    const recovered = findAttributeByLabel(refreshed, label);
+    if (!recovered) {
+      throw err instanceof Error ? err : new Error(`Unable to create Podium contact attribute "${label}".`);
+    }
+    return { uid: recovered.uid, listed: mergeContactAttributes(listed, refreshed) };
+  }
+}
+
 async function resolveEstimateLinkAttribute(
   listed: PodiumContactAttributeDefinition[],
   identifiers: string[] = []
@@ -2665,7 +2682,25 @@ export async function ensurePodiumEstimateContactAttributes(
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   if (!options.forceRefresh) {
     const cached = readCachedEstimateAttributes(locationUid);
-    if (cached) return cached;
+    if (cached?.approvedEstimatePrice) return cached;
+    if (cached) {
+      try {
+        const listed = mergeContactAttributes(
+          await listPodiumContactAttributes(),
+          await listOrganizationPodiumContactAttributes()
+        );
+        const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
+        const next = { ...cached, approvedEstimatePrice: resolvedPrice.uid };
+        writeCachedEstimateAttributes(locationUid, next);
+        return next;
+      } catch (err) {
+        console.warn(
+          'Podium Approved Estimate Price field lookup skipped:',
+          err instanceof Error ? err.message : err
+        );
+        return cached;
+      }
+    }
   } else {
     clearPodiumEstimateAttributeCache();
   }
@@ -2680,33 +2715,20 @@ export async function ensurePodiumEstimateContactAttributes(
     estimateLink: '',
     approvedEstimatePrice: '',
   };
-  for (const key of [
-    'latestEstimateNumber',
-    'estimateStatus',
-    'approvedEstimatePrice',
-  ] as PodiumWritableEstimateAttributeKey[]) {
-    const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
-    const existing = findAttributeByLabel(listed, label);
-    if (existing) {
-      attributes[key] = existing.uid;
-      continue;
-    }
-    try {
-      const created = await createPodiumContactAttribute(label, PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES[key]);
-      attributes[key] = created.uid;
-      listed = mergeContactAttributes(listed, [created]);
-    } catch (err) {
-      const refreshed = mergeContactAttributes(
-        await listPodiumContactAttributes(),
-        await listOrganizationPodiumContactAttributes()
-      );
-      const recovered = findAttributeByLabel(refreshed, label);
-      if (!recovered) {
-        throw err instanceof Error ? err : new Error(`Unable to create Podium contact attribute "${label}".`);
-      }
-      attributes[key] = recovered.uid;
-      listed = mergeContactAttributes(listed, refreshed);
-    }
+  for (const key of ['latestEstimateNumber', 'estimateStatus'] as PodiumWritableEstimateAttributeKey[]) {
+    const resolved = await resolveOrCreateWritableEstimateAttribute(listed, key);
+    listed = resolved.listed;
+    attributes[key] = resolved.uid;
+  }
+  try {
+    const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
+    listed = resolvedPrice.listed;
+    attributes.approvedEstimatePrice = resolvedPrice.uid;
+  } catch (err) {
+    console.warn(
+      'Podium Approved Estimate Price field lookup skipped:',
+      err instanceof Error ? err.message : err
+    );
   }
 
   const estimateLink = await resolveEstimateLinkAttribute(listed, identifiers);
@@ -2760,6 +2782,42 @@ async function setPodiumContactAttributeValue(
   throw new Error(lastError);
 }
 
+async function clearPodiumContactAttributeValue(identifiers: string[], attributeUid: string): Promise<void> {
+  let lastError = 'Unable to clear the Podium contact attribute.';
+  for (const identifier of identifiers) {
+    const path = `/contacts/${encodeURIComponent(identifier)}/attributes/${encodeURIComponent(attributeUid)}`;
+    const removed = await podiumApi(path, { method: 'DELETE' });
+    if (removed.ok || removed.status === 202 || removed.status === 404) return;
+    lastError = podiumApiErrorMessage(removed, path);
+  }
+  throw new Error(lastError);
+}
+
+async function syncApprovedEstimatePriceBestEffort(
+  identifiers: string[],
+  attributeUid: string,
+  value: string
+): Promise<void> {
+  if (!attributeUid) {
+    console.warn('Podium Approved Estimate Price field was not available; other estimate fields were still written.');
+    return;
+  }
+  try {
+    if (value) {
+      // Podium write endpoints document FLOAT values as strings, e.g. "14500.00".
+      await setPodiumContactAttributeValue(identifiers, attributeUid, value);
+      return;
+    }
+    // Empty string is not a documented FLOAT value, so unsell removes the attribute from the contact.
+    await clearPodiumContactAttributeValue(identifiers, attributeUid);
+  } catch (err) {
+    console.warn(
+      'Podium Approved Estimate Price sync skipped:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
 export async function updatePodiumContactEstimateAttributes(input: {
   contactUid?: string;
   conversationUid?: string;
@@ -2782,12 +2840,6 @@ export async function updatePodiumContactEstimateAttributes(input: {
   const writeAll = async (attributes: PodiumEstimateContactAttributes) => {
     await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
     await setPodiumContactAttributeValue(identifiers, attributes.estimateStatus, input.estimateStatus);
-    if (!attributes.approvedEstimatePrice) {
-      throw new Error(
-        'Podium custom field "Approved Estimate Price" was not found and could not be created with this API connection.'
-      );
-    }
-    await setPodiumContactAttributeValue(identifiers, attributes.approvedEstimatePrice, input.approvedEstimatePrice);
     if (!attributes.estimateLink) {
       throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
     }
@@ -2797,6 +2849,11 @@ export async function updatePodiumContactEstimateAttributes(input: {
       const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
       throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
     }
+    await syncApprovedEstimatePriceBestEffort(
+      identifiers,
+      attributes.approvedEstimatePrice,
+      input.approvedEstimatePrice
+    );
   };
 
   try {

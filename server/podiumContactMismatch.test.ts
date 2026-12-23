@@ -263,7 +263,7 @@ try {
   const attributeWrites = calls.filter(
     (call) => call.url.includes('/attributes/') && (call.method === 'POST' || call.method === 'PATCH')
   );
-  assert.equal(attributeWrites.length >= 4, true);
+  assert.equal(attributeWrites.length >= 3, true);
   assert.equal(
     attributeWrites.every((call) => call.url.includes(`/v4/contacts/${MATT_PAT_UID}/attributes/`)),
     true
