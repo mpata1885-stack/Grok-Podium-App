@@ -128,13 +128,13 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     estimate,
     personalNote: 'Here are the options we discussed.',
     viewUrl,
-    financingApplyUrl: 'https://apply.svcfin.com/embedded',
+    financingApplyUrl: 'https://apply.svcfin.com/home/dealerAuthentication?id=900127596&key=1742219857',
   });
   const text = buildEstimateEmailText({
     estimate,
     personalNote: 'Here are the options we discussed.',
     viewUrl,
-    financingApplyUrl: 'https://apply.svcfin.com/embedded',
+    financingApplyUrl: 'https://apply.svcfin.com/home/dealerAuthentication?id=900127596&key=1742219857',
   });
 
   const titleIndex = html.indexOf('Better — Recommended efficiency');
@@ -150,7 +150,21 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
   assert.equal(html.split('Apply for Financing').length - 1, 1);
   assert.match(html, /Show more/);
   assert.match(html, /expand=better#option-better/);
-  assert.match(html, /https:\/\/apply\.svcfin\.com\/embedded/);
+  assert.match(
+    html,
+    /https:\/\/apply\.svcfin\.com\/home\/dealerAuthentication\?id=900127596&amp;key=1742219857/
+  );
+  assert.equal(html.includes('https://apply.svcfin.com/embedded'), false);
+  assert.equal(html.includes('>Reliable comfort</li>'), false);
+  assert.equal(html.includes('>Recommended efficiency</li>'), false);
+  assert.equal(html.includes('>Premium performance</li>'), false);
+  assert.match(html, /Standard heat pump/);
+  assert.match(html, /Fujitsu XLTH outdoor unit/);
+  assert.match(html, /Fujitsu XLTH dual-zone package/);
+  assert.match(
+    text,
+    /https:\/\/apply\.svcfin\.com\/home\/dealerAuthentication\?id=900127596&key=1742219857/
+  );
 
   const textViewIndex = text.indexOf('View & Approve Estimate:');
   const textFinancingIndex = text.indexOf('Apply for Financing:');

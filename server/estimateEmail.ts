@@ -85,11 +85,13 @@ export function optionEmailPreviewSource(tier: EstimateTier): string {
 
 function optionHighlights(tier: EstimateTier): string[] {
   const highlights: string[] = [];
-  if (tier.subtitle.trim()) highlights.push(tier.subtitle.trim());
+  const subtitle = tier.subtitle.trim().toLowerCase();
   for (const item of tier.lineItems) {
     if (!isLineIncluded(item) || item.kind === 'discount') continue;
     const name = item.name.trim();
-    if (name && !highlights.includes(name)) highlights.push(name);
+    if (!name || highlights.includes(name)) continue;
+    if (subtitle && name.toLowerCase() === subtitle) continue;
+    highlights.push(name);
     if (highlights.length >= 4) break;
   }
   return highlights.slice(0, 4);
