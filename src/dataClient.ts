@@ -75,6 +75,7 @@ export interface PodiumStatus {
   statusLabel: 'Not configured' | 'Ready to connect' | 'Connected';
   locationUid: string;
   locationName?: string;
+  blockedLocation?: boolean;
   webhookStatus: string;
   webhookUid: string | null;
   webhookError: string | null;
@@ -213,6 +214,7 @@ export interface PodiumLocationOption {
 export async function fetchPodiumLocations(): Promise<{
   currentLocationUid: string;
   currentLocationName: string;
+  blockedCurrentLocation?: boolean;
   locations: PodiumLocationOption[];
 }> {
   return api('/api/podium/locations');

@@ -14,6 +14,15 @@ import {
 } from '../src/utils/phone.ts';
 import { podiumContactUrl } from '../src/utils/podium.ts';
 import {
+  BLOCKED_PODIUM_LOCATION_REJECT_ERROR,
+  BLOCKED_PODIUM_OAUTH_ERROR,
+  BLOCKED_PODIUM_RECONNECT_ERROR,
+  PREFERRED_PODIUM_LOCATION_UID,
+  filterAllowedPodiumLocations,
+  isBlockedPodiumLocation,
+  selectPreferredPodiumLocation,
+} from './podiumLocationGuard.ts';
+import {
   PODIUM_CONTACT_LIST_FALLBACK_PATH,
   PODIUM_CONTACT_LIST_PATH,
   PODIUM_CONTACT_SYNC_LIMIT,
@@ -53,7 +62,14 @@ import {
   type PricebookItemRow,
 } from './store.ts';
 
-export const DEFAULT_PODIUM_LOCATION_UID = '01a0f376-61e5-7646-b631-fd52943ff46e';
+export const DEFAULT_PODIUM_LOCATION_UID = PREFERRED_PODIUM_LOCATION_UID;
+export {
+  BLOCKED_PODIUM_LOCATION_REJECT_ERROR,
+  BLOCKED_PODIUM_OAUTH_ERROR,
+  BLOCKED_PODIUM_RECONNECT_ERROR,
+  isBlockedPodiumLocation,
+  selectPreferredPodiumLocation,
+} from './podiumLocationGuard.ts';
 export const PODIUM_OAUTH_SCOPES = [
   'read_contacts',
   'write_contacts',
@@ -402,6 +418,62 @@ function locationFromUnknown(value: unknown): PodiumLocation | null {
   };
 }
 
+function allowedLocationPool(locations: PodiumLocation[]): PodiumLocation[] {
+  const allowed = filterAllowedPodiumLocations(locations);
+  const active = allowed.filter((location) => !location.archived);
+  return active.length > 0 ? active : allowed;
+}
+
+function locationNameForUid(uid: string, locations = cachedLocations?.locations || []): string {
+  return locations.find((location) => location.uid === uid)?.name || '';
+}
+
+export function isCurrentPodiumLocationBlocked(): boolean {
+  const stored = String(getPodiumConnection()?.locationUid || '').trim();
+  if (!stored) return false;
+  return isBlockedPodiumLocation({
+    uid: stored,
+    name: locationNameForUid(stored),
+  });
+}
+
+function assertPodiumLocationAllowed(locationUid: string, locationName = ''): void {
+  if (isBlockedPodiumLocation({ uid: locationUid, name: locationName }) || isCurrentPodiumLocationBlocked()) {
+    throw new Error(BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
+}
+
+async function fetchPodiumLocationsWithAccessToken(accessToken: string): Promise<PodiumLocation[]> {
+  const items: JsonRecord[] = [];
+  let cursor = '';
+  const seenCursors = new Set<string>();
+  for (let page = 0; page < 10; page += 1) {
+    const path = cursor
+      ? `/locations?limit=100&cursor=${encodeURIComponent(cursor)}`
+      : '/locations?limit=100';
+    const result = await podiumFetchJson(`${PODIUM_API_BASE}${path}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!result.ok) {
+      throw new Error(podiumApiErrorMessage(result, '/locations'));
+    }
+    const pageItems = extractDataArray(result.json);
+    items.push(...pageItems);
+    const next = nextCursor(result.json);
+    if (!next || pageItems.length === 0) break;
+    if (seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  }
+  const locations = items.map(locationFromUnknown).filter((item): item is PodiumLocation => Boolean(item));
+  cachedLocations = { fetchedAt: Date.now(), locations };
+  return locations;
+}
+
 async function fetchPodiumLocations(forceRefresh = false): Promise<PodiumLocation[]> {
   if (!forceRefresh && cachedLocations && Date.now() - cachedLocations.fetchedAt < LOCATION_CACHE_MS) {
     return cachedLocations.locations;
@@ -417,43 +489,81 @@ export async function resolvePodiumLocationUid(forceRefresh = false): Promise<st
   const stored = String(getPodiumConnection()?.locationUid || '').trim();
   try {
     const locations = await fetchPodiumLocations(forceRefresh);
-    const active = locations.filter((location) => !location.archived);
-    const pool = active.length > 0 ? active : locations;
+    const pool = allowedLocationPool(locations);
+    if (locations.length > 0 && pool.length === 0) {
+      throw new Error(BLOCKED_PODIUM_RECONNECT_ERROR);
+    }
     const valid = new Set(pool.map((location) => location.uid));
+    const storedAllowed =
+      stored && !isBlockedPodiumLocation({ uid: stored, name: locationNameForUid(stored, locations) })
+        ? stored
+        : '';
+    const explicitAllowed =
+      explicit && !isBlockedPodiumLocation({ uid: explicit, name: locationNameForUid(explicit, locations) })
+        ? explicit
+        : '';
+    const preferred = selectPreferredPodiumLocation(pool);
     const chosen =
-      (explicit && valid.has(explicit) ? explicit : '') ||
-      (stored && valid.has(stored) ? stored : '') ||
-      pool[0]?.uid ||
+      (explicitAllowed && valid.has(explicitAllowed) ? explicitAllowed : '') ||
+      (storedAllowed && valid.has(storedAllowed) ? storedAllowed : '') ||
+      preferred?.uid ||
       '';
     if (chosen) {
+      if (isBlockedPodiumLocation({ uid: chosen, name: locationNameForUid(chosen, locations) })) {
+        throw new Error(BLOCKED_PODIUM_RECONNECT_ERROR);
+      }
       if (chosen !== stored) savePodiumConnection({ locationUid: chosen });
       return chosen;
     }
   } catch (err) {
+    if (err instanceof Error && err.message === BLOCKED_PODIUM_RECONNECT_ERROR) {
+      throw err;
+    }
     console.warn(
       'Podium location discovery failed:',
       err instanceof Error ? err.message : err
     );
   }
+  if (isBlockedPodiumLocation(stored) || isBlockedPodiumLocation(explicit) || isCurrentPodiumLocationBlocked()) {
+    throw new Error(BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
   if (stored && stored !== DEFAULT_PODIUM_LOCATION_UID) return stored;
   if (explicit && explicit !== DEFAULT_PODIUM_LOCATION_UID) return explicit;
-  return stored || explicit || DEFAULT_PODIUM_LOCATION_UID;
+  const fallback = stored || explicit || DEFAULT_PODIUM_LOCATION_UID;
+  if (isBlockedPodiumLocation(fallback)) {
+    throw new Error(BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
+  return fallback;
 }
 
 export async function listPodiumLocations(forceRefresh = false): Promise<{
   currentLocationUid: string;
   currentLocationName: string;
+  blockedCurrentLocation: boolean;
   locations: PodiumLocation[];
 }> {
   const locations = isPodiumConnected() ? await fetchPodiumLocations(forceRefresh) : [];
-  const currentLocationUid = isPodiumConnected()
-    ? await resolvePodiumLocationUid(forceRefresh)
-    : getPodiumLocationUid();
+  const storedUid = String(getPodiumConnection()?.locationUid || '').trim();
+  const storedName = locationNameForUid(storedUid, locations);
+  const blockedCurrentLocation = isBlockedPodiumLocation({ uid: storedUid, name: storedName });
+  let currentLocationUid = storedUid || getPodiumLocationUid();
+  if (isPodiumConnected()) {
+    try {
+      currentLocationUid = await resolvePodiumLocationUid(forceRefresh);
+    } catch (err) {
+      if (!(err instanceof Error) || err.message !== BLOCKED_PODIUM_RECONNECT_ERROR) {
+        throw err;
+      }
+    }
+  }
   const current = locations.find((location) => location.uid === currentLocationUid);
   return {
     currentLocationUid,
-    currentLocationName: current?.name || '',
-    locations,
+    currentLocationName: current?.name || storedName,
+    blockedCurrentLocation:
+      blockedCurrentLocation ||
+      isBlockedPodiumLocation({ uid: currentLocationUid, name: current?.name || storedName }),
+    locations: filterAllowedPodiumLocations(locations),
   };
 }
 
@@ -472,6 +582,9 @@ export async function switchPodiumLocation(
   if (!uid) {
     throw new Error('locationUid is required.');
   }
+  if (isBlockedPodiumLocation(uid)) {
+    throw new Error(BLOCKED_PODIUM_LOCATION_REJECT_ERROR);
+  }
   if (!isPodiumConnected()) {
     throw new Error('Connect Podium before switching locations.');
   }
@@ -481,6 +594,9 @@ export async function switchPodiumLocation(
     locations.find((location) => location.uid === uid);
   if (!match) {
     throw new Error('That Podium location is not available on this account.');
+  }
+  if (isBlockedPodiumLocation(match)) {
+    throw new Error(BLOCKED_PODIUM_LOCATION_REJECT_ERROR);
   }
   savePodiumConnection({ locationUid: uid });
   const webhook = await registerPodiumWebhook(req);
@@ -512,6 +628,7 @@ export async function registerPodiumWebhook(req: Request): Promise<{
   error?: string;
 }> {
   const locationUid = await resolvePodiumLocationUid(true);
+  assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   const secret = getPodiumWebhookSecret();
   const eventTypes = webhookEventsForScopes(grantedScopesFromConnection());
   if (eventTypes.length === 0) {
@@ -1560,6 +1677,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   message: string;
 }> {
   const locationUid = await resolvePodiumLocationUid();
+  assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   let leadsCreated = 0;
   let leadsUpdated = 0;
   podiumSyncProgress.syncContactsProcessed = 0;
@@ -1824,6 +1942,7 @@ export async function syncPodiumProducts(): Promise<{
   }
 
   const locationUid = await resolvePodiumLocationUid(true);
+  assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   let products: JsonRecord[] = [];
   try {
     try {
@@ -1882,6 +2001,13 @@ export async function sendPodiumEstimateMessage(input: {
   locationUid: string;
   channel?: PodiumSendChannel;
 }): Promise<{ uid: string; channel: PodiumSendChannel; identifier: string }> {
+  if (isBlockedPodiumLocation(input.locationUid) || isCurrentPodiumLocationBlocked()) {
+    throw new PodiumSendError(BLOCKED_PODIUM_RECONNECT_ERROR, {
+      status: 400,
+      channel: resolvePodiumSendChannel(input.channel, input.phone, input.email),
+      identifier: input.phone || input.email,
+    });
+  }
   const phone = sanitizePhoneDisplay(input.phone);
   const email = input.email.trim();
   const sendChannel = resolvePodiumSendChannel(input.channel, phone, email);
@@ -1988,7 +2114,8 @@ export function buildPodiumStatus(req: Request) {
     connected,
     statusLabel,
     locationUid: getPodiumLocationUid(),
-    locationName: cachedLocations?.locations.find((location) => location.uid === getPodiumLocationUid())?.name || '',
+    locationName: locationNameForUid(getPodiumLocationUid()),
+    blockedLocation: isCurrentPodiumLocationBlocked(),
     webhookStatus,
     webhookUid: connection?.webhookUid || null,
     webhookError: connection?.webhookError || null,
@@ -2110,25 +2237,55 @@ export function registerPodiumRoutes(app: Express): void {
         res.redirect(appRedirect(req, { podium: 'error', reason: 'token_exchange_failed' }));
         return;
       }
+      let discoveredLocations: PodiumLocation[] = [];
+      try {
+        discoveredLocations = await fetchPodiumLocationsWithAccessToken(accessToken);
+      } catch (err) {
+        console.warn(
+          'Podium location discovery after OAuth failed:',
+          err instanceof Error ? err.message : err
+        );
+        res.redirect(
+          appRedirect(req, {
+            podium: 'error',
+            reason: (err instanceof Error ? err.message : 'location_discovery_failed').slice(0, 240),
+          })
+        );
+        return;
+      }
+      const selectedLocation = selectPreferredPodiumLocation(discoveredLocations);
+      if (!selectedLocation) {
+        const stored = getPodiumConnection();
+        if (
+          stored &&
+          isBlockedPodiumLocation({
+            uid: stored.locationUid,
+            name: locationNameForUid(stored.locationUid, discoveredLocations),
+          })
+        ) {
+          clearPodiumConnection();
+        } else if (stored?.locationUid && isBlockedPodiumLocation(stored.locationUid)) {
+          savePodiumConnection({ locationUid: '' });
+        }
+        res.redirect(
+          appRedirect(req, {
+            podium: 'error',
+            reason: BLOCKED_PODIUM_OAUTH_ERROR,
+          })
+        );
+        return;
+      }
       savePodiumConnection({
         accessToken,
         refreshToken,
         expiresAt: tokenExpiryMs(tokenPayload, accessToken),
-        locationUid: getPodiumLocationUid(),
+        locationUid: selectedLocation.uid,
         connectedAt: Date.now(),
         scopes: firstString(tokenPayload.scope) || PODIUM_OAUTH_SCOPES.join(' '),
         tokenType: firstString(tokenPayload.token_type) || 'Bearer',
         webhookStatus: 'pending',
         webhookError: '',
       });
-      try {
-        await resolvePodiumLocationUid(true);
-      } catch (err) {
-        console.warn(
-          'Podium location discovery after OAuth failed:',
-          err instanceof Error ? err.message : err
-        );
-      }
       try {
         await registerPodiumWebhook(req);
       } catch (err) {
@@ -2151,7 +2308,7 @@ export function registerPodiumRoutes(app: Express): void {
       res.redirect(
         appRedirect(req, {
           podium: 'error',
-          reason: (err instanceof Error ? err.message : 'oauth_failed').slice(0, 180),
+          reason: (err instanceof Error ? err.message : 'oauth_failed').slice(0, 240),
         })
       );
     }
@@ -2186,11 +2343,17 @@ export function registerPodiumRoutes(app: Express): void {
         return;
       }
       const locationUid = firstString(asRecord(req.body).locationUid);
+      if (isBlockedPodiumLocation(locationUid)) {
+        sendError(res, 400, BLOCKED_PODIUM_LOCATION_REJECT_ERROR);
+        return;
+      }
       const result = await switchPodiumLocation(req, locationUid);
       res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to switch Podium location.';
-      const status = /required|not available|Connect Podium/i.test(message) ? 400 : 502;
+      const status = /required|not available|Connect Podium|blocked Test Location A/i.test(message)
+        ? 400
+        : 502;
       sendError(res, status, message);
     }
   });
@@ -2340,6 +2503,32 @@ export function registerPodiumRoutes(app: Express): void {
       const inserted = insertPodiumWebhookEvent({ id: eventId, eventType, payload });
       if (!inserted.inserted) {
         res.json({ ok: true, duplicate: true, eventId });
+        return;
+      }
+      const eventLocationUid = firstString(
+        payload.locationUid,
+        asRecord(payload.data).locationUid,
+        asRecord(payload.metadata).locationUid
+      );
+      if (
+        isCurrentPodiumLocationBlocked() ||
+        isBlockedPodiumLocation(eventLocationUid) ||
+        isBlockedPodiumLocation({
+          uid: eventLocationUid,
+          name: firstString(payload.locationName, asRecord(payload.data).locationName),
+        })
+      ) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        console.warn(`Skipping Podium webhook event ${eventId} because the connection is on blocked Test Location A.`);
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
         return;
       }
       const extracted = extractLeadFromEvent(eventType, payload);
