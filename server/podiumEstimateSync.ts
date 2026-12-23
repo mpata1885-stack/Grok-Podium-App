@@ -203,7 +203,12 @@ async function syncEstimateToPodium(
     });
   }
 
-  const snapshot = await fetchPodiumContactSnapshot({ contactUid });
+  const snapshot = await fetchPodiumContactSnapshot({
+    contactUid,
+    conversationUid: conversationUidHint,
+    phone: estimate.customerPhone,
+    email: estimate.customerEmail,
+  });
   if (!snapshot?.uid) {
     return persistSyncFields(estimate, {
       podiumContactUid: contactUid,

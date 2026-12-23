@@ -384,8 +384,18 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                     }
                   }
                   return updateEstimate(estimate.id, {
-                    ...estimate,
                     customerEmail: to.trim() || estimate.customerEmail,
+                    customerName: estimate.customerName,
+                    customerPhone: estimate.customerPhone,
+                    customerAddress: estimate.customerAddress,
+                    podiumContactUid: estimate.podiumContactUid,
+                    podiumUrl: estimate.podiumUrl,
+                    salesRep: estimate.salesRep,
+                    notes: estimate.notes,
+                    systemSummary: estimate.systemSummary,
+                    expirationDate: estimate.expirationDate,
+                    recommendedTier: estimate.recommendedTier,
+                    tiers: estimate.tiers,
                   });
                 })()
                   .then((saved) =>

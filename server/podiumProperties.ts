@@ -158,14 +158,58 @@ export function propertyContactUids(value: unknown): string[] {
   return Array.from(new Set(uids));
 }
 
+export function propertyAccountUid(value: unknown): string {
+  const record = asRecord(value);
+  return firstString(record.accountUid, record.account_uid, asRecord(record.account).uid);
+}
+
+export function accountContactUids(value: unknown): string[] {
+  const record = asRecord(value);
+  if (firstString(record.archivedAt, record.deletedAt, record.archived_at, record.deleted_at)) {
+    return [];
+  }
+  const locationUid = firstString(record.locationUid, record.location_uid, asRecord(record.location).uid);
+  if (locationUid && isBlockedPodiumLocation(locationUid)) return [];
+  const uids = asArray(record.contacts)
+    .map((item) => firstString(asRecord(item).contactUid, asRecord(item).uid, item))
+    .filter(Boolean);
+  const direct = firstString(record.contactUid, record.contact_uid);
+  if (direct) uids.push(direct);
+  return Array.from(new Set(uids));
+}
+
+export function accountUidFromUnknown(value: unknown): string {
+  const record = asRecord(value);
+  return firstString(record.uid, record.id, record.accountUid);
+}
+
+export function indexAccountsByUid(records: unknown[]): Map<string, string[]> {
+  const indexed = new Map<string, string[]>();
+  for (const record of records) {
+    const uid = accountUidFromUnknown(record);
+    if (!uid) continue;
+    const contacts = accountContactUids(record);
+    if (contacts.length === 0) continue;
+    indexed.set(uid, contacts);
+  }
+  return indexed;
+}
+
 export function indexPropertiesByContactUid(
-  records: unknown[]
+  records: unknown[],
+  accounts: unknown[] = []
 ): Map<string, PodiumContactProperty[]> {
   const indexed = new Map<string, PodiumContactProperty[]>();
+  const contactsByAccount = indexAccountsByUid(accounts);
   for (const record of records) {
     const property = propertyFromUnknown(record);
     if (!property) continue;
-    for (const contactUid of propertyContactUids(record)) {
+    const contactUids = new Set(propertyContactUids(record));
+    const accountUid = propertyAccountUid(record);
+    for (const contactUid of contactsByAccount.get(accountUid) || []) {
+      contactUids.add(contactUid);
+    }
+    for (const contactUid of contactUids) {
       const current = indexed.get(contactUid) || [];
       indexed.set(contactUid, mergeContactProperties(current, [property]));
     }

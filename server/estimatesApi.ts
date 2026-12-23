@@ -325,11 +325,12 @@ async function sendFormattedEstimateEmail(input: {
   if (!isMicrosoftConnected()) {
     throw new Error('Connect Microsoft 365 before emailing an estimate.');
   }
+  const prepared = await fillBlankEstimateAddress(reopenAcceptedEstimateForEmail(input.estimate));
   const origin = resolvePublicBaseUrl(input.req);
-  const viewUrl = `${origin}/estimate/${input.estimate.shareToken}`;
-  const subject = input.subject?.trim() || defaultEstimateEmailSubject(input.estimate.estimateNumber);
+  const viewUrl = `${origin}/estimate/${prepared.shareToken}`;
+  const subject = input.subject?.trim() || defaultEstimateEmailSubject(prepared.estimateNumber);
   const html = buildEstimateEmailHtml({
-    estimate: input.estimate,
+    estimate: prepared,
     personalNote: input.personalNote || '',
     viewUrl,
     financingApplyUrl: getFinancingApplyUrl(),
@@ -343,17 +344,17 @@ async function sendFormattedEstimateEmail(input: {
   const fromEmail = getMicrosoftTokens()?.userEmail || '';
   const sentAt = nowIso();
   const history = [
-    ...(input.estimate.emailHistory || []),
+    ...(prepared.emailHistory || []),
     { at: sentAt, to: input.to, cc: (input.ccList || []).join(', '), subject, from: fromEmail },
   ].slice(-25);
   const next = persistEstimate({
-    ...input.estimate,
-    customerEmail: input.estimate.customerEmail || input.to,
-    status: input.estimate.status === 'Draft' ? 'Sent' : input.estimate.status,
-    sentAt: input.estimate.sentAt || sentAt,
+    ...prepared,
+    customerEmail: prepared.customerEmail || input.to,
+    status: prepared.status === 'Draft' ? 'Sent' : prepared.status,
+    sentAt: prepared.sentAt || sentAt,
     emailedAt: sentAt,
     emailedTo: input.to,
-    emailSendCount: (input.estimate.emailSendCount || 0) + 1,
+    emailSendCount: (prepared.emailSendCount || 0) + 1,
     emailHistory: history,
   });
   return {
@@ -486,7 +487,10 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
       : existing.podiumContactUid;
   const next: HvacEstimate = {
     ...existing,
-    status: patch.status !== undefined ? clampStatus(patch.status) : existing.status,
+    status:
+      patch.status !== undefined
+        ? statusFromEstimatePatch(existing.status, clampStatus(patch.status))
+        : existing.status,
     customerName:
       patch.customerName !== undefined
         ? clampStr(asString(patch.customerName), VALIDATION_LIMITS.nameMax)
@@ -548,6 +552,46 @@ function unsellEstimateRecord(estimate: HvacEstimate): HvacEstimate {
     acceptedAt: '',
     acceptedNote: '',
   });
+}
+
+function reopenAcceptedEstimateForEmail(estimate: HvacEstimate): HvacEstimate {
+  if (estimate.status !== 'Accepted' && !estimateHasStoredAcceptance(estimate)) return estimate;
+  return unsellEstimateRecord(estimate);
+}
+
+function statusFromEstimatePatch(existing: EstimateStatus, requested: EstimateStatus): EstimateStatus {
+  if (requested === 'Accepted' && existing !== 'Accepted') return existing;
+  return requested;
+}
+
+function addressFromHydratedContact(hit: CustomerSearchHit | null): string {
+  if (!hit) return '';
+  const properties = (hit.properties || []).filter((property) => property.address.trim());
+  if (properties.length === 1) return properties[0]?.address || '';
+  if (properties.length > 1) return '';
+  return hit.customerAddress.trim();
+}
+
+async function fillBlankEstimateAddress(estimate: HvacEstimate): Promise<HvacEstimate> {
+  if (estimate.customerAddress.trim()) return estimate;
+  const contactUid = estimate.podiumContactUid.trim();
+  if (!contactUid) return estimate;
+  try {
+    const hydrated = await hydratePodiumContactByUid(contactUid, {
+      phone: estimate.customerPhone,
+      email: estimate.customerEmail,
+      conversationUid: estimate.podiumConversationUid,
+    });
+    const address = clampStr(addressFromHydratedContact(hydrated), VALIDATION_LIMITS.addressMax);
+    if (!address) return estimate;
+    return persistEstimate({
+      ...estimate,
+      customerAddress: address,
+    });
+  } catch (err) {
+    console.warn('Estimate address hydrate skipped:', err instanceof Error ? err.message : err);
+    return estimate;
+  }
 }
 
 function publicEstimateView(estimate: HvacEstimate) {
@@ -1089,13 +1133,13 @@ export function registerEstimateRoutes(app: Express): void {
     });
   });
 
-  app.get('/api/estimates/:id', (req, res) => {
+  app.get('/api/estimates/:id', async (req, res) => {
     const row = getEstimate(req.params.id);
     if (!row) {
       sendError(res, 404, 'Estimate not found.');
       return;
     }
-    res.json({ estimate: hydrateEstimate(row) });
+    res.json({ estimate: await fillBlankEstimateAddress(hydrateEstimate(row)) });
   });
 
   app.patch('/api/estimates/:id', async (req, res) => {
@@ -1217,13 +1261,14 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 400, 'Enter a valid CC email address, or leave CC blank.');
       return;
     }
-    const estimateForSend =
+    const estimateForSend = await fillBlankEstimateAddress(
       body.systemSummary !== undefined
         ? persistEstimate({
             ...estimate,
             systemSummary: clampStr(asString(body.systemSummary), 4000),
           })
-        : estimate;
+        : estimate
+    );
     try {
       const sent = await sendFormattedEstimateEmail({
         estimate: estimateForSend,
@@ -1345,13 +1390,13 @@ export function registerEstimateRoutes(app: Express): void {
   app.post('/api/estimates/:id/send', sendEstimateViaPodium);
   app.post('/api/estimates/:id/send-podium', sendEstimateViaPodium);
 
-  app.get('/api/public/estimates/:shareToken', (req, res) => {
+  app.get('/api/public/estimates/:shareToken', async (req, res) => {
     const row = getEstimateByShareToken(req.params.shareToken);
     if (!row) {
       sendError(res, 404, 'This estimate link is invalid or has expired.');
       return;
     }
-    res.json({ estimate: publicEstimateView(hydrateEstimate(row)) });
+    res.json({ estimate: publicEstimateView(await fillBlankEstimateAddress(hydrateEstimate(row))) });
   });
 
   app.post('/api/public/estimates/:shareToken/approve', async (req, res) => {
