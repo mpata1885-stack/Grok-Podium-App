@@ -27,7 +27,8 @@ const {
 } = await import('./store.ts');
 const { registerEstimateRoutes } = await import('./estimatesApi.ts');
 const { resetPodiumEstimateAttributeCache } = await import('./podium.ts');
-const { formatEstimateAcceptedNote, formatEstimateSentNote } = await import('./podiumEstimateSync.ts');
+const { approvedEstimatePriceValue, formatEstimateAcceptedNote, formatEstimateSentNote, formatEstimateUnsoldNote } =
+  await import('./podiumEstimateSync.ts');
 
 openStore();
 
@@ -37,6 +38,7 @@ const ATTR_NUMBER = 'attr-latest-estimate-number';
 const ATTR_STATUS = 'attr-estimate-status';
 const ATTR_OLD_LINK = 'attr-latest-estimate-link';
 const ATTR_ESTIMATE_LINK = 'attr-estimate-link';
+const ATTR_PRICE = 'attr-approved-estimate-price';
 
 interface RecordedCall {
   method: string;
@@ -204,6 +206,28 @@ function sampleTiers() {
   assert.match(accepted, /Accepted option: Best — \$14,500.00/);
   assert.match(accepted, /Signed by: Jane Doe/);
   assert.match(accepted, /Signed at: 2026-12-23T02:51:00.000Z/);
+  assert.equal(
+    approvedEstimatePriceValue({
+      ...estimate,
+      status: 'Accepted',
+      acceptedTier: 'best',
+    } as Parameters<typeof approvedEstimatePriceValue>[0]),
+    '14500.00'
+  );
+  assert.equal(
+    approvedEstimatePriceValue({
+      ...estimate,
+      status: 'Sent',
+      acceptedTier: 'best',
+    } as Parameters<typeof approvedEstimatePriceValue>[0]),
+    ''
+  );
+  const unsold = formatEstimateUnsoldNote(
+    { ...estimate, status: 'Sent' },
+    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+  );
+  assert.match(unsold, /Estimate EST-1002 unsold/);
+  assert.match(unsold, /Status: Sent/);
 }
 
 async function runScenario(options: {
@@ -214,6 +238,8 @@ async function runScenario(options: {
   organizationAttributes?: unknown[];
   failAttributes?: boolean;
   failEstimateLinkWrites?: boolean;
+  failApprovedPriceCreate?: boolean;
+  failApprovedPriceWrites?: boolean;
   existingAttributes?: boolean;
   omitEstimateLink?: boolean;
   staleCache?: boolean;
@@ -228,6 +254,7 @@ async function runScenario(options: {
         latestEstimateNumber: ATTR_NUMBER,
         estimateStatus: ATTR_STATUS,
         latestEstimateLink: ATTR_OLD_LINK,
+        approvedEstimatePrice: ATTR_PRICE,
       })
     );
   } else {
@@ -241,6 +268,7 @@ async function runScenario(options: {
     ? [
         { uid: ATTR_NUMBER, label: 'Latest Estimate #', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
         { uid: ATTR_STATUS, label: 'Estimate Status', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
+        { uid: ATTR_PRICE, label: 'Approved Estimate Price', dataType: 'FLOAT', ownerResource: { type: 'PRODUCT' } },
         { uid: ATTR_OLD_LINK, label: 'Latest Estimate Link', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
         ...(options.omitEstimateLink
           ? []
@@ -290,9 +318,18 @@ async function runScenario(options: {
       if (label === 'Estimate Link' || label === 'Latest Estimate Link') {
         return jsonResponse({ message: `Refusing to create "${label}"` }, 500);
       }
-      const uid = label === 'Latest Estimate #' ? ATTR_NUMBER : ATTR_STATUS;
-      attributes.push({ uid, label, dataType: 'STRING', ownerResource: { type: 'PRODUCT' } });
-      return jsonResponse({ data: { uid, label, dataType: 'STRING' } });
+      if (options.failApprovedPriceCreate && label === 'Approved Estimate Price') {
+        return jsonResponse({ message: 'Unable to create FLOAT attribute' }, 500);
+      }
+      const uid =
+        label === 'Latest Estimate #'
+          ? ATTR_NUMBER
+          : label === 'Approved Estimate Price'
+            ? ATTR_PRICE
+            : ATTR_STATUS;
+      const dataType = String(body.dataType || 'STRING');
+      attributes.push({ uid, label, dataType, ownerResource: { type: 'PRODUCT' } });
+      return jsonResponse({ data: { uid, label, dataType } });
     }
     if (url.includes('/v4/contacts/') && url.includes('/attributes/')) {
       if (options.failAttributes) {
@@ -303,6 +340,12 @@ async function runScenario(options: {
       }
       if (options.failEstimateLinkWrites && url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)) {
         return jsonResponse({ message: 'Estimate Link write failed' }, 500);
+      }
+      if (options.failApprovedPriceWrites && url.includes(`/attributes/${ATTR_PRICE}`)) {
+        return jsonResponse({ message: 'Approved Estimate Price write failed' }, 500);
+      }
+      if (method === 'DELETE') {
+        return jsonResponse({ data: { ok: true } }, 202);
       }
       return jsonResponse({ data: { ok: true } }, method === 'PATCH' ? 202 : 202);
     }
@@ -384,6 +427,20 @@ await runScenario({
       true
     );
     assert.equal(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.endsWith('/v4/contact_attributes') &&
+          call.body.label === 'Approved Estimate Price' &&
+          call.body.dataType === 'FLOAT'
+      ),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.method === 'DELETE' && call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      true
+    );
+    assert.equal(
       calls.some((call) => call.url.includes('/notes')),
       false
     );
@@ -409,7 +466,7 @@ await runScenario({
     assert.equal(savedBody.estimate.podiumSyncStatus, 'synced');
     assert.equal(
       calls.filter((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')).length,
-      2
+      3
     );
     assert.equal(
       calls.some(
@@ -495,6 +552,14 @@ await runScenario({
       .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
       .map((call) => String(call.body.value || ''));
     assert.equal(statusWrites.includes('Accepted'), true);
+    const priceWrites = calls.filter(
+      (call) =>
+        call.url.includes(`/attributes/${ATTR_PRICE}`) && (call.method === 'POST' || call.method === 'PATCH')
+    );
+    assert.equal(
+      priceWrites.some((call) => call.body.value === '14500.00' && typeof call.body.value === 'string'),
+      true
+    );
     const estimateLinkWrites = calls
       .filter((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`))
       .map((call) => String(call.body.value || ''));
@@ -508,6 +573,182 @@ await runScenario({
       calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
       false
     );
+
+    const unsold = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/unsell`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unsold.status, 200);
+    const unsoldBody = (await unsold.json()) as { estimate: Record<string, unknown> };
+    assert.equal(unsoldBody.estimate.status, 'Sent');
+    assert.equal(unsoldBody.estimate.acceptedTier, '');
+    assert.equal(unsoldBody.estimate.acceptedAt, '');
+    assert.equal(unsoldBody.estimate.acceptedNote, '');
+    const unsoldStored = getEstimate(createdBody.estimate.id);
+    assert.equal(unsoldStored?.status, 'Sent');
+    assert.equal(String(unsoldStored?.data.acceptedTier || ''), '');
+    assert.equal(String(unsoldStored?.data.acceptedNote || ''), '');
+    const unsoldNote = [...calls].reverse().find((call) => call.url.includes('/notes') && call.method === 'POST');
+    assert.match(String(unsoldNote?.body.body || ''), /unsold/);
+    assert.match(String(unsoldNote?.body.body || ''), /Status: Sent/);
+    const statusWritesAfterUnsell = calls
+      .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
+      .map((call) => String(call.body.value || ''));
+    assert.equal(statusWritesAfterUnsell.at(-1), 'Sent');
+    const lastPriceCallAfterUnsell = [...calls]
+      .reverse()
+      .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
+    assert.equal(lastPriceCallAfterUnsell?.method, 'DELETE');
+    assert.equal(
+      calls.some((call) => call.url.includes('/v4/messages') && call.method === 'POST'),
+      true
+    );
+    const messagesBeforeUnsell = calls.filter((call) => call.url.includes('/v4/messages') && call.method === 'POST').length;
+    const publicAfterUnsell = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}`);
+    assert.equal(publicAfterUnsell.status, 200);
+    const publicBody = (await publicAfterUnsell.json()) as { estimate: Record<string, unknown> };
+    assert.equal(publicBody.estimate.status, 'Sent');
+    assert.equal(publicBody.estimate.acceptedTier, '');
+    assert.equal(publicBody.estimate.acceptedNote, '');
+
+    const reapproved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier: 'better', note: 'Signed by: Jane Doe' }),
+    });
+    assert.equal(reapproved.status, 200);
+    const reapprovedStored = getEstimate(createdBody.estimate.id);
+    assert.equal(reapprovedStored?.status, 'Accepted');
+    assert.equal(String(reapprovedStored?.data.acceptedTier || ''), 'better');
+    assert.equal(String(reapprovedStored?.data.acceptedNote || ''), 'Signed by: Jane Doe');
+    const priceWritesAfterReaccept = calls.filter(
+      (call) =>
+        call.url.includes(`/attributes/${ATTR_PRICE}`) && (call.method === 'POST' || call.method === 'PATCH')
+    );
+    assert.equal(priceWritesAfterReaccept.at(-1)?.body.value, '11200.00');
+    assert.equal(
+      calls.filter((call) => call.url.includes('/v4/messages') && call.method === 'POST').length,
+      messagesBeforeUnsell
+    );
+
+    const dropdownCleared = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Sent' }),
+    });
+    assert.equal(dropdownCleared.status, 200);
+    const dropdownBody = (await dropdownCleared.json()) as { estimate: Record<string, unknown> };
+    assert.equal(dropdownBody.estimate.status, 'Sent');
+    assert.equal(dropdownBody.estimate.acceptedTier, '');
+    assert.equal(dropdownBody.estimate.acceptedNote, '');
+    const lastPriceCallAfterDropdown = [...calls]
+      .reverse()
+      .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
+    assert.equal(lastPriceCallAfterDropdown?.method, 'DELETE');
+  },
+});
+
+await runScenario({
+  existingAttributes: false,
+  failApprovedPriceCreate: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        customerEmail: 'jane@example.com',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  failApprovedPriceWrites: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        customerEmail: 'jane@example.com',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    const createdBody = (await created.json()) as { estimate: { id: string; shareToken: string } };
+    const approved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier: 'best', note: 'Signed by: Jane Doe' }),
+    });
+    assert.equal(approved.status, 200);
+    const stored = getEstimate(createdBody.estimate.id);
+    assert.equal(stored?.status, 'Accepted');
+    assert.equal(String(stored?.data.podiumSyncStatus || ''), 'synced');
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.url.includes(`/attributes/${ATTR_STATUS}`) && String(call.body.value || '') === 'Accepted'
+      ),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
+    const linkIndex = calls.findIndex((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`));
+    const priceIndex = calls.findIndex((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
+    assert.equal(linkIndex >= 0 && priceIndex > linkIndex, true);
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  handler: async (baseUrl) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+      }),
+    });
+    const createdBody = (await created.json()) as { estimate: { id: string } };
+    const unsold = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/unsell`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unsold.status, 400);
   },
 });
 
@@ -773,6 +1014,7 @@ await runScenario({
         data: [
           { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
           { uid: ATTR_STATUS, label: 'Estimate Status' },
+          { uid: ATTR_PRICE, label: 'Approved Estimate Price', dataType: 'FLOAT' },
           { uid: ATTR_OLD_LINK, label: 'Latest Estimate Link' },
           { uid: ATTR_ESTIMATE_LINK, label: 'Estimate Link', dataType: 'URL' },
         ],
@@ -832,6 +1074,7 @@ await runScenario({
         latestEstimateNumber: ATTR_NUMBER,
         estimateStatus: 'stale-estimate-status-uid',
         estimateLink: ATTR_ESTIMATE_LINK,
+        approvedEstimatePrice: ATTR_PRICE,
       })
     );
     resetPodiumEstimateAttributeCache();
@@ -904,6 +1147,7 @@ await runScenario({
         data: [
           { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
           { uid: ATTR_STATUS, label: 'Estimate Status' },
+          { uid: ATTR_PRICE, label: 'Approved Estimate Price', dataType: 'FLOAT' },
           { uid: ATTR_ESTIMATE_LINK, label: 'Estimate Link', dataType: 'URL' },
         ],
       });

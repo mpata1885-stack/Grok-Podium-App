@@ -641,6 +641,14 @@ export async function checkEstimatePodiumContact(input: {
   });
 }
 
+export async function unsellEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}/unsell`,
+    { method: 'POST', body: '{}' }
+  );
+  return result.estimate;
+}
+
 export async function duplicateEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {
   const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
     `/api/estimates/${encodeURIComponent(id)}/duplicate`,

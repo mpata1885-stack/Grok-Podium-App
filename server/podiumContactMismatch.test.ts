@@ -73,6 +73,7 @@ const MATT_PATALANO_UID = '01a27f1b-b154-7b38-bfb4-6d67ce1e43f9';
 const ATTR_NUMBER = 'attr-latest-estimate-number';
 const ATTR_STATUS = 'attr-estimate-status';
 const ATTR_LINK = 'attr-latest-estimate-link';
+const ATTR_PRICE = 'attr-approved-estimate-price';
 
 interface RecordedCall {
   method: string;
@@ -130,6 +131,7 @@ const calls: RecordedCall[] = [];
 const attributes = [
   { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
   { uid: ATTR_STATUS, label: 'Estimate Status' },
+  { uid: ATTR_PRICE, label: 'Approved Estimate Price', dataType: 'FLOAT' },
   { uid: ATTR_LINK, label: 'Estimate Link', dataType: 'URL' },
 ];
 

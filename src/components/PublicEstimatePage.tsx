@@ -190,7 +190,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                     key={tier.key}
                     tier={tier}
                     recommended={estimate.recommendedTier === tier.key}
-                    accepted={estimate.acceptedTier === tier.key}
+                    accepted={accepted && estimate.acceptedTier === tier.key}
                     locked={accepted || declined}
                     initiallyExpanded={optionMatchesExpand(tier, expandOptionId)}
                     onView={() => setViewTier(tier)}
