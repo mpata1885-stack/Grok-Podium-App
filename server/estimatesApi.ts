@@ -1161,6 +1161,18 @@ export function registerEstimateRoutes(app: Express): void {
     });
   });
 
+  app.post('/api/estimates/:id/sync-podium-profile', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    res.json({
+      estimate: await syncPersistedEstimate(estimate, 'resync', req, actorName(req)),
+    });
+  });
+
   app.post('/api/estimates/:id/unsell', async (req, res) => {
     const row = getEstimate(req.params.id);
     if (!row) {

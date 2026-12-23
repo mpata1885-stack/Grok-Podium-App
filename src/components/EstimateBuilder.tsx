@@ -22,6 +22,7 @@ import {
   PodiumEstimateSendError,
   requestWorkspaceRefresh,
   sendEstimateViaPodium,
+  syncEstimatePodiumProfile,
   syncPodiumNow,
   unsellEstimate,
   updateEstimate,
@@ -89,6 +90,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [draft, setDraft] = useState<HvacEstimate>(estimate);
   const [saving, setSaving] = useState(false);
   const [unselling, setUnselling] = useState(false);
+  const [syncingPodiumProfile, setSyncingPodiumProfile] = useState(false);
   const [customerQuery, setCustomerQuery] = useState(estimate.customerName);
   const [customerHits, setCustomerHits] = useState<CustomerSearchHit[]>([]);
   const [customerOpen, setCustomerOpen] = useState(false);
@@ -293,6 +295,28 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
 
   const canUnsell = draft.status === 'Accepted' || Boolean(draft.acceptedTier || draft.acceptedAt || draft.acceptedNote);
 
+  const syncPodiumProfile = async () => {
+    if (!draft.podiumContactUid) {
+      onToast('Link a Podium contact before syncing this estimate.');
+      return;
+    }
+    setSyncingPodiumProfile(true);
+    try {
+      const saved = await syncEstimatePodiumProfile(draft.id);
+      setDraft(saved);
+      onSaved(saved);
+      if (saved.podiumSyncStatus === 'error' || saved.podiumSyncStatus === 'skipped') {
+        onToast(saved.podiumSyncError || 'Podium profile sync failed.');
+        return;
+      }
+      onToast(`Synced ${saved.estimateNumber} to the linked Podium contact.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not sync this estimate to Podium.');
+    } finally {
+      setSyncingPodiumProfile(false);
+    }
+  };
+
   const unsell = async () => {
     if (!canUnsell) return;
     if (
@@ -494,7 +518,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           {canUnsell ? (
             <button
               type="button"
-              disabled={saving || unselling}
+              disabled={saving || unselling || syncingPodiumProfile}
               onClick={() => void unsell()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer"
             >
@@ -502,9 +526,20 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               Unsell
             </button>
           ) : null}
+          {draft.podiumContactUid ? (
+            <button
+              type="button"
+              disabled={saving || unselling || syncingPodiumProfile}
+              onClick={() => void syncPodiumProfile()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer"
+            >
+              {syncingPodiumProfile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              Sync to Podium
+            </button>
+          ) : null}
           <button
             type="button"
-            disabled={saving || unselling}
+            disabled={saving || unselling || syncingPodiumProfile}
             onClick={() => void save()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
           >

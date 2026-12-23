@@ -1237,7 +1237,10 @@ await runScenario({
       if (url.includes(`/v4/contacts/${mattUid}`) && !url.includes('/attributes/')) {
         return jsonResponse({ message: 'contact uid is not a supported identifier' }, 404);
       }
-      if (url.includes('/v4/contacts/mnpatalano%40example.com') || url.includes('/v4/contacts/mnpatalano@example.com')) {
+      if (
+        !url.includes('/attributes/') &&
+        (url.includes('/v4/contacts/mnpatalano%40example.com') || url.includes('/v4/contacts/mnpatalano@example.com'))
+      ) {
         return jsonResponse({
           data: {
             uid: mattUid,
@@ -1355,5 +1358,192 @@ await runScenario({
     }
   },
 });
+
+{
+  resetPodiumEstimateAttributeCache();
+  setMeta('podium_estimate_contact_attributes', '');
+  connectPodium();
+  const originalFetch = globalThis.fetch;
+  const calls: RecordedCall[] = [];
+  const mattUid = '01a27f1b-b154-7b38-bfb4-6d67ce1e43f9';
+  const conversationUid = 'b9d0d8cd-3635-41f9-bcc5-1ca44c967b5c';
+  const otherUid = 'contact-other-phone';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('http://127.0.0.1')) return originalFetch(input, init);
+    const method = String(init?.method || 'GET').toUpperCase();
+    calls.push({ method, url, body: parseBody(init) });
+    if (url.includes('/v4/locations')) {
+      return jsonResponse({
+        data: [{ uid: PREFERRED_PODIUM_LOCATION_UID, name: 'Monomoy Mechanical', archived: false }],
+      });
+    }
+    if (url.includes('/v4/contact_attributes')) {
+      return jsonResponse({
+        data: [
+          { uid: ATTR_NUMBER, label: 'Latest Estimate #', dataType: 'STRING' },
+          { uid: ATTR_STATUS, label: 'Estimate Status', dataType: 'STRING' },
+          { uid: ATTR_PRICE, label: 'Approved Estimate Price', dataType: 'FLOAT' },
+          { uid: ATTR_ESTIMATE_LINK, label: 'Estimate Link', dataType: 'URL' },
+        ],
+      });
+    }
+    if (url.includes(`/v4/contacts/${mattUid}`)) {
+      return jsonResponse({ message: 'contact uid is not a supported identifier' }, 404);
+    }
+    if (url.includes('/v4/contacts/+17812610758') || url.includes('/v4/contacts/%2B17812610758')) {
+      return jsonResponse({
+        data: {
+          uid: otherUid,
+          name: 'Someone Else',
+          phoneNumbers: ['+17812610758'],
+          emails: ['other@example.com'],
+          conversations: [{ uid: 'conv-other' }],
+        },
+      });
+    }
+    if (
+      url.includes(`/v4/contacts/${conversationUid}`) ||
+      url.includes('/v4/contacts/mnpatalano%40gmail.com') ||
+      url.includes('/v4/contacts/mnpatalano@gmail.com') ||
+      url.includes('/v4/contacts/+16174202088') ||
+      url.includes('/v4/contacts/%2B16174202088')
+    ) {
+      if (url.includes('/attributes/')) {
+        return jsonResponse({ data: { ok: true } }, 202);
+      }
+      return jsonResponse({
+        data: {
+          uid: mattUid,
+          name: 'Matt Patalano',
+          phoneNumbers: ['+16174202088'],
+          emails: ['mnpatalano@gmail.com'],
+          conversations: [{ uid: conversationUid }],
+          attributes: [
+            { uid: ATTR_NUMBER, label: 'Latest Estimate #', value: 'EST-1002', dataType: 'STRING' },
+            { uid: ATTR_STATUS, label: 'Estimate Status', value: 'Sent', dataType: 'STRING' },
+            { uid: ATTR_ESTIMATE_LINK, label: 'Estimate Link', value: 'https://example.test/estimate', dataType: 'URL' },
+          ],
+        },
+      });
+    }
+    if (url.includes('/v4/contacts/') && url.includes('/attributes/')) {
+      return jsonResponse({ message: 'custom field definition not found' }, 404);
+    }
+    if (url.includes('/notes') && method === 'POST') {
+      return jsonResponse({ data: { uid: 'note-accepted' } });
+    }
+    if (url.includes('/v4/conversations') && method === 'GET') {
+      return jsonResponse({
+        data: [
+          {
+            uid: conversationUid,
+            contactUid: mattUid,
+            contact: { uid: mattUid, name: 'Matt Patalano' },
+            channel: { type: 'phone', identifier: '+16174202088' },
+          },
+        ],
+      });
+    }
+    if (url.includes('/v4/messages') && method === 'POST') {
+      return jsonResponse({ data: { uid: 'msg-should-not-send' } });
+    }
+    if (url.includes('graph.microsoft.com') && url.includes('/sendMail')) {
+      return jsonResponse({ message: 'email should not send' }, 500);
+    }
+    return jsonResponse({ message: `Unexpected ${method} ${url}` }, 500);
+  }) as typeof fetch;
+  try {
+    await withServer(async (baseUrl) => {
+      const created = await fetch(`${baseUrl}/api/estimates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Matt Patalano',
+          customerPhone: '6174202088',
+          customerEmail: 'mnpatalano@gmail.com',
+          podiumContactUid: mattUid,
+          podiumConversationUid: conversationUid,
+          recommendedTier: 'better',
+          tiers: sampleTiers(),
+        }),
+      });
+      assert.equal(created.status, 200);
+      const createdBody = (await created.json()) as {
+        estimate: { id: string; shareToken: string; podiumSyncStatus: string };
+      };
+      assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+      const approved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: 'better', note: 'Signed by: Matt Patalano' }),
+      });
+      assert.equal(approved.status, 200);
+      const accepted = getEstimate(createdBody.estimate.id);
+      assert.equal(accepted?.status, 'Accepted');
+      assert.equal(String(accepted?.data.acceptedTier || ''), 'better');
+      assert.equal(String(accepted?.data.podiumSyncStatus || ''), 'synced');
+      const statusWrites = calls
+        .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
+        .map((call) => String(call.body.value || ''));
+      assert.equal(statusWrites.includes('Accepted'), true);
+      assert.equal(
+        calls.some((call) => call.url.includes(`/v4/contacts/${mattUid}/attributes/`)),
+        false
+      );
+      assert.equal(
+        calls.some(
+          (call) =>
+            call.url.includes(`/v4/contacts/${conversationUid}/attributes/${ATTR_STATUS}`) &&
+            String(call.body.value || '') === 'Accepted'
+        ),
+        true
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes(`/contacts/${otherUid}/attributes/`)),
+        false
+      );
+      assert.equal(
+        calls.some(
+          (call) =>
+            call.url.includes('/v4/contacts/+17812610758/attributes/') ||
+            call.url.includes('/v4/contacts/%2B17812610758/attributes/')
+        ),
+        false
+      );
+
+      const acceptedAt = String(accepted?.data.acceptedAt || '');
+      const noteCountBefore = calls.filter((call) => call.url.includes('/notes') && call.method === 'POST').length;
+      const resynced = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/sync-podium-profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(resynced.status, 200);
+      const resyncedBody = (await resynced.json()) as { estimate: Record<string, unknown> };
+      assert.equal(resyncedBody.estimate.status, 'Accepted');
+      assert.equal(resyncedBody.estimate.acceptedTier, 'better');
+      assert.equal(resyncedBody.estimate.acceptedAt, acceptedAt);
+      assert.equal(resyncedBody.estimate.podiumSyncStatus, 'synced');
+      const storedAfterResync = getEstimate(createdBody.estimate.id);
+      assert.equal(storedAfterResync?.status, 'Accepted');
+      assert.equal(String(storedAfterResync?.data.acceptedTier || ''), 'better');
+      assert.equal(
+        calls.filter((call) => call.url.includes('/notes') && call.method === 'POST').length > noteCountBefore,
+        true
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes('/v4/messages') && call.method === 'POST'),
+        false
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes('graph.microsoft.com') && call.url.includes('/sendMail')),
+        false
+      );
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
 
 console.log('podiumEstimateSync tests passed');
