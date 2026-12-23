@@ -52,6 +52,7 @@ import {
   mergeCustomerSearchHits,
   podiumQueryLooksLikeIdentifier,
   PodiumSendError,
+  resolveAppBaseUrl,
   resolvePodiumLocationUid,
   sendPodiumEstimateMessage,
   syncPodiumProducts,
@@ -71,6 +72,10 @@ import {
   sendMicrosoftMail,
 } from './microsoft.ts';
 import { getFinancingApplyUrl } from './financing.ts';
+import {
+  syncEstimateToPodiumBestEffort,
+  type EstimatePodiumSyncEvent,
+} from './podiumEstimateSync.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -239,6 +244,11 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     customerAddress: clampStr(asString(data.customerAddress), VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(asString(data.podiumContactUid), 80),
     podiumUrl: clampStr(asString(data.podiumUrl) || DEFAULT_PODIUM_URL, VALIDATION_LIMITS.podiumUrlMax),
+    podiumConversationUid: clampStr(asString(data.podiumConversationUid), 80),
+    podiumEstimateSyncedAt: asString(data.podiumEstimateSyncedAt),
+    podiumNotePostedAt: asString(data.podiumNotePostedAt),
+    podiumSyncStatus: clampStr(asString(data.podiumSyncStatus), 40),
+    podiumSyncError: clampStr(asString(data.podiumSyncError), 300),
     salesRep: clampStr(asString(data.salesRep), 80),
     notes: clampStr(asString(data.notes), 4000),
     systemSummary: clampStr(
@@ -279,6 +289,26 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
   return estimate;
 }
 
+async function syncPersistedEstimate(
+  estimate: HvacEstimate,
+  event: EstimatePodiumSyncEvent,
+  req: Request,
+  senderName?: string
+): Promise<HvacEstimate> {
+  try {
+    const synced = await syncEstimateToPodiumBestEffort(estimate, {
+      event,
+      baseUrl: resolveAppBaseUrl(req),
+      senderName,
+    });
+    const row = getEstimate(synced.id);
+    return row ? hydrateEstimate(row) : synced;
+  } catch (err) {
+    console.warn('Podium estimate sync failed after save:', err instanceof Error ? err.message : err);
+    return estimate;
+  }
+}
+
 function persistEstimate(estimate: HvacEstimate): HvacEstimate {
   const next: HvacEstimate = {
     ...estimate,
@@ -288,6 +318,11 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     emailedTo: estimate.emailedTo || '',
     emailSendCount: Number(estimate.emailSendCount || 0) || 0,
     emailHistory: Array.isArray(estimate.emailHistory) ? estimate.emailHistory : [],
+    podiumConversationUid: estimate.podiumConversationUid || '',
+    podiumEstimateSyncedAt: estimate.podiumEstimateSyncedAt || '',
+    podiumNotePostedAt: estimate.podiumNotePostedAt || '',
+    podiumSyncStatus: estimate.podiumSyncStatus || '',
+    podiumSyncError: estimate.podiumSyncError || '',
     systemSummary: clampStr(asString(estimate.systemSummary), 4000),
     updatedAt: nowIso(),
   };
@@ -333,6 +368,11 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     customerAddress: clampStr(asString(input.customerAddress), VALIDATION_LIMITS.addressMax),
     podiumContactUid: contactUid,
     podiumUrl: clampStr(asString(input.podiumUrl) || podiumContactUrl(contactUid), VALIDATION_LIMITS.podiumUrlMax),
+    podiumConversationUid: clampStr(asString(input.podiumConversationUid), 80),
+    podiumEstimateSyncedAt: '',
+    podiumNotePostedAt: '',
+    podiumSyncStatus: '',
+    podiumSyncError: '',
     salesRep: clampStr(asString(input.salesRep) || salesRepFallback, 80),
     notes: clampStr(asString(input.notes), 4000),
     systemSummary: clampStr(asString(input.systemSummary), 4000),
@@ -392,6 +432,10 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
         : contactUid && !existing.podiumUrl
           ? podiumContactUrl(contactUid)
           : existing.podiumUrl,
+    podiumConversationUid:
+      patch.podiumConversationUid !== undefined
+        ? clampStr(asString(patch.podiumConversationUid), 80)
+        : existing.podiumConversationUid,
     salesRep: patch.salesRep !== undefined ? clampStr(asString(patch.salesRep), 80) : existing.salesRep,
     notes: patch.notes !== undefined ? clampStr(asString(patch.notes), 4000) : existing.notes,
     systemSummary:
@@ -903,9 +947,9 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ estimates });
   });
 
-  app.post('/api/estimates', (req, res) => {
+  app.post('/api/estimates', async (req, res) => {
     const estimate = createEstimate(asRecord(req.body), actorName(req));
-    res.json({ estimate });
+    res.json({ estimate: await syncPersistedEstimate(estimate, 'created', req, actorName(req)) });
   });
 
   app.get('/api/estimates/:id', (req, res) => {
@@ -917,17 +961,17 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ estimate: hydrateEstimate(row) });
   });
 
-  app.patch('/api/estimates/:id', (req, res) => {
+  app.patch('/api/estimates/:id', async (req, res) => {
     const row = getEstimate(req.params.id);
     if (!row) {
       sendError(res, 404, 'Estimate not found.');
       return;
     }
     const estimate = applyEstimatePatch(hydrateEstimate(row), asRecord(req.body));
-    res.json({ estimate });
+    res.json({ estimate: await syncPersistedEstimate(estimate, 'saved', req, actorName(req)) });
   });
 
-  app.post('/api/estimates/:id/duplicate', (req, res) => {
+  app.post('/api/estimates/:id/duplicate', async (req, res) => {
     const row = getEstimate(req.params.id);
     if (!row) {
       sendError(res, 404, 'Estimate not found.');
@@ -950,6 +994,11 @@ export function registerEstimateRoutes(app: Express): void {
       customerAddress: source.customerAddress,
       podiumContactUid: source.podiumContactUid,
       podiumUrl: source.podiumUrl,
+      podiumConversationUid: source.podiumConversationUid,
+      podiumEstimateSyncedAt: '',
+      podiumNotePostedAt: '',
+      podiumSyncStatus: '',
+      podiumSyncError: '',
       salesRep: source.salesRep,
       notes: source.notes,
       systemSummary: source.systemSummary || '',
@@ -969,7 +1018,7 @@ export function registerEstimateRoutes(app: Express): void {
       emailSendCount: 0,
       emailHistory: [],
     });
-    res.json({ estimate: duplicated });
+    res.json({ estimate: await syncPersistedEstimate(duplicated, 'created', req, actorName(req)) });
   });
 
   app.delete('/api/estimates/:id', (req, res) => {
@@ -1050,7 +1099,7 @@ export function registerEstimateRoutes(app: Express): void {
       });
       res.json({
         ok: true,
-        estimate: next,
+        estimate: await syncPersistedEstimate(next, 'sent_email', req, actorName(req)),
         from: fromEmail,
         to,
         savedToSentItems: true,
@@ -1102,7 +1151,12 @@ export function registerEstimateRoutes(app: Express): void {
         status: estimate.status === 'Accepted' ? 'Accepted' : 'Sent',
         sentAt: nowIso(),
       });
-      res.json({ ok: true, estimate: next, podium: sent, channel });
+      res.json({
+        ok: true,
+        estimate: await syncPersistedEstimate(next, 'sent_podium', req, actorName(req)),
+        podium: sent,
+        channel,
+      });
     } catch (err) {
       if (err instanceof PodiumSendError) {
         res.status(err.status).json({
@@ -1129,7 +1183,7 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ estimate: publicEstimateView(hydrateEstimate(row)) });
   });
 
-  app.post('/api/public/estimates/:shareToken/approve', (req, res) => {
+  app.post('/api/public/estimates/:shareToken/approve', async (req, res) => {
     const row = getEstimateByShareToken(req.params.shareToken);
     if (!row) {
       sendError(res, 404, 'This estimate link is invalid or has expired.');
@@ -1149,7 +1203,8 @@ export function registerEstimateRoutes(app: Express): void {
       acceptedAt: nowIso(),
       acceptedNote: clampStr(asString(body.note), 1000),
     });
-    res.json({ ok: true, estimate: publicEstimateView(next) });
+    const synced = await syncPersistedEstimate(next, 'accepted', req, next.customerName || 'Customer');
+    res.json({ ok: true, estimate: publicEstimateView(synced) });
   });
 }
 

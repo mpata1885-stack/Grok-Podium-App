@@ -56,6 +56,25 @@ function shareUrl(token: string): string {
   return `${window.location.origin}/estimate/${token}`;
 }
 
+function podiumSyncLabel(estimate: HvacEstimate): string {
+  if (estimate.podiumSyncStatus === 'synced' && estimate.podiumNotePostedAt) {
+    return 'Synced to Podium profile and conversation';
+  }
+  if (estimate.podiumSyncStatus === 'synced' && estimate.podiumEstimateSyncedAt) {
+    return 'Synced to Podium profile';
+  }
+  if (estimate.podiumSyncStatus === 'partial') {
+    return 'Synced to Podium profile';
+  }
+  if (estimate.podiumSyncStatus === 'error') {
+    return 'Podium profile sync failed';
+  }
+  if (estimate.podiumSyncStatus === 'skipped' && estimate.podiumContactUid) {
+    return 'Podium profile not updated';
+  }
+  return '';
+}
+
 export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   estimate,
   onBack,
@@ -268,6 +287,16 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             {emailedBadgeLabel(draft) ? (
               <div className="mt-1 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                 {emailedBadgeLabel(draft)}
+              </div>
+            ) : null}
+            {podiumSyncLabel(draft) ? (
+              <div
+                className={`mt-1 text-[10px] ${
+                  draft.podiumSyncStatus === 'error' ? 'text-amber-800' : 'text-slate-500'
+                }`}
+                title={draft.podiumSyncError || undefined}
+              >
+                {podiumSyncLabel(draft)}
               </div>
             ) : null}
           </div>

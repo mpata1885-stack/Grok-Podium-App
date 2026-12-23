@@ -1,0 +1,599 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import {
+  BLOCKED_PODIUM_LOCATION_UID,
+  PREFERRED_PODIUM_LOCATION_UID,
+} from './podiumLocationGuard.ts';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'podium-estimate-sync-'));
+process.env.DATA_DIR = dataDir;
+process.env.PODIUM_CLIENT_ID = 'test-client-id';
+process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
+process.env.MICROSOFT_CLIENT_ID = 'ms-client-id';
+process.env.MICROSOFT_CLIENT_SECRET = 'ms-client-secret';
+process.env.APP_BASE_URL = 'https://dispatchflow-hvac-production.up.railway.app';
+
+const {
+  openStore,
+  putDoc,
+  savePodiumConnection,
+  saveMicrosoftTokens,
+  setMeta,
+  getEstimate,
+} = await import('./store.ts');
+const { registerEstimateRoutes } = await import('./estimatesApi.ts');
+const { resetPodiumEstimateAttributeCache } = await import('./podium.ts');
+const { formatEstimateAcceptedNote, formatEstimateSentNote } = await import('./podiumEstimateSync.ts');
+
+openStore();
+
+const CONTACT_UID = 'contact-jane-1';
+const CONVERSATION_UID = 'conv-jane-1';
+const ATTR_NUMBER = 'attr-latest-estimate-number';
+const ATTR_STATUS = 'attr-estimate-status';
+const ATTR_LINK = 'attr-latest-estimate-link';
+
+interface RecordedCall {
+  method: string;
+  url: string;
+  body: Record<string, unknown>;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function parseBody(init?: RequestInit): Record<string, unknown> {
+  if (!init?.body || typeof init.body !== 'string') return {};
+  try {
+    const parsed: unknown = JSON.parse(init.body);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function withServer(handler: (baseUrl: string) => Promise<void>): Promise<void> {
+  const app = express();
+  app.use(express.json());
+  registerEstimateRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Unable to bind test server.');
+  }
+  try {
+    await handler(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+}
+
+function connectPodium(locationUid = PREFERRED_PODIUM_LOCATION_UID): void {
+  savePodiumConnection({
+    accessToken: 'podium-access',
+    refreshToken: 'podium-refresh',
+    expiresAt: Date.now() + 60 * 60 * 1000,
+    locationUid,
+    scopes: 'read_contacts write_contacts read_messages write_messages read_locations',
+    tokenType: 'Bearer',
+  });
+}
+
+function connectMicrosoft(): void {
+  saveMicrosoftTokens({
+    accessToken: 'ms-access',
+    refreshToken: 'ms-refresh',
+    expiresAt: Date.now() + 60 * 60 * 1000,
+    userEmail: 'office@monomoy.example',
+    displayName: 'Office',
+  });
+}
+
+function sampleTiers() {
+  return [
+    {
+      key: 'good',
+      title: 'Good',
+      subtitle: '',
+      summary: '',
+      recommended: false,
+      lineItems: [
+        {
+          id: 'line-good',
+          pricebookItemId: '',
+          name: 'Good system',
+          description: '',
+          quantity: 1,
+          unitPrice: 8400,
+          optional: false,
+          selected: true,
+          kind: 'item',
+        },
+      ],
+    },
+    {
+      key: 'better',
+      title: 'Better',
+      subtitle: '',
+      summary: '',
+      recommended: true,
+      lineItems: [
+        {
+          id: 'line-better',
+          pricebookItemId: '',
+          name: 'Better system',
+          description: '',
+          quantity: 1,
+          unitPrice: 11200,
+          optional: false,
+          selected: true,
+          kind: 'item',
+        },
+      ],
+    },
+    {
+      key: 'best',
+      title: 'Best',
+      subtitle: '',
+      summary: '',
+      recommended: false,
+      lineItems: [
+        {
+          id: 'line-best',
+          pricebookItemId: '',
+          name: 'Best system',
+          description: '',
+          quantity: 1,
+          unitPrice: 14500,
+          optional: false,
+          selected: true,
+          kind: 'item',
+        },
+      ],
+    },
+  ];
+}
+
+{
+  const estimate = {
+    estimateNumber: 'EST-1002',
+    status: 'Sent',
+    recommendedTier: 'better',
+    acceptedTier: '',
+    acceptedAt: '',
+    acceptedNote: '',
+    customerName: 'Jane Doe',
+    shareToken: 'share-token',
+    tiers: sampleTiers(),
+  } as Parameters<typeof formatEstimateSentNote>[0];
+  const sent = formatEstimateSentNote(
+    estimate,
+    'email',
+    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+  );
+  assert.match(sent, /Estimate EST-1002 sent/);
+  assert.match(sent, /Status: Sent via Email/);
+  assert.match(sent, /Better \(Recommended\): \$11,200.00/);
+  assert.match(sent, /View estimate: https:\/\/dispatchflow-hvac-production\.up\.railway\.app\/estimate\/share-token/);
+
+  const accepted = formatEstimateAcceptedNote(
+    {
+      ...estimate,
+      status: 'Accepted',
+      acceptedTier: 'best',
+      acceptedAt: '2026-12-23T02:51:00.000Z',
+      acceptedNote: 'Signed by: Jane Doe\nLooks good',
+    },
+    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+  );
+  assert.match(accepted, /Estimate EST-1002 accepted/);
+  assert.match(accepted, /Accepted option: Best — \$14,500.00/);
+  assert.match(accepted, /Signed by: Jane Doe/);
+  assert.match(accepted, /Signed at: 2026-12-23T02:51:00.000Z/);
+}
+
+async function runScenario(options: {
+  locationUid?: string;
+  conversations?: unknown[];
+  contactConversations?: unknown[];
+  failAttributes?: boolean;
+  existingAttributes?: boolean;
+  handler: (baseUrl: string, calls: RecordedCall[]) => Promise<void>;
+}): Promise<void> {
+  resetPodiumEstimateAttributeCache();
+  setMeta('podium_estimate_contact_attributes', '');
+  connectPodium(options.locationUid);
+  connectMicrosoft();
+  const originalFetch = globalThis.fetch;
+  const calls: RecordedCall[] = [];
+  const attributes = options.existingAttributes
+    ? [
+        { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
+        { uid: ATTR_STATUS, label: 'Estimate Status' },
+        { uid: ATTR_LINK, label: 'Latest Estimate Link' },
+      ]
+    : [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('http://127.0.0.1')) {
+      return originalFetch(input, init);
+    }
+    const method = String(init?.method || 'GET').toUpperCase();
+    const body = parseBody(init);
+    calls.push({ method, url, body });
+    if (url.includes('/v4/locations')) {
+      return jsonResponse({
+        data: [
+          { uid: PREFERRED_PODIUM_LOCATION_UID, name: 'Monomoy Mechanical', archived: false },
+          { uid: BLOCKED_PODIUM_LOCATION_UID, name: 'Test Location A', archived: false },
+        ],
+      });
+    }
+    if (url.includes('/v4/contact_attributes') && method === 'GET') {
+      return jsonResponse({ data: attributes });
+    }
+    if (url.endsWith('/v4/contact_attributes') && method === 'POST') {
+      const label = String(body.label || '');
+      const uid =
+        label === 'Latest Estimate #'
+          ? ATTR_NUMBER
+          : label === 'Estimate Status'
+            ? ATTR_STATUS
+            : ATTR_LINK;
+      attributes.push({ uid, label });
+      return jsonResponse({ data: { uid, label, dataType: 'STRING' } });
+    }
+    if (url.includes('/v4/contacts/') && url.includes('/attributes/')) {
+      if (options.failAttributes) {
+        return jsonResponse({ message: 'attribute write failed' }, 500);
+      }
+      return jsonResponse({ data: { ok: true } }, method === 'PATCH' ? 202 : 202);
+    }
+    if (url.includes('/v4/contacts/')) {
+      return jsonResponse({
+        data: {
+          uid: CONTACT_UID,
+          name: 'Jane Doe',
+          phoneNumbers: ['+15085551212'],
+          emails: ['jane@example.com'],
+          conversations: options.contactConversations ?? [{ uid: CONVERSATION_UID }],
+        },
+      });
+    }
+    if (url.includes('/v4/conversations') && method === 'GET' && !url.includes('/notes')) {
+      return jsonResponse({
+        data:
+          options.conversations ??
+          [
+            {
+              uid: CONVERSATION_UID,
+              contactUid: CONTACT_UID,
+              contact: { uid: CONTACT_UID, name: 'Jane Doe' },
+              channel: { type: 'phone', identifier: '+15085551212' },
+            },
+          ],
+      });
+    }
+    if (url.includes('/notes') && method === 'POST') {
+      return jsonResponse({ data: { uid: 'note-1', body: body.body, senderName: body.senderName } });
+    }
+    if (url.includes('/v4/messages') && method === 'POST') {
+      return jsonResponse({ data: { uid: 'msg-1' } });
+    }
+    if (url.includes('graph.microsoft.com') && url.includes('/sendMail')) {
+      return jsonResponse({}, 202);
+    }
+    return jsonResponse({ message: `Unexpected ${method} ${url}` }, 500);
+  }) as typeof fetch;
+
+  try {
+    await withServer(async (baseUrl) => {
+      await options.handler(baseUrl, calls);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+await runScenario({
+  existingAttributes: false,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        customerEmail: 'jane@example.com',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+    assert.equal(createdBody.estimate.status, 'Draft');
+    assert.ok(String(createdBody.estimate.podiumEstimateSyncedAt || ''));
+    assert.equal(createdBody.estimate.podiumNotePostedAt, '');
+    assert.equal(
+      calls.some((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')),
+      true
+    );
+    assert.equal(
+      calls.filter((call) => call.url.includes('/attributes/') && (call.method === 'POST' || call.method === 'PATCH'))
+        .length >= 3,
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes('/notes')),
+      false
+    );
+    const attributeBodies = calls
+      .filter((call) => call.url.includes('/attributes/'))
+      .map((call) => String(call.body.value || ''));
+    assert.equal(attributeBodies.includes(String(createdBody.estimate.estimateNumber)), true);
+    assert.equal(attributeBodies.includes('Draft'), true);
+    assert.equal(
+      attributeBodies.some((value) =>
+        value.startsWith('https://dispatchflow-hvac-production.up.railway.app/estimate/')
+      ),
+      true
+    );
+
+    const saved = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: 'Updated scope' }),
+    });
+    assert.equal(saved.status, 200);
+    const savedBody = (await saved.json()) as { estimate: Record<string, unknown> };
+    assert.equal(savedBody.estimate.podiumSyncStatus, 'synced');
+    assert.equal(
+      calls.filter((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')).length,
+      3
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        customerEmail: 'jane@example.com',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    const createdBody = (await created.json()) as { estimate: { id: string; shareToken: string; estimateNumber: string } };
+    const emailed = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: 'jane@example.com' }),
+    });
+    assert.equal(emailed.status, 200);
+    const emailedBody = (await emailed.json()) as { estimate: Record<string, unknown> };
+    assert.equal(emailedBody.estimate.status, 'Sent');
+    assert.equal(emailedBody.estimate.podiumSyncStatus, 'synced');
+    assert.ok(String(emailedBody.estimate.podiumNotePostedAt || ''));
+    const emailNote = calls.find((call) => call.url.includes('/notes') && call.method === 'POST');
+    assert.ok(emailNote);
+    assert.match(String(emailNote?.body.body || ''), /Sent via Email/);
+    assert.match(String(emailNote?.body.body || ''), /Better \(Recommended\)/);
+    assert.equal(emailNote?.body.senderName, 'Matt');
+
+    const podiumSent = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-podium`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Here is your estimate',
+        phone: '5085551212',
+        channel: 'phone',
+      }),
+    });
+    assert.equal(podiumSent.status, 200);
+    const podiumBody = (await podiumSent.json()) as { estimate: Record<string, unknown> };
+    assert.equal(podiumBody.estimate.status, 'Sent');
+    const podiumNote = [...calls].reverse().find((call) => call.url.includes('/notes') && call.method === 'POST');
+    assert.match(String(podiumNote?.body.body || ''), /Sent via Podium/);
+
+    const approved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier: 'best', note: 'Signed by: Jane Doe' }),
+    });
+    assert.equal(approved.status, 200);
+    const stored = getEstimate(createdBody.estimate.id);
+    assert.equal(stored?.status, 'Accepted');
+    assert.equal(String(stored?.data.podiumSyncStatus || ''), 'synced');
+    const acceptedNote = [...calls].reverse().find((call) => call.url.includes('/notes') && call.method === 'POST');
+    assert.match(String(acceptedNote?.body.body || ''), /accepted/);
+    assert.match(String(acceptedNote?.body.body || ''), /Best/);
+    assert.match(String(acceptedNote?.body.body || ''), /Signed by: Jane Doe/);
+    const statusWrites = calls
+      .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
+      .map((call) => String(call.body.value || ''));
+    assert.equal(statusWrites.includes('Accepted'), true);
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  contactConversations: [],
+  conversations: [],
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        customerEmail: 'jane@example.com',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    const createdBody = (await created.json()) as { estimate: { id: string } };
+    const emailed = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: 'jane@example.com' }),
+    });
+    assert.equal(emailed.status, 200);
+    const emailedBody = (await emailed.json()) as { estimate: Record<string, unknown> };
+    assert.equal(emailedBody.estimate.status, 'Sent');
+    assert.equal(emailedBody.estimate.podiumSyncStatus, 'partial');
+    assert.match(String(emailedBody.estimate.podiumSyncError || ''), /No conversation exists yet/);
+    assert.equal(
+      calls.some((call) => call.url.includes('/notes')),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes('/attributes/')),
+      true
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  failAttributes: true,
+  handler: async (baseUrl) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.status, 'Draft');
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'error');
+    assert.match(String(createdBody.estimate.podiumSyncError || ''), /attribute write failed|Podium request failed/);
+  },
+});
+
+await runScenario({
+  locationUid: BLOCKED_PODIUM_LOCATION_UID,
+  existingAttributes: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.status, 'Draft');
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'skipped');
+    assert.match(String(createdBody.estimate.podiumSyncError || ''), /Test Location A/);
+    assert.equal(
+      calls.some((call) => call.url.includes('/contact_attributes') || call.url.includes('/attributes/') || call.url.includes('/notes')),
+      false
+    );
+
+    const approved = await fetch(
+      `${baseUrl}/api/public/estimates/${String(createdBody.estimate.shareToken)}/approve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: 'better', note: 'Signed by: Jane Doe' }),
+      }
+    );
+    assert.equal(approved.status, 200);
+  },
+});
+
+{
+  resetPodiumEstimateAttributeCache();
+  setMeta('podium_estimate_contact_attributes', '');
+  connectPodium();
+  putDoc('salesLeads', 'lead-jane', {
+    customerName: 'Jane Doe',
+    customerPhone: '5085551212',
+    customerEmail: 'jane@example.com',
+    podiumContactUid: CONTACT_UID,
+    podiumConversationUid: CONVERSATION_UID,
+  });
+  const originalFetch = globalThis.fetch;
+  const calls: RecordedCall[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('http://127.0.0.1')) return originalFetch(input, init);
+    const method = String(init?.method || 'GET').toUpperCase();
+    calls.push({ method, url, body: parseBody(init) });
+    if (url.includes('/v4/locations')) {
+      return jsonResponse({
+        data: [{ uid: PREFERRED_PODIUM_LOCATION_UID, name: 'Monomoy Mechanical', archived: false }],
+      });
+    }
+    if (url.includes('/v4/contact_attributes')) {
+      return jsonResponse({
+        data: [
+          { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
+          { uid: ATTR_STATUS, label: 'Estimate Status' },
+          { uid: ATTR_LINK, label: 'Latest Estimate Link' },
+        ],
+      });
+    }
+    if (url.includes('/attributes/')) return jsonResponse({ ok: true }, 202);
+    if (url.includes('/v4/contacts/')) {
+      return jsonResponse({
+        data: {
+          uid: CONTACT_UID,
+          name: 'Jane Doe',
+          conversations: [{ uid: CONVERSATION_UID }],
+        },
+      });
+    }
+    return jsonResponse({ message: `Unexpected ${method} ${url}` }, 500);
+  }) as typeof fetch;
+  try {
+    await withServer(async (baseUrl) => {
+      const created = await fetch(`${baseUrl}/api/estimates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Jane Doe',
+          customerPhone: '5085551212',
+          customerEmail: 'jane@example.com',
+        }),
+      });
+      assert.equal(created.status, 200);
+      const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+      assert.equal(createdBody.estimate.podiumContactUid, CONTACT_UID);
+      assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+console.log('podiumEstimateSync tests passed');
