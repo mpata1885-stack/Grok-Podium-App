@@ -47,6 +47,7 @@ import {
 } from './store.ts';
 import {
   contactFromUnknown,
+  hydratePodiumContactByUid,
   hydrateStoredLeadFromPodium,
   lookupPodiumContactByIdentifier,
   mergeCustomerSearchHits,
@@ -58,6 +59,7 @@ import {
   syncPodiumProducts,
   upsertLeadFromPodium,
 } from './podium.ts';
+import { parseStoredProperties } from './podiumProperties.ts';
 import {
   isSearchablePodiumCustomer,
   rememberCurrentPodiumContactUid,
@@ -581,6 +583,11 @@ function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerS
     ),
     podiumContactUid,
     podiumUrl: storedUrl || podiumContactUrl(podiumContactUid),
+    properties: parseStoredProperties(data.podiumProperties).map((property) => ({
+      uid: property.uid,
+      name: property.name,
+      address: property.address,
+    })),
     source,
   };
 }
@@ -644,6 +651,11 @@ function mappedLiveContactToHit(contact: Record<string, unknown>, leadId: string
     customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(mapped.uid, 80),
     podiumUrl: podiumContactUrl(mapped.uid),
+    properties: mapped.properties.map((property) => ({
+      uid: property.uid,
+      name: property.name,
+      address: property.address,
+    })),
     source: 'Podium live',
   };
 }
@@ -670,16 +682,18 @@ export async function searchCustomers(
         const mappedAddress = asString(live.address);
         const mapped = contactFromUnknown(live);
         rememberCurrentPodiumContactUid(mapped.uid || mappedUid);
+        const hydrated = mapped.uid || mappedUid ? await hydratePodiumContactByUid(mapped.uid || mappedUid) : null;
         const upserted = upsertLeadFromPodium({
           contactUid: mapped.uid || mappedUid,
           name: mapped.name || mappedName,
           phone: mapped.phone || mappedPhone,
           email: mapped.email || mappedEmail,
-          address: mapped.address || mappedAddress,
+          address: hydrated?.customerAddress || mapped.address || mappedAddress,
+          properties: hydrated?.properties || mapped.properties,
           note: 'Discovered via live Podium identifier lookup.',
           podiumRecencyMs: podiumRecordRecencyMs(live),
         });
-        const liveHit = mappedLiveContactToHit(live, upserted.leadId);
+        const liveHit = hydrated || mappedLiveContactToHit(live, upserted.leadId);
         if (liveHit) {
           const alreadyPresent = results.some(
             (hit) =>

@@ -188,7 +188,14 @@ async function syncEstimateToPodium(
   }
 
   const snapshot = await fetchPodiumContactSnapshot({ contactUid });
-  const resolvedContactUid = snapshot?.uid || contactUid;
+  if (!snapshot?.uid) {
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: 'The linked Podium contact was not found. DispatchFlow will not write this estimate onto a different contact.',
+    });
+  }
+  const resolvedContactUid = snapshot.uid;
   if (resolvedContactUid !== contactUid) {
     return persistSyncFields(estimate, {
       podiumContactUid: contactUid,

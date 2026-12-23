@@ -89,6 +89,7 @@ export interface PodiumStatus {
   scopes: string[];
   grantedScopes?: string[];
   hasReadProducts?: boolean;
+  hasReadFsmCustomers?: boolean;
   eventTypes: string[];
   requestedEventTypes?: string[];
   pricebookCount?: number;

@@ -398,4 +398,182 @@ function leadDoc(input: {
   }
 }
 
+{
+  savePodiumConnection({
+    accessToken: 'test-token',
+    refreshToken: 'test-refresh',
+    expiresAt: Date.now() + 60 * 60 * 1000,
+    locationUid: '01a0f376-61e5-7646-b631-fd52943ff46e',
+    scopes: 'read_contacts write_contacts read_fsm_customers',
+  });
+
+  const mattUid = '01a27f1b-b154-7b38-bfb4-6d67ce1e43f9';
+  const requested: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requested.push(url);
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+    if (url.includes('/locations')) {
+      return json({
+        data: [
+          { uid: '01a0f376-61e5-7646-b631-fd52943ff46e', name: 'Monomoy Mechanical' },
+          { uid: '01a29ede-b6db-77d0-9c26-f7d44b4b5380', name: 'Test Location A' },
+        ],
+      });
+    }
+    if (url.includes('/fsm/properties')) {
+      if (url.includes('01a29ede-b6db-77d0-9c26-f7d44b4b5380')) {
+        return json({ message: 'blocked location requested' }, 500);
+      }
+      return json({
+        data: [
+          {
+            uid: 'prop-matt-home',
+            name: 'Home',
+            locationUid: '01a0f376-61e5-7646-b631-fd52943ff46e',
+            address: {
+              line1: '10 Pequot Way',
+              city: 'Canton',
+              state: 'Massachusetts',
+              postalCode: '02021',
+            },
+            contacts: [{ contactUid: mattUid, relationship: 'owner' }],
+          },
+        ],
+      });
+    }
+    if (url.includes('/contacts?')) {
+      return json({
+        data: [
+          {
+            uid: mattUid,
+            name: 'Matt Patalano',
+            phoneNumbers: ['+15085550188'],
+            emails: ['matt.patalano@example.com'],
+            createdAt: '2026-12-22T22:07:53.792Z',
+            updatedAt: '2026-12-22T22:07:53.792Z',
+          },
+        ],
+      });
+    }
+    if (url.includes('/conversations?')) {
+      return json({ data: [] });
+    }
+    if (url.includes(`/contacts/${mattUid}`)) {
+      return json({
+        data: {
+          uid: mattUid,
+          name: 'Matt Patalano',
+          phoneNumbers: ['+15085550188'],
+          emails: ['matt.patalano@example.com'],
+        },
+      });
+    }
+    return json({ message: `unexpected ${url}` }, 400);
+  }) as typeof fetch;
+
+  try {
+    const sync = await syncPodiumIntoDispatchFlow();
+    assert.equal(sync.contactsProcessed, 1);
+    const stored = listDocs('salesLeads').find((row) => String(row.data.podiumContactUid || '') === mattUid);
+    assert.ok(stored);
+    assert.equal(String(stored?.data.address || ''), '10 Pequot Way, Canton, Massachusetts, 02021');
+    const hits = await searchCustomers('Patalano', 50);
+    assert.equal(hits[0]?.customerAddress, '10 Pequot Way, Canton, Massachusetts, 02021');
+    assert.equal(
+      requested.some((url) => url.includes('/fsm/properties') && url.includes('01a0f376-61e5-7646-b631-fd52943ff46e')),
+      true
+    );
+    assert.equal(
+      requested.some((url) => url.includes('01a29ede-b6db-77d0-9c26-f7d44b4b5380')),
+      false
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+{
+  savePodiumConnection({
+    accessToken: 'test-token',
+    refreshToken: 'test-refresh',
+    expiresAt: Date.now() + 60 * 60 * 1000,
+    locationUid: '01a0f376-61e5-7646-b631-fd52943ff46e',
+    scopes: 'read_contacts write_contacts read_fsm_customers',
+  });
+  const uid = 'contact-multi-property';
+  putDoc('salesLeads', 'lead-multi-property', {
+    ownerId: 'podium',
+    workspaceId: 'monomoy_mechanical_shared',
+    customerName: 'Multi Property',
+    customerPhone: '5085550191',
+    customerEmail: 'multi@example.com',
+    address: '',
+    source: 'Podium',
+    podiumContactUid: uid,
+    createdAt: '2026-12-22T18:19:00.000Z',
+    updatedAt: '2026-12-22T18:19:00.000Z',
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+    if (url.includes('/locations')) {
+      return json({ data: [{ uid: '01a0f376-61e5-7646-b631-fd52943ff46e', name: 'Monomoy Mechanical' }] });
+    }
+    if (url.includes('/fsm/properties')) {
+      return json({
+        data: [
+          {
+            uid: 'prop-home',
+            name: 'Home',
+            locationUid: '01a0f376-61e5-7646-b631-fd52943ff46e',
+            address: { line1: '10 Pequot Way', city: 'Canton', state: 'MA', postalCode: '02021' },
+            contacts: [{ contactUid: uid }],
+          },
+          {
+            uid: 'prop-rental',
+            name: 'Rental',
+            locationUid: '01a0f376-61e5-7646-b631-fd52943ff46e',
+            address: { line1: '22 Shore Rd', city: 'Chatham', state: 'MA', postalCode: '02633' },
+            contacts: [{ contactUid: uid }],
+          },
+        ],
+      });
+    }
+    if (url.includes(`/contacts/${uid}`)) {
+      return json({
+        data: {
+          uid,
+          name: 'Multi Property',
+          phoneNumbers: ['+15085550191'],
+          emails: ['multi@example.com'],
+        },
+      });
+    }
+    return json({ message: `unexpected ${url}` }, 400);
+  }) as typeof fetch;
+  try {
+    const { hydratePodiumContactByUid } = await import('./podium.ts');
+    const { rememberCurrentPodiumContactUid } = await import('./podiumContactReconcile.ts');
+    rememberCurrentPodiumContactUid(uid);
+    const hydrated = await hydratePodiumContactByUid(uid);
+    assert.equal(hydrated?.properties?.length, 2);
+    assert.equal(hydrated?.customerAddress, '');
+    assert.equal(
+      hydrated?.properties?.some((property) => property.address.includes('10 Pequot Way')),
+      true
+    );
+    assert.equal(
+      hydrated?.properties?.some((property) => property.address.includes('22 Shore Rd')),
+      true
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 console.log('Podium lead sync, name overwrite, and newest-customer search tests passed.');

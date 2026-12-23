@@ -107,6 +107,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [contactCheck, setContactCheck] = useState<PodiumContactCheckResult | null>(null);
   const [mismatchOpen, setMismatchOpen] = useState(false);
   const [pendingSave, setPendingSave] = useState<HvacEstimate | null>(null);
+  const [propertyChoices, setPropertyChoices] = useState<Array<{ uid: string; name: string; address: string }>>([]);
 
   const normalizedPhone = normalizePhoneForPodium(draft.customerPhone);
   const emailReady = isValidEmailAddress(draft.customerEmail);
@@ -287,31 +288,53 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     return persistEstimate(next);
   };
 
+  const applyCustomerProperties = (
+    properties: Array<{ uid: string; name: string; address: string }> | undefined,
+    fallbackAddress: string
+  ) => {
+    const choices = (properties || []).filter((property) => property.address.trim());
+    setPropertyChoices(choices);
+    if (choices.length === 1) return choices[0]?.address || fallbackAddress;
+    if (choices.length > 1) {
+      const current = fallbackAddress.trim();
+      return choices.some((property) => property.address === current) ? current : '';
+    }
+    return fallbackAddress;
+  };
+
   const applyCustomer = (hit: CustomerSearchHit) => {
+    const nextAddress = applyCustomerProperties(hit.properties, hit.customerAddress || '');
     setDraft((prev) => ({
       ...prev,
       customerName: hit.customerName || prev.customerName,
       customerPhone: hit.customerPhone || '',
       customerEmail: hit.customerEmail || '',
-      customerAddress: hit.customerAddress || '',
+      customerAddress: nextAddress,
       podiumContactUid: hit.podiumContactUid || '',
       podiumUrl: hit.podiumUrl || podiumContactUrl(hit.podiumContactUid),
     }));
     setCustomerQuery(hit.customerName);
     setCustomerOpen(false);
     const applyHydrated = (hydrated: CustomerSearchHit) => {
+      const hydratedAddress = applyCustomerProperties(
+        hydrated.properties,
+        hydrated.customerAddress || hit.customerAddress || ''
+      );
       setDraft((prev) => ({
         ...prev,
         customerName: hydrated.customerName || prev.customerName,
         customerPhone: hydrated.customerPhone || prev.customerPhone,
         customerEmail: hydrated.customerEmail || prev.customerEmail,
-        customerAddress: hydrated.customerAddress || prev.customerAddress,
+        customerAddress:
+          (hydrated.properties || []).length > 1
+            ? hydratedAddress
+            : hydratedAddress || prev.customerAddress,
         podiumContactUid: hydrated.podiumContactUid || prev.podiumContactUid,
         podiumUrl: hydrated.podiumUrl || prev.podiumUrl || podiumContactUrl(hydrated.podiumContactUid),
       }));
       setCustomerQuery(hydrated.customerName || hit.customerName);
     };
-    if (hit.podiumContactUid && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone)) {
+    if (hit.podiumContactUid) {
       void hydratePodiumContact(hit.podiumContactUid)
         .then(applyHydrated)
         .catch(() => {
@@ -472,7 +495,9 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                       {hit.customerEmail || 'No email on file'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {hit.customerAddress || 'No street address on file'}
+                      {(hit.properties || []).length > 1
+                        ? `${hit.properties?.length} property addresses`
+                        : hit.customerAddress || hit.properties?.[0]?.address || 'No street address on file'}
                     </div>
                   </button>
                 ))}
@@ -501,7 +526,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </button>
         </div>
 
-        <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start">
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Customer name</span>
             <input
@@ -537,6 +562,24 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </label>
           <label className="block md:col-span-2">
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Street address</span>
+            {propertyChoices.length > 1 ? (
+              <select
+                value={
+                  propertyChoices.some((property) => property.address === draft.customerAddress)
+                    ? draft.customerAddress
+                    : ''
+                }
+                onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
+                className="mb-2 w-full text-xs border border-slate-300 rounded-md px-3 py-2 bg-white"
+              >
+                <option value="">Choose a Podium property address</option>
+                {propertyChoices.map((property) => (
+                  <option key={property.uid || property.address} value={property.address}>
+                    {property.name ? `${property.name}: ${property.address}` : property.address}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               value={draft.customerAddress}
               onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
