@@ -38,6 +38,11 @@ export interface HvacEstimate {
   customerAddress: string;
   podiumContactUid: string;
   podiumUrl: string;
+  podiumConversationUid: string;
+  podiumEstimateSyncedAt: string;
+  podiumNotePostedAt: string;
+  podiumSyncStatus: string;
+  podiumSyncError: string;
   salesRep: string;
   notes: string;
   systemSummary?: string;
