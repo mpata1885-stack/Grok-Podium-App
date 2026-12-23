@@ -40,6 +40,7 @@ function leadDoc(input: {
     status: 'open',
     source: 'Podium',
     podiumContactUid: input.podiumContactUid || '',
+    podiumRecencyMs: Date.parse(input.updatedAt),
     createdAt: input.updatedAt,
     updatedAt: input.updatedAt,
     podiumSyncedAt: input.updatedAt,
@@ -54,6 +55,7 @@ function leadDoc(input: {
       name: index === 0 ? 'Aaron Oldcustomer' : `Recent Customer ${index}`,
       updatedAt,
       phone: `508555${String(1000 + index).slice(-4)}`,
+      podiumContactUid: `podium-contact-${String(index).padStart(2, '0')}`,
     });
   }
 
