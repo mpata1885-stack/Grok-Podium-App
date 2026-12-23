@@ -49,7 +49,7 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #EEEEEE;
+    background-color: #E8F6FC;
     color: #343434;
   }
 
@@ -78,9 +78,9 @@
    App-Wide Dark Mode Surface, Text & Border Calibration
    Applies cleanly across all Monomoy Mechanical views, drawers, cards & inputs
    ============================================================================ */
+html.dark .bg-\[\#E8F6FC\],
 html.dark .bg-\[\#EEEEEE\],
 html.dark .bg-\[\#EEF4FA\],
-html.dark .bg-\[\#EEEEEE\],
 html.dark .bg-\[\#F2F1EE\] {
   background-color: #031B34 !important;
 }

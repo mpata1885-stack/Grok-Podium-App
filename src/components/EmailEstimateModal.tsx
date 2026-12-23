@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Mail, Plug } from 'lucide-react';
 import {
+  checkEstimatePodiumContact,
   fetchMicrosoft365Status,
   sendEstimateEmail,
   updateEstimate,
@@ -210,10 +211,25 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                 setSending(true);
                 setError(null);
                 setSuccess(null);
-                void updateEstimate(estimate.id, {
-                  ...estimate,
-                  customerEmail: to.trim() || estimate.customerEmail,
-                })
+                void (async () => {
+                  if (estimate.podiumContactUid.trim()) {
+                    const check = await checkEstimatePodiumContact({
+                      customerName: estimate.customerName,
+                      customerPhone: estimate.customerPhone,
+                      podiumContactUid: estimate.podiumContactUid,
+                    });
+                    const confirmed = estimate.podiumContactMismatchConfirmedUid === estimate.podiumContactUid;
+                    if (check.selected && !check.bothMatch && !confirmed) {
+                      throw new Error(
+                        `Podium contact ${check.contact?.name || check.contact?.uid || 'selected'} does not match this estimate's name and phone. Save the estimate and confirm the contact before emailing.`
+                      );
+                    }
+                  }
+                  return updateEstimate(estimate.id, {
+                    ...estimate,
+                    customerEmail: to.trim() || estimate.customerEmail,
+                  });
+                })()
                   .then((saved) =>
                     sendEstimateEmail(saved.id, {
                       to: to.trim(),

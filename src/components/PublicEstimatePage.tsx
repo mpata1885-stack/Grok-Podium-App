@@ -68,7 +68,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#EEEEEE] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#E8F6FC] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-red-200 rounded-lg p-6 text-sm text-red-800">{error}</div>
       </div>
     );
@@ -76,7 +76,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
   if (!estimate) {
     return (
-      <div className="min-h-screen bg-[#EEEEEE] flex items-center justify-center gap-2 text-sm text-blue-950">
+      <div className="min-h-screen bg-[#E8F6FC] flex items-center justify-center gap-2 text-sm text-blue-950">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading proposal...
       </div>
@@ -115,7 +115,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   };
 
   return (
-    <div className="min-h-screen bg-[#EEEEEE] text-[#343434]">
+    <div className="min-h-screen bg-[#E8F6FC] text-[#343434]">
       <div className="lg:flex lg:min-h-screen">
         <aside className="print-hidden bg-white border-b border-slate-200 lg:border-b-0 lg:border-r lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col">
           <div className="px-4 py-3 lg:px-5 lg:py-6 flex items-center lg:items-start">
@@ -142,7 +142,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
           <main className="px-4 sm:px-6 py-5 space-y-5 print-proposal">
             <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-break-inside-avoid">
               <div className="flex flex-col sm:flex-row">
-                <div className="sm:w-28 bg-slate-100 border-b sm:border-b-0 sm:border-r border-slate-200 flex items-center justify-center py-5 sm:py-0">
+                <div className="sm:w-28 bg-blue-50 border-b sm:border-b-0 sm:border-r border-blue-100 flex items-center justify-center py-5 sm:py-0">
                   <div className="text-center">
                     <div className="mx-auto mb-1 w-9 h-9 rounded-md bg-white border border-slate-200 flex items-center justify-center text-blue-800">
                       <ProposalIcon />
@@ -341,7 +341,7 @@ const OptionCard: React.FC<{
 
         <div>
           {description ? (
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
               <p
                 className={`text-sm text-slate-600 whitespace-pre-wrap ${
                   expanded ? '' : 'line-clamp-4 print:line-clamp-none'
@@ -389,7 +389,7 @@ const OptionCard: React.FC<{
         <button
           type="button"
           onClick={onView}
-          className="px-3 py-3 text-sm font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 cursor-pointer"
+          className="px-3 py-3 text-sm font-semibold text-slate-700 bg-blue-50 hover:bg-blue-100 cursor-pointer"
         >
           View
         </button>

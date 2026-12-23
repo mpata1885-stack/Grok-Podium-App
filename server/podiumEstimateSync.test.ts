@@ -781,6 +781,8 @@ await runScenario({
         data: {
           uid: CONTACT_UID,
           name: 'Jane Doe',
+          phoneNumbers: ['+15085551212'],
+          emails: ['jane@example.com'],
           conversations: [{ uid: CONVERSATION_UID }],
         },
       });

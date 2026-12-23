@@ -43,6 +43,7 @@ export interface HvacEstimate {
   podiumNotePostedAt: string;
   podiumSyncStatus: string;
   podiumSyncError: string;
+  podiumContactMismatchConfirmedUid: string;
   salesRep: string;
   notes: string;
   systemSummary?: string;

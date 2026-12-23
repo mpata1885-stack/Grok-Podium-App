@@ -597,13 +597,47 @@ export async function fetchEstimate(id: string): Promise<import('./types/estimat
 
 export async function updateEstimate(
   id: string,
-  updates: Partial<import('./types/estimates').HvacEstimate>
+  updates: Partial<import('./types/estimates').HvacEstimate>,
+  options?: { confirmPodiumContactMismatch?: boolean }
 ): Promise<import('./types/estimates').HvacEstimate> {
   const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
     `/api/estimates/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify(updates) }
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...updates,
+        confirmPodiumContactMismatch: Boolean(options?.confirmPodiumContactMismatch),
+      }),
+    }
   );
   return result.estimate;
+}
+
+export interface PodiumContactCheckResult {
+  selected: boolean;
+  found: boolean;
+  bothMatch: boolean;
+  nameMatches: boolean;
+  phoneMatches: boolean;
+  mismatches: Array<'name' | 'phone'>;
+  details: string[];
+  contact: {
+    uid: string;
+    name: string;
+    phone: string;
+    email: string;
+  } | null;
+}
+
+export async function checkEstimatePodiumContact(input: {
+  customerName: string;
+  customerPhone: string;
+  podiumContactUid: string;
+}): Promise<PodiumContactCheckResult> {
+  return api<PodiumContactCheckResult>('/api/estimates/podium-contact-check', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
 
 export async function duplicateEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {

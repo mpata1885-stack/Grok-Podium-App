@@ -181,8 +181,8 @@ export function buildEstimateEmailHtml(input: {
     }
   </style>
 </head>
-<body style="margin:0;padding:0;background:#EEEEEE;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEEEEE;padding:16px 0;">
+<body style="margin:0;padding:0;background:#E8F6FC;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#E8F6FC;padding:16px 0;">
     <tr>
       <td align="center">
         <table role="presentation" class="email-shell" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #d4eef8;border-radius:16px;overflow:hidden;">
@@ -201,7 +201,7 @@ export function buildEstimateEmailHtml(input: {
           <tr>
             <td style="padding:22px 24px 8px 24px;">
               ${noteHtml}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#EEEEEE;border:1px solid #d4eef8;border-radius:12px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#E8F6FC;border:1px solid #d4eef8;border-radius:12px;">
                 <tr>
                   <td style="padding:14px 16px;">
                     <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#0855A6;">Prepared for</div>
@@ -240,7 +240,7 @@ export function buildEstimateEmailHtml(input: {
             </td>
           </tr>
           <tr>
-            <td style="padding:14px 24px 20px 24px;background:#EEEEEE;border-top:1px solid #d4eef8;">
+            <td style="padding:14px 24px 20px 24px;background:#E8F6FC;border-top:1px solid #d4eef8;">
               <div style="font-size:12px;line-height:1.5;color:#04264A;">Monomoy Mechanical LLC · ${CONTACT_PHONE} · <a href="mailto:${CONTACT_EMAIL}" style="color:#04264A;text-decoration:none;">${CONTACT_EMAIL}</a></div>
               <div style="margin-top:4px;font-size:12px;line-height:1.5;color:#04264A;">Cape Cod HVAC · Reply to this email with any questions.</div>
             </td>
