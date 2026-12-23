@@ -181,4 +181,44 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
   assert.equal(text.split('Apply for Financing:').length - 1, 1);
 }
 
+{
+  const estimate = sampleEstimate([
+    tier({
+      key: 'good',
+      title: 'Good',
+      subtitle: 'Reliable comfort',
+      summary: FALLBACK_DESCRIPTION,
+      lineItems: [line('g1', 'Standard heat pump', 'Includes startup.', 6400)],
+    }),
+    tier({
+      key: 'better',
+      title: 'Better',
+      subtitle: 'Recommended efficiency',
+      summary: FUJITSU_DESCRIPTION,
+      recommended: true,
+      lineItems: [
+        line('b2', 'Indoor wall head', 'High-wall indoor unit', 1450),
+        line('b1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 9800),
+        line('b3', 'Line set and electrical', 'Install materials', 980),
+      ],
+    }),
+    tier({
+      key: 'best',
+      title: 'Best',
+      subtitle: 'Premium performance',
+      summary: FUJITSU_DESCRIPTION,
+      lineItems: [line('x1', 'Fujitsu XLTH dual-zone package', 'Premium install package', 12400)],
+    }),
+  ]);
+  const html = buildEstimateEmailHtml({
+    estimate,
+    personalNote: '',
+    viewUrl: 'https://example.test/estimate/share-token-test',
+  });
+  const indoorIndex = html.indexOf('Indoor wall head');
+  const outdoorIndex = html.indexOf('Fujitsu XLTH outdoor unit');
+  const lineSetIndex = html.indexOf('Line set and electrical');
+  assert.ok(indoorIndex >= 0 && outdoorIndex > indoorIndex && lineSetIndex > outdoorIndex);
+}
+
 console.log('Estimate email Fujitsu preview and financing layout tests passed.');

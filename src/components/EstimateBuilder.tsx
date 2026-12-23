@@ -43,6 +43,7 @@ import {
 } from '../utils/phone';
 import { podiumContactUrl } from '../utils/podium';
 import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
+import { SortableLineItems } from './SortableLineItems';
 
 interface EstimateBuilderProps {
   estimate: HvacEstimate;
@@ -361,7 +362,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
         </div>
       </div>
 
-      <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+      <div className="rounded-lg border border-logo-sky/40 bg-white p-4 space-y-3 shadow-xs">
         <div className="flex flex-col md:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -550,7 +551,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <section
               key={key}
               className={`rounded-xl border bg-white p-4 space-y-3 ${
-                recommended ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'
+                recommended ? 'border-logo-sky ring-2 ring-logo-sky/30' : 'border-blue-200'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -592,77 +593,84 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               />
 
               <div className="space-y-2">
-                {tier.lineItems.map((item) => (
-                  <div key={item.id} className="rounded-md border border-slate-200 p-2 space-y-1.5">
-                    <div className="flex items-center gap-2">
+                {tier.lineItems.length > 1 ? (
+                  <p className="text-[10px] text-blue-800">Drag a card or its handle up or down to change the order.</p>
+                ) : null}
+                <SortableLineItems
+                  items={tier.lineItems}
+                  onReorder={(lineItems) => patchTier(key, { lineItems })}
+                  renderItem={(item) => (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <input
+                          value={item.name}
+                          onChange={(e) => patchLine(key, item.id, { name: e.target.value })}
+                          placeholder="Line item"
+                          className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchTier(key, { lineItems: tier.lineItems.filter((line) => line.id !== item.id) })
+                          }
+                          className="p-1 text-slate-400 hover:text-red-700 cursor-pointer"
+                          aria-label="Remove line item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <input
-                        value={item.name}
-                        onChange={(e) => patchLine(key, item.id, { name: e.target.value })}
-                        placeholder="Line item"
-                        className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1"
+                        value={item.description}
+                        onChange={(e) => patchLine(key, item.id, { description: e.target.value })}
+                        placeholder="Description"
+                        className="w-full text-[11px] border border-slate-300 rounded-md px-2 py-1 bg-white"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchTier(key, { lineItems: tier.lineItems.filter((line) => line.id !== item.id) })
-                        }
-                        className="p-1 text-slate-400 hover:text-red-700 cursor-pointer"
-                        aria-label="Remove line item"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <input
+                          type="number"
+                          value={item.quantity}
+                          onChange={(e) => patchLine(key, item.id, { quantity: Number(e.target.value) })}
+                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                        />
+                        <input
+                          type="number"
+                          value={item.unitPrice}
+                          onChange={(e) => patchLine(key, item.id, { unitPrice: Number(e.target.value) })}
+                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                        />
+                        <select
+                          value={item.kind}
+                          onChange={(e) =>
+                            patchLine(key, item.id, { kind: e.target.value as EstimateLineItem['kind'] })
+                          }
+                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                        >
+                          <option value="item">Item</option>
+                          <option value="addon">Add-on</option>
+                          <option value="discount">Discount</option>
+                        </select>
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={item.optional}
+                          onChange={(e) => patchLine(key, item.id, { optional: e.target.checked })}
+                        />
+                        Optional
+                        {item.optional ? (
+                          <>
+                            <input
+                              type="checkbox"
+                              checked={item.selected}
+                              onChange={(e) => patchLine(key, item.id, { selected: e.target.checked })}
+                            />
+                            Included
+                          </>
+                        ) : null}
+                      </label>
                     </div>
-                    <input
-                      value={item.description}
-                      onChange={(e) => patchLine(key, item.id, { description: e.target.value })}
-                      placeholder="Description"
-                      className="w-full text-[11px] border border-slate-300 rounded-md px-2 py-1"
-                    />
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <input
-                        type="number"
-                        value={item.quantity}
-                        onChange={(e) => patchLine(key, item.id, { quantity: Number(e.target.value) })}
-                        className="text-xs border border-slate-300 rounded-md px-2 py-1"
-                      />
-                      <input
-                        type="number"
-                        value={item.unitPrice}
-                        onChange={(e) => patchLine(key, item.id, { unitPrice: Number(e.target.value) })}
-                        className="text-xs border border-slate-300 rounded-md px-2 py-1"
-                      />
-                      <select
-                        value={item.kind}
-                        onChange={(e) =>
-                          patchLine(key, item.id, { kind: e.target.value as EstimateLineItem['kind'] })
-                        }
-                        className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
-                      >
-                        <option value="item">Item</option>
-                        <option value="addon">Add-on</option>
-                        <option value="discount">Discount</option>
-                      </select>
-                    </div>
-                    <label className="flex items-center gap-2 text-[11px] text-slate-600">
-                      <input
-                        type="checkbox"
-                        checked={item.optional}
-                        onChange={(e) => patchLine(key, item.id, { optional: e.target.checked })}
-                      />
-                      Optional
-                      {item.optional ? (
-                        <>
-                          <input
-                            type="checkbox"
-                            checked={item.selected}
-                            onChange={(e) => patchLine(key, item.id, { selected: e.target.checked })}
-                          />
-                          Included
-                        </>
-                      ) : null}
-                    </label>
-                  </div>
-                ))}
+                  )}
+                />
               </div>
 
               <div className="flex flex-wrap gap-2">

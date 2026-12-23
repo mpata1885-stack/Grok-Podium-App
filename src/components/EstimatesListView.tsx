@@ -101,7 +101,7 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
           Loading estimates...
         </div>
       ) : estimates.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
+        <div className="rounded-lg border border-dashed border-logo-sky/50 bg-blue-50 px-4 py-12 text-center">
           <p className="text-sm font-semibold text-blue-950">No estimates yet</p>
           <p className="text-xs text-slate-500 mt-1">Create a Good / Better / Best proposal to get started.</p>
         </div>
@@ -112,7 +112,7 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
             return (
               <div
                 key={estimate.id}
-                className="rounded-lg border border-blue-200 bg-white p-4 flex flex-col md:flex-row md:items-center gap-3"
+                className="rounded-lg border border-logo-sky/40 bg-white p-4 flex flex-col md:flex-row md:items-center gap-3 shadow-xs"
               >
                 <button
                   type="button"
