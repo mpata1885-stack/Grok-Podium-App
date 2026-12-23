@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx server/podiumContactSync.test.ts && tsx server/podiumLeadSync.test.ts && tsx server/podiumLocationGuard.test.ts && tsx server/podiumEstimateSync.test.ts && tsx server/estimateEmail.test.ts && tsx server/estimateLineOrder.test.ts && tsx server/podiumContactMismatch.test.ts && tsx server/companyEmailDirectory.test.ts"
+    "test": "tsx server/podiumContactSync.test.ts && tsx server/podiumLeadSync.test.ts && tsx server/podiumContactDeleteSync.test.ts && tsx server/podiumLocationGuard.test.ts && tsx server/podiumEstimateSync.test.ts && tsx server/estimateEmail.test.ts && tsx server/estimateLineOrder.test.ts && tsx server/podiumContactMismatch.test.ts && tsx server/companyEmailDirectory.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -58,6 +58,10 @@ import {
   syncPodiumProducts,
   upsertLeadFromPodium,
 } from './podium.ts';
+import {
+  isSearchablePodiumCustomer,
+  rememberCurrentPodiumContactUid,
+} from './podiumContactReconcile.ts';
 import { localLeadRecencyMs, podiumRecordRecencyMs, PODIUM_CONTACT_SYNC_LIMIT } from './podiumContactSync.ts';
 import {
   buildEstimateEmailHtml,
@@ -583,16 +587,10 @@ function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerS
 
 function collectCustomerHits(): Array<CustomerSearchHit & { recencyMs: number }> {
   const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
-  const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
-    { name: 'salesLeads', source: 'Podium / Sales' },
-    { name: 'plumbingLeads', source: 'Plumbing' },
-    { name: 'installJobs', source: 'Install' },
-  ];
-  for (const collection of collections) {
-    for (const row of listDocs(collection.name)) {
-      const hit = leadToCustomer(row.id, row.data, collection.source);
-      if (hit) hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
-    }
+  for (const row of listDocs('salesLeads')) {
+    if (!isSearchablePodiumCustomer(row.data)) continue;
+    const hit = leadToCustomer(row.id, row.data, 'Podium / Sales');
+    if (hit) hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
   }
   return hits;
 }
@@ -671,6 +669,7 @@ export async function searchCustomers(
         const mappedUid = asString(live.uid);
         const mappedAddress = asString(live.address);
         const mapped = contactFromUnknown(live);
+        rememberCurrentPodiumContactUid(mapped.uid || mappedUid);
         const upserted = upsertLeadFromPodium({
           contactUid: mapped.uid || mappedUid,
           name: mapped.name || mappedName,
@@ -709,6 +708,9 @@ export function findCustomerHitById(id: string): CustomerSearchHit | null {
   for (const collection of collections) {
     const data = getDoc(collection.name, id);
     if (!data) continue;
+    if (collection.name === 'salesLeads' && !isSearchablePodiumCustomer(data) && String(data.podiumContactUid || '')) {
+      return null;
+    }
     const hit = leadToCustomer(id, data, collection.source);
     if (!hit) return null;
     return (

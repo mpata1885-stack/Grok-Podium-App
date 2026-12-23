@@ -39,6 +39,14 @@ import {
   selectMostRecentPodiumContacts,
   sortPodiumRecordsNewestFirst,
 } from './podiumContactSync.ts';
+import {
+  isSearchablePodiumCustomer,
+  reconcileDeletedPodiumContacts,
+  rememberCurrentPodiumContactUid,
+  removeDeletedPodiumContact,
+  saveCurrentPodiumContactUids,
+  shouldSkipDeletedPodiumUpsert,
+} from './podiumContactReconcile.ts';
 import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   clearPodiumConnection,
@@ -86,6 +94,8 @@ export const PODIUM_OAUTH_SCOPES = [
 const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
   'contact.created': ['read_contacts'],
   'contact.updated': ['read_contacts'],
+  'contact.deleted': ['read_contacts'],
+  'contact.merged': ['read_contacts'],
   'message.received': ['read_messages'],
   'message.sent': ['read_messages'],
   'call.received': ['read_calls', 'read_phones'],
@@ -97,6 +107,8 @@ const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
 export const PODIUM_WEBHOOK_EVENT_TYPES = [
   'contact.created',
   'contact.updated',
+  'contact.deleted',
+  'contact.merged',
   'message.received',
   'message.sent',
   'call.received',
@@ -118,7 +130,14 @@ export function parseScopeList(raw: string | string[] | undefined | null): strin
 export function webhookEventsForScopes(grantedScopes: string[]): string[] {
   const granted = new Set(grantedScopes.map((scope) => scope.trim()).filter(Boolean));
   if (granted.size === 0) {
-    return ['contact.created', 'contact.updated', 'message.received', 'message.sent'];
+    return [
+      'contact.created',
+      'contact.updated',
+      'contact.deleted',
+      'contact.merged',
+      'message.received',
+      'message.sent',
+    ];
   }
   return PODIUM_WEBHOOK_EVENT_TYPES.filter((eventType) => {
     const required = WEBHOOK_EVENT_SCOPES[eventType] || [];
@@ -794,8 +813,16 @@ export function contactFromUnknown(value: unknown): {
 } {
   const contact = asRecord(value);
   const after = asRecord(contact.after);
+  const before = asRecord(contact.before);
   const nested = asRecord(contact.contact);
-  const source = Object.keys(after).length > 0 ? after : Object.keys(nested).length > 0 ? nested : contact;
+  const source =
+    Object.keys(after).length > 0
+      ? after
+      : Object.keys(nested).length > 0
+        ? nested
+        : Object.keys(before).length > 0
+          ? before
+          : contact;
   const phones = asArray(source.phoneNumbers).map(contactChannelValue).filter(Boolean);
   const emails = asArray(source.emails).map(contactChannelValue).filter(Boolean);
   const channels = asArray(source.channels).map(asRecord);
@@ -1076,6 +1103,7 @@ function mappedContactToHit(
 function salesLeadHitsNewestFirst(): Array<CustomerSearchHit & { recencyMs: number }> {
   const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
   for (const row of listDocs('salesLeads')) {
+    if (!isSearchablePodiumCustomer(row.data)) continue;
     const hit = leadRowToHit(row.id, row.data, 'Podium / Sales');
     if (!hit) continue;
     hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
@@ -1222,6 +1250,7 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
   const podiumHits: CustomerSearchHit[] = [];
   for (const contact of mapped) {
     if (!contact.uid && !contact.phone && !contact.email && !contact.name) continue;
+    rememberCurrentPodiumContactUid(contact.uid);
     const upserted = upsertLeadFromPodium({
       contactUid: contact.uid,
       name: contact.name,
@@ -1261,11 +1290,13 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
 export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSearchHit | null> {
   const contactUid = uid.trim();
   if (!contactUid) return null;
+  if (shouldSkipDeletedPodiumUpsert(contactUid)) return null;
   if (!isPodiumConnected()) {
     const existing = listDocs('salesLeads').find(
       (row) => String(row.data.podiumContactUid || '') === contactUid
     );
-    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    if (!existing || !isSearchablePodiumCustomer(existing.data)) return null;
+    const hit = leadRowToHit(existing.id, existing.data, 'Podium / Sales');
     return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
   }
   const details = await fetchPodiumContactDetails({ contactUid });
@@ -1273,9 +1304,11 @@ export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSe
     const existing = listDocs('salesLeads').find(
       (row) => String(row.data.podiumContactUid || '') === contactUid
     );
-    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    if (!existing || !isSearchablePodiumCustomer(existing.data)) return null;
+    const hit = leadRowToHit(existing.id, existing.data, 'Podium / Sales');
     return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
   }
+  rememberCurrentPodiumContactUid(details.uid || contactUid);
   const upserted = upsertLeadFromPodium({
     contactUid: details.uid || contactUid,
     name: details.name,
@@ -1302,6 +1335,13 @@ function eventPodiumRecencyMs(payload: JsonRecord, contactUid: string): number {
     podiumRecordRecencyMs(payload),
     podiumIdTimestampMs(contactUid)
   );
+}
+
+function contactUidFromDeletedEvent(payload: JsonRecord): string {
+  const data = asRecord(payload.data);
+  const before = asRecord(data.before);
+  const after = asRecord(data.after);
+  return firstString(before.uid, data.uid, after.uid, payload.uid);
 }
 
 function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
@@ -1504,6 +1544,14 @@ export function upsertLeadFromPodium(input: {
   podiumRecencyMs?: number;
 }): { leadId: string; collection: 'salesLeads' | 'plumbingLeads'; created: boolean } {
   ensureSharedWorkspace();
+  if (shouldSkipDeletedPodiumUpsert(input.contactUid)) {
+    const existingDeleted = findExistingLead(input);
+    return {
+      leadId: existingDeleted?.id || '',
+      collection: existingDeleted?.collection || 'salesLeads',
+      created: false,
+    };
+  }
   const existing = findExistingLead(input);
   const ts = nowIso();
   const podiumRecencyMs = nextStoredPodiumRecencyMs(input.contactUid, input.podiumRecencyMs, existing?.data);
@@ -1549,6 +1597,7 @@ export function upsertLeadFromPodium(input: {
     }
     updates.podiumSyncedAt = ts;
     patchDoc(existing.collection, existing.id, updates);
+    rememberCurrentPodiumContactUid(input.contactUid);
     return { leadId: existing.id, collection: existing.collection, created: false };
   }
 
@@ -1573,6 +1622,7 @@ export function upsertLeadFromPodium(input: {
     createdAt: ts,
     updatedAt: ts,
   });
+  rememberCurrentPodiumContactUid(input.contactUid);
   return { leadId: id, collection: 'salesLeads', created: true };
 }
 
@@ -1811,6 +1861,12 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   const conversations = await fetchPodiumConversationsForSync(locationUid);
   const contactsScanned = listedContacts.length;
   podiumSyncProgress.syncContactsScanned = contactsScanned;
+  const currentContactUids = new Set(
+    listedContacts
+      .map((contact) => contactFromUnknown(contact).uid)
+      .filter(Boolean)
+  );
+  if (currentContactUids.size > 0) saveCurrentPodiumContactUids(currentContactUids);
 
   type SyncCandidate = {
     kind: 'contact' | 'conversation';
@@ -1826,13 +1882,19 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
         value: { kind: 'contact' as const, contact, conversation: null },
       };
     }),
-    ...conversations.map((conversation) => {
+    ...conversations.flatMap((conversation) => {
       const mapped = contactFromConversation(conversation);
-      return {
-        key: podiumContactSyncKey(mapped),
-        recencyMs: podiumRecordRecencyMs(conversation),
-        value: { kind: 'conversation' as const, contact: conversation, conversation },
-      };
+      if (currentContactUids.size > 0 && (!mapped.uid || !currentContactUids.has(mapped.uid))) {
+        return [];
+      }
+      if (mapped.uid && shouldSkipDeletedPodiumUpsert(mapped.uid)) return [];
+      return [
+        {
+          key: podiumContactSyncKey(mapped),
+          recencyMs: podiumRecordRecencyMs(conversation),
+          value: { kind: 'conversation' as const, contact: conversation, conversation },
+        },
+      ];
     }),
   ];
   const selectedContacts = selectMostRecentPodiumContacts(rankedCandidates, PODIUM_CONTACT_SYNC_LIMIT);
@@ -1870,6 +1932,8 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       (conversationKey && recentKeys.has(conversationKey)) ||
       (contact.uid && recentUids.has(contact.uid));
     if (!inRecentBatch) continue;
+    if (currentContactUids.size > 0 && (!contact.uid || !currentContactUids.has(contact.uid))) continue;
+    if (contact.uid && shouldSkipDeletedPodiumUpsert(contact.uid)) continue;
     if (!contact.email || !contact.address || !contact.uid) {
       const hydrated = await fetchPodiumContactDetails({
         contactUid: contact.uid,
@@ -1941,6 +2005,14 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   }
 
   repairPlaceholderPodiumLeadNames();
+  if (currentContactUids.size > 0) {
+    const reconciled = reconcileDeletedPodiumContacts(currentContactUids);
+    if (reconciled.removed || reconciled.hidden) {
+      console.log(
+        `Removed ${reconciled.removed} and hid ${reconciled.hidden} Podium contacts that no longer exist.`
+      );
+    }
+  }
   const message = formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
   setMeta('podium_last_contact_sync_scanned', String(contactsScanned));
@@ -3122,6 +3194,53 @@ export function registerPodiumRoutes(app: Express): void {
         });
         return;
       }
+      if (eventType === 'contact.deleted' || eventType === 'contact.merged') {
+        const deletedUid = contactUidFromDeletedEvent(payload) || extracted.contactUid;
+        const survivingUid =
+          eventType === 'contact.merged' ? firstString(asRecord(asRecord(payload.data).after).uid) : '';
+        if (deletedUid && deletedUid !== survivingUid) {
+          removeDeletedPodiumContact(deletedUid);
+        }
+        if (survivingUid) {
+          rememberCurrentPodiumContactUid(survivingUid);
+          const after = contactFromUnknown(asRecord(payload.data).after || payload.data);
+          upsertLeadFromPodium({
+            contactUid: survivingUid,
+            name: after.name,
+            phone: after.phone,
+            email: after.email,
+            address: after.address,
+            note: `Podium ${eventType}${after.name ? ` for ${after.name}` : ''}.`,
+            podiumRecencyMs: extracted.podiumRecencyMs,
+          });
+        }
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: false,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
+      if (eventType === 'contact.created' || eventType === 'contact.updated') {
+        rememberCurrentPodiumContactUid(extracted.contactUid);
+      } else if (extracted.contactUid && shouldSkipDeletedPodiumUpsert(extracted.contactUid)) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
       const upserted = upsertLeadFromPodium(extracted);
       markPodiumWebhookEventProcessed(eventId, upserted.leadId, upserted.collection);
       res.json({
@@ -3130,7 +3249,7 @@ export function registerPodiumRoutes(app: Express): void {
         skipped: false,
         eventId,
         eventType,
-        leadId: upserted.leadId,
+        leadId: upserted.leadId || null,
         created: upserted.created,
       });
     } catch (err) {
