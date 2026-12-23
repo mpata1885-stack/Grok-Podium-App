@@ -27,11 +27,18 @@ function firstString(...values: unknown[]): string {
 }
 
 function parseTimestampMs(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (value <= 0) return 0;
     return value < 1e12 ? value * 1000 : value;
   }
   const raw = firstString(value);
   if (!raw) return 0;
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+    return numeric < 1e12 ? numeric * 1000 : numeric;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) return 0;
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
@@ -90,6 +97,48 @@ function timestampFallbackFromIds(record: JsonRecord): number {
     if (timestampMs > 0) return timestampMs;
   }
   return 0;
+}
+
+function storedPodiumRecencyMs(data: JsonRecord): number {
+  const stored = Math.max(
+    0,
+    parseTimestampMs(data.podiumRecencyMs),
+    parseTimestampMs(data.podium_recency_ms),
+    parseTimestampMs(data.podiumRecencyAt),
+    parseTimestampMs(data.podium_recency_at)
+  );
+  return isPlausibleTimestampMs(stored) ? stored : 0;
+}
+
+/** Combine Podium activity stamps without using local DB save times. */
+export function mergePodiumRecencyMs(...values: unknown[]): number {
+  return Math.max(0, ...values.map(parseTimestampMs));
+}
+
+/**
+ * Recency for ranking stored leads.
+ * Podium contacts use dedicated Podium recency and UUIDv7/ULID timestamps so local
+ * re-saves (`podiumSyncedAt` / `updatedAt`) never reorder older contacts ahead of newer ones.
+ * Manually created leads without a Podium UID still fall back to created/updated stamps.
+ */
+export function localLeadRecencyMs(data: JsonRecord): number {
+  const podiumUid = firstString(data.podiumContactUid, data.podium_contact_uid, data.contactUid);
+  const storedRecency = storedPodiumRecencyMs(data);
+  const uidStamp = podiumIdTimestampMs(podiumUid || firstString(data.uid));
+  if (storedRecency > 0 || uidStamp > 0 || podiumUid) {
+    return Math.max(storedRecency, uidStamp);
+  }
+  const stamps = [
+    data.updatedAt,
+    data.updated_at,
+    data.createdAt,
+    data.created_at,
+    data.createdDate,
+    data.created_date,
+  ]
+    .map(parseTimestampMs)
+    .filter((value) => value > 0);
+  return stamps.length > 0 ? Math.max(...stamps) : 0;
 }
 
 /** Recency used to keep the 50 newest Podium contacts: latest activity, then a valid ID timestamp. */

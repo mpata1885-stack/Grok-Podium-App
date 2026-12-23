@@ -8,6 +8,8 @@ import {
   formatPodiumContactSyncSummary,
   podiumContactSyncKey,
   podiumConversationMessagesPath,
+  localLeadRecencyMs,
+  mergePodiumRecencyMs,
   podiumIdTimestampMs,
   podiumRecordRecencyMs,
   rankFetchedPodiumContacts,
@@ -231,6 +233,52 @@ async function testMultiPagePaginationKeepsNewestFromLaterPages() {
   assert.equal(
     formatPodiumContactSyncSummary(50, 587),
     'Synced 50 most recent contacts (scanned 587 total)'
+  );
+}
+
+{
+  const uuidV7 = uuidV7FromMs(Date.parse('2026-12-18T00:00:00.000Z'));
+  const recency = localLeadRecencyMs({
+    podiumContactUid: uuidV7,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-06-01T00:00:00.000Z',
+    podiumSyncedAt: '2026-12-22T12:00:00.000Z',
+  });
+  assert.equal(recency, Date.parse('2026-12-18T00:00:00.000Z'));
+  assert.equal(
+    localLeadRecencyMs({ podiumContactUid: uuidV7 }),
+    Date.parse('2026-12-18T00:00:00.000Z')
+  );
+  assert.equal(
+    localLeadRecencyMs({
+      podiumContactUid: uuidV7,
+      podiumRecencyMs: Date.parse('2026-12-21T15:00:00.000Z'),
+      podiumSyncedAt: '2026-12-22T18:19:00.000Z',
+      updatedAt: '2026-12-22T18:19:00.000Z',
+    }),
+    Date.parse('2026-12-21T15:00:00.000Z')
+  );
+  assert.equal(
+    localLeadRecencyMs({
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+    }),
+    Date.parse('2026-03-01T00:00:00.000Z')
+  );
+  assert.equal(
+    mergePodiumRecencyMs('2026-12-20T00:00:00.000Z', Date.parse('2026-12-22T17:07:00.000Z')),
+    Date.parse('2026-12-22T17:07:00.000Z')
+  );
+  assert.equal(mergePodiumRecencyMs(0, undefined, ''), 0);
+  assert.equal(
+    localLeadRecencyMs({
+      podiumContactUid: 'uid-distinct-a',
+      podiumRecencyMs: 0,
+      createdAt: '2026-12-22T23:29:20.437Z',
+      updatedAt: '2026-12-22T23:29:20.437Z',
+      podiumSyncedAt: '2026-12-22T23:29:20.437Z',
+    }),
+    0
   );
 }
 

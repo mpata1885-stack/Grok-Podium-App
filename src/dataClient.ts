@@ -74,6 +74,8 @@ export interface PodiumStatus {
   connected: boolean;
   statusLabel: 'Not configured' | 'Ready to connect' | 'Connected';
   locationUid: string;
+  locationName?: string;
+  blockedLocation?: boolean;
   webhookStatus: string;
   webhookUid: string | null;
   webhookError: string | null;
@@ -201,6 +203,35 @@ export async function registerPodiumWebhook(): Promise<{
   eventTypes: string[];
 }> {
   return api('/api/podium/register-webhook', { method: 'POST', body: '{}' });
+}
+
+export interface PodiumLocationOption {
+  uid: string;
+  name: string;
+  archived: boolean;
+}
+
+export async function fetchPodiumLocations(): Promise<{
+  currentLocationUid: string;
+  currentLocationName: string;
+  blockedCurrentLocation?: boolean;
+  locations: PodiumLocationOption[];
+}> {
+  return api('/api/podium/locations');
+}
+
+export async function switchPodiumLocation(locationUid: string): Promise<{
+  ok: boolean;
+  locationUid: string;
+  locationName: string;
+  webhookStatus: string;
+  webhookError: string | null;
+  syncStarted: boolean;
+}> {
+  return api('/api/podium/location', {
+    method: 'POST',
+    body: JSON.stringify({ locationUid }),
+  });
 }
 
 export async function syncPodiumProducts(): Promise<{

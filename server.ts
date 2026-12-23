@@ -6,7 +6,12 @@ import express from 'express';
 import { GenerateContentResponse, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getIdentity } from './cursor/identity.ts';
 import { openStore } from './server/store.ts';
-import { isPublicPodiumPath, registerPodiumRoutes, type PodiumRequest } from './server/podium.ts';
+import {
+  isPublicPodiumPath,
+  registerPodiumRoutes,
+  repairPlaceholderPodiumLeadNames,
+  type PodiumRequest,
+} from './server/podium.ts';
 import { isPublicMicrosoftPath, registerMicrosoftRoutes } from './server/microsoft.ts';
 import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
@@ -1213,6 +1218,14 @@ ${contextSummary ? `LIVE DISPATCH WORKSPACE SNAPSHOT (JSON):\n${contextSummary}`
 // ---------------------------------------------------------------------------
 async function startServer() {
   openStore();
+  try {
+    const repaired = repairPlaceholderPodiumLeadNames();
+    if (repaired > 0) {
+      console.log(`Repaired ${repaired} Podium lead name${repaired === 1 ? '' : 's'} from contact.updated notes.`);
+    }
+  } catch (err) {
+    console.warn('Podium placeholder name repair skipped:', err instanceof Error ? err.message : err);
+  }
   const app = express();
   const httpServer = http.createServer(app);
   app.use(
