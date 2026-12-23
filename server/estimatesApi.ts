@@ -289,6 +289,70 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
   return estimate;
 }
 
+const DEFAULT_ESTIMATE_EMAIL_NOTE =
+  'Thanks for having us out today! Here are the Good, Better, and Best options we discussed.';
+
+function personalNoteForFormattedEmail(message: string): string {
+  const text = message.trim();
+  if (!text) return DEFAULT_ESTIMATE_EMAIL_NOTE;
+  if (/here is your Monomoy Mechanical Good \/ Better \/ Best HVAC estimate/i.test(text)) {
+    return DEFAULT_ESTIMATE_EMAIL_NOTE;
+  }
+  return text;
+}
+
+async function sendFormattedEstimateEmail(input: {
+  estimate: HvacEstimate;
+  req: Request;
+  to: string;
+  ccList?: string[];
+  subject?: string;
+  personalNote?: string;
+}): Promise<{ estimate: HvacEstimate; from: string; to: string }> {
+  if (!isMicrosoftConfigured()) {
+    throw new Error('Microsoft 365 is not configured. Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.');
+  }
+  if (!isMicrosoftConnected()) {
+    throw new Error('Connect Microsoft 365 before emailing an estimate.');
+  }
+  const origin = resolvePublicBaseUrl(input.req);
+  const viewUrl = `${origin}/estimate/${input.estimate.shareToken}`;
+  const subject = input.subject?.trim() || defaultEstimateEmailSubject(input.estimate.estimateNumber);
+  const html = buildEstimateEmailHtml({
+    estimate: input.estimate,
+    personalNote: input.personalNote || '',
+    viewUrl,
+    financingApplyUrl: getFinancingApplyUrl(),
+  });
+  await sendMicrosoftMail({
+    to: [input.to],
+    cc: input.ccList || [],
+    subject,
+    html,
+  });
+  const fromEmail = getMicrosoftTokens()?.userEmail || '';
+  const sentAt = nowIso();
+  const history = [
+    ...(input.estimate.emailHistory || []),
+    { at: sentAt, to: input.to, cc: (input.ccList || []).join(', '), subject, from: fromEmail },
+  ].slice(-25);
+  const next = persistEstimate({
+    ...input.estimate,
+    customerEmail: input.estimate.customerEmail || input.to,
+    status: input.estimate.status === 'Draft' ? 'Sent' : input.estimate.status,
+    sentAt: input.estimate.sentAt || sentAt,
+    emailedAt: sentAt,
+    emailedTo: input.to,
+    emailSendCount: (input.estimate.emailSendCount || 0) + 1,
+    emailHistory: history,
+  });
+  return {
+    estimate: await syncPersistedEstimate(next, 'sent_email', input.req, actorName(input.req)),
+    from: fromEmail,
+    to: input.to,
+  };
+}
+
 async function syncPersistedEstimate(
   estimate: HvacEstimate,
   event: EstimatePodiumSyncEvent,
@@ -1058,54 +1122,26 @@ export function registerEstimateRoutes(app: Express): void {
             systemSummary: clampStr(asString(body.systemSummary), 4000),
           })
         : estimate;
-    if (!isMicrosoftConfigured()) {
-      sendError(res, 400, 'Microsoft 365 is not configured. Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.');
-      return;
-    }
-    if (!isMicrosoftConnected()) {
-      sendError(res, 400, 'Connect Microsoft 365 before emailing an estimate.');
-      return;
-    }
-    const origin = resolvePublicBaseUrl(req);
-    const viewUrl = `${origin}/estimate/${estimateForSend.shareToken}`;
-    const html = buildEstimateEmailHtml({
-      estimate: estimateForSend,
-      personalNote,
-      viewUrl,
-      financingApplyUrl: getFinancingApplyUrl(),
-    });
     try {
-      await sendMicrosoftMail({
-        to: [to],
-        cc: ccList,
+      const sent = await sendFormattedEstimateEmail({
+        estimate: estimateForSend,
+        req,
+        to,
+        ccList,
         subject,
-        html,
-      });
-      const fromEmail = getMicrosoftTokens()?.userEmail || '';
-      const sentAt = nowIso();
-      const history = [
-        ...(estimateForSend.emailHistory || []),
-        { at: sentAt, to, cc: ccList.join(', '), subject, from: fromEmail },
-      ].slice(-25);
-      const next = persistEstimate({
-        ...estimateForSend,
-        customerEmail: estimateForSend.customerEmail || to,
-        status: estimateForSend.status === 'Draft' ? 'Sent' : estimateForSend.status,
-        sentAt: estimateForSend.sentAt || sentAt,
-        emailedAt: sentAt,
-        emailedTo: to,
-        emailSendCount: (estimateForSend.emailSendCount || 0) + 1,
-        emailHistory: history,
+        personalNote,
       });
       res.json({
         ok: true,
-        estimate: await syncPersistedEstimate(next, 'sent_email', req, actorName(req)),
-        from: fromEmail,
-        to,
+        estimate: sent.estimate,
+        from: sent.from,
+        to: sent.to,
         savedToSentItems: true,
       });
     } catch (err) {
-      sendError(res, 502, err instanceof Error ? err.message : 'Unable to send the estimate email.');
+      const message = err instanceof Error ? err.message : 'Unable to send the estimate email.';
+      const status = /not configured|Connect Microsoft 365/i.test(message) ? 400 : 502;
+      sendError(res, status, message);
     }
   });
 
@@ -1118,21 +1154,54 @@ export function registerEstimateRoutes(app: Express): void {
     const estimate = hydrateEstimate(row);
     const body = asRecord(req.body);
     const message = clampStr(asString(body.message), 1600);
-    if (!message) {
-      sendError(res, 400, 'Message text is required.');
-      return;
-    }
     const phone = clampPhone(asString(body.phone) || estimate.customerPhone, VALIDATION_LIMITS.phoneMax);
     const email = clampStr(asString(body.email) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
     const channel = resolvePodiumSendChannel(body.channel, phone, email);
     if (channel === 'phone') {
+      if (!message) {
+        sendError(res, 400, 'Message text is required.');
+        return;
+      }
       const normalizedPhone = normalizePhoneForPodium(phone);
       if (!normalizedPhone) {
         sendError(res, 400, 'Add a valid customer phone number before sending a Podium text.');
         return;
       }
     } else if (!isValidEmailAddress(email)) {
-      sendError(res, 400, 'Add a valid customer email before sending through Podium email.');
+      sendError(res, 400, 'Add a valid customer email before sending the formatted estimate.');
+      return;
+    }
+    if (channel === 'email') {
+      try {
+        const sent = await sendFormattedEstimateEmail({
+          estimate: {
+            ...estimate,
+            customerPhone: phone || estimate.customerPhone,
+            customerEmail: email || estimate.customerEmail,
+          },
+          req,
+          to: email,
+          personalNote: personalNoteForFormattedEmail(message),
+        });
+        res.json({
+          ok: true,
+          estimate: sent.estimate,
+          channel: 'email',
+          delivery: 'microsoft365',
+          from: sent.from,
+          to: sent.to,
+        });
+      } catch (err) {
+        const sendMessage = err instanceof Error ? err.message : 'Unable to send the formatted estimate email.';
+        const status = /not configured|Connect Microsoft 365/i.test(sendMessage) ? 400 : 502;
+        sendError(
+          res,
+          status,
+          /Connect Microsoft 365|not configured/i.test(sendMessage)
+            ? `${sendMessage} Podium email can only send a plain-text message, so estimate emails go through Microsoft 365.`
+            : sendMessage
+        );
+      }
       return;
     }
     try {

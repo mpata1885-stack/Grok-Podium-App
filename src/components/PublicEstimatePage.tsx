@@ -207,7 +207,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                     recommended={estimate.recommendedTier === tier.key}
                     accepted={estimate.acceptedTier === tier.key}
                     locked={accepted || declined}
-                    financingApplyUrl={financingApplyUrl}
                     initiallyExpanded={optionMatchesExpand(tier, expandOptionId)}
                     onView={() => setViewTier(tier)}
                     onSign={() => {
@@ -216,6 +215,16 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                     }}
                   />
                 ))}
+              </div>
+              <div className="print-hidden mt-4 flex justify-center">
+                <a
+                  href={financingApplyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-full max-w-sm items-center justify-center rounded-md border border-emerald-700 bg-white px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+                >
+                  Apply for Financing
+                </a>
               </div>
             </section>
           </main>
@@ -294,11 +303,10 @@ const OptionCard: React.FC<{
   recommended: boolean;
   accepted: boolean;
   locked: boolean;
-  financingApplyUrl: string;
   initiallyExpanded: boolean;
   onView: () => void;
   onSign: () => void;
-}> = ({ tier, recommended, accepted, locked, financingApplyUrl, initiallyExpanded, onView, onSign }) => {
+}> = ({ tier, recommended, accepted, locked, initiallyExpanded, onView, onSign }) => {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const included = useMemo(() => tier.lineItems.filter(isLineIncluded), [tier.lineItems]);
   const total = tierTotal(tier);
@@ -345,9 +353,8 @@ const OptionCard: React.FC<{
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-slate-700">We propose the following:</div>
           {description ? (
-            <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
               <p
                 className={`text-sm text-slate-600 whitespace-pre-wrap ${
                   expanded ? '' : 'line-clamp-4 print:line-clamp-none'
@@ -366,6 +373,7 @@ const OptionCard: React.FC<{
               ) : null}
             </div>
           ) : null}
+          <div className="mt-2 text-xs font-semibold text-slate-700">We propose the following:</div>
           <ul className="mt-2 space-y-1.5">
             {visibleItems.map((item) => (
               <li key={item.id} className="text-xs text-slate-700">
@@ -389,15 +397,6 @@ const OptionCard: React.FC<{
           <div className="text-[11px] font-bold tracking-[0.12em] uppercase text-slate-500">Total Price</div>
           <div className="mt-1 text-3xl font-bold text-slate-900 tabular-nums">{formatMoney(total)}</div>
         </div>
-
-        <a
-          href={financingApplyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="print-hidden mt-1 inline-flex w-full items-center justify-center rounded-md border border-emerald-700 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
-        >
-          Apply for Financing
-        </a>
       </div>
       <div className="print-hidden grid grid-cols-2 border-t border-slate-200">
         <button
