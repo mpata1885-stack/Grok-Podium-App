@@ -1201,4 +1201,159 @@ await runScenario({
   }
 }
 
+await runScenario({
+  existingAttributes: true,
+  handler: async (baseUrl, calls) => {
+    const mattUid = '01a27f1b-b154-7b38-bfb4-6d67ce1e43f9';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/v4/fsm/accounts')) {
+        return jsonResponse({
+          data: [
+            {
+              uid: 'acct-matt',
+              locationUid: PREFERRED_PODIUM_LOCATION_UID,
+              contacts: [{ contactUid: mattUid, role: 'owner' }],
+            },
+          ],
+        });
+      }
+      if (url.includes('/v4/fsm/properties')) {
+        if (url.includes('contactUid=')) return jsonResponse({ data: [] });
+        return jsonResponse({
+          data: [
+            {
+              uid: '01a29fcb-f659-7d53-b72c-2a4ede161284',
+              name: 'Matt Patalano',
+              accountUid: 'acct-matt',
+              locationUid: PREFERRED_PODIUM_LOCATION_UID,
+              address: { line1: '10 Pequot Way', city: 'Canton', state: 'MA', postalCode: '02021' },
+              contacts: [],
+            },
+          ],
+        });
+      }
+      if (url.includes(`/v4/contacts/${mattUid}`) && !url.includes('/attributes/')) {
+        return jsonResponse({ message: 'contact uid is not a supported identifier' }, 404);
+      }
+      if (url.includes('/v4/contacts/mnpatalano%40example.com') || url.includes('/v4/contacts/mnpatalano@example.com')) {
+        return jsonResponse({
+          data: {
+            uid: mattUid,
+            name: 'Matt Patalano',
+            phoneNumbers: ['+17812610758'],
+            emails: ['mnpatalano@example.com'],
+            conversations: [{ uid: CONVERSATION_UID }],
+          },
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const created = await fetch(`${baseUrl}/api/estimates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Matt Patalano',
+          customerPhone: '7812610758',
+          customerEmail: 'mnpatalano@example.com',
+          customerAddress: '',
+          podiumContactUid: mattUid,
+          recommendedTier: 'better',
+          tiers: sampleTiers(),
+        }),
+      });
+      assert.equal(created.status, 200);
+      const createdBody = (await created.json()) as {
+        estimate: { id: string; shareToken: string; customerAddress: string };
+      };
+      const opened = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}`);
+      assert.equal(opened.status, 200);
+      const openedBody = (await opened.json()) as { estimate: Record<string, unknown> };
+      assert.equal(openedBody.estimate.customerAddress, '10 Pequot Way, Canton, MA, 02021');
+
+      const approved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: 'good', note: 'Signed by: Matt Pat' }),
+      });
+      assert.equal(approved.status, 200);
+      const acceptedStored = getEstimate(createdBody.estimate.id);
+      assert.equal(acceptedStored?.status, 'Accepted');
+
+      const emailed = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: 'mnpatalano@example.com' }),
+      });
+      assert.equal(emailed.status, 200);
+      const emailedBody = (await emailed.json()) as { estimate: Record<string, unknown> };
+      assert.equal(emailedBody.estimate.status, 'Sent');
+      assert.equal(emailedBody.estimate.acceptedTier, '');
+      assert.equal(emailedBody.estimate.acceptedNote, '');
+      assert.equal(emailedBody.estimate.customerAddress, '10 Pequot Way, Canton, MA, 02021');
+      const publicAfterEmail = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}`);
+      const publicBody = (await publicAfterEmail.json()) as { estimate: Record<string, unknown> };
+      assert.equal(publicBody.estimate.status, 'Sent');
+      assert.equal(publicBody.estimate.acceptedTier, '');
+      assert.equal(publicBody.estimate.customerAddress, '10 Pequot Way, Canton, MA, 02021');
+      const statusWritesAfterEmail = calls
+        .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
+        .map((call) => String(call.body.value || ''));
+      assert.equal(statusWritesAfterEmail.at(-1), 'Sent');
+      const lastPriceCallAfterEmail = [...calls]
+        .reverse()
+        .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
+      assert.equal(lastPriceCallAfterEmail?.method, 'DELETE');
+
+      const reapproved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: 'better', note: 'Signed by: Matthew Pata' }),
+      });
+      assert.equal(reapproved.status, 200);
+      const unsold = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/unsell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(unsold.status, 200);
+      const staleSave = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'Accepted',
+          customerEmail: 'mnpatalano@example.com',
+          acceptedTier: 'better',
+          acceptedNote: 'Signed by: Matthew Pata',
+        }),
+      });
+      assert.equal(staleSave.status, 200);
+      const staleBody = (await staleSave.json()) as { estimate: Record<string, unknown> };
+      assert.equal(staleBody.estimate.status, 'Sent');
+      assert.equal(staleBody.estimate.acceptedTier, '');
+      const emailedAgain = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: 'mnpatalano@example.com' }),
+      });
+      assert.equal(emailedAgain.status, 200);
+      const emailedAgainBody = (await emailedAgain.json()) as { estimate: Record<string, unknown> };
+      assert.equal(emailedAgainBody.estimate.status, 'Sent');
+      assert.equal(emailedAgainBody.estimate.acceptedTier, '');
+      const publicAfterUnsellEmail = await fetch(
+        `${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}`
+      );
+      const publicAfterUnsellBody = (await publicAfterUnsellEmail.json()) as {
+        estimate: Record<string, unknown>;
+      };
+      assert.equal(publicAfterUnsellBody.estimate.status, 'Sent');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  },
+});
+
 console.log('podiumEstimateSync tests passed');

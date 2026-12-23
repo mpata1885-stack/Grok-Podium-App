@@ -54,6 +54,7 @@ import {
   mergeContactProperties,
   parseStoredProperties,
   propertiesFromContactRecord,
+  propertiesFromUnknown,
   type PodiumContactProperty,
 } from './podiumProperties.ts';
 import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
@@ -68,6 +69,7 @@ import {
   getMeta,
   getPricebookItemByPodiumUid,
   listDocs,
+  listEstimates,
   listRecentPodiumWebhookEvents,
   markPodiumWebhookEventProcessed,
   patchDoc,
@@ -921,17 +923,93 @@ async function lookupMappedContact(identifier: string): Promise<MappedPodiumCont
   return null;
 }
 
-async function fetchFsmPropertiesForContact(contactUid: string): Promise<PodiumContactProperty[]> {
+const FSM_LIST_MAX_PAGES = 50;
+
+function fsmListPath(
+  resource: 'properties' | 'accounts',
+  locationUid: string,
+  filters: Record<string, string> = {}
+): string {
+  const params = new URLSearchParams({
+    limit: '100',
+    archived: 'false',
+    locationUid,
+    ...filters,
+  });
+  return `/fsm/${resource}?${params.toString()}`;
+}
+
+async function fetchFsmAccountRows(
+  locationUid: string,
+  filters: Record<string, string> = {}
+): Promise<JsonRecord[]> {
+  try {
+    return await paginatePodium(fsmListPath('accounts', locationUid, { type: 'customer', ...filters }), FSM_LIST_MAX_PAGES);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('Podium account lookup skipped:', message);
+    return [];
+  }
+}
+
+async function fetchFsmPropertiesForContact(
+  contactUid: string,
+  input: { phone?: string; email?: string } = {}
+): Promise<PodiumContactProperty[]> {
   const uid = contactUid.trim();
   if (!uid || !isPodiumConnected()) return [];
   try {
     const locationUid = await resolvePodiumLocationUid();
     if (isBlockedPodiumLocation(locationUid) || isCurrentPodiumLocationBlocked()) return [];
-    const rows = await paginatePodium(
-      `/fsm/properties?limit=100&archived=false&locationUid=${encodeURIComponent(locationUid)}&contactUid=${encodeURIComponent(uid)}`,
-      10
-    );
-    return indexPropertiesByContactUid(rows).get(uid) || [];
+    const collected: PodiumContactProperty[] = [];
+    try {
+      const linkedRows = await paginatePodium(
+        fsmListPath('properties', locationUid, { contactUid: uid }),
+        10
+      );
+      collected.push(...propertiesFromUnknown(linkedRows));
+    } catch (err) {
+      console.warn(
+        'Podium contact property lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
+
+    const accountFilters: Array<{ filters: Record<string, string>; requireContactUid: boolean }> = [
+      { filters: { contactUid: uid }, requireContactUid: false },
+    ];
+    const phone = normalizePhoneForPodium(input.phone || '');
+    const email = String(input.email || '').trim().toLowerCase();
+    if (phone) accountFilters.push({ filters: { phone }, requireContactUid: true });
+    if (email) accountFilters.push({ filters: { email }, requireContactUid: true });
+
+    const seenAccounts = new Set<string>();
+    for (const { filters, requireContactUid } of accountFilters) {
+      const accounts = await fetchFsmAccountRows(locationUid, filters);
+      for (const account of accounts) {
+        const accountUid = firstString(account.uid, account.id);
+        if (!accountUid || seenAccounts.has(accountUid)) continue;
+        const accountContacts = asArray(account.contacts)
+          .map((item) => firstString(asRecord(item).contactUid, asRecord(item).uid, item))
+          .filter(Boolean);
+        if (requireContactUid && !accountContacts.includes(uid)) continue;
+        if (accountContacts.length > 0 && !accountContacts.includes(uid)) continue;
+        seenAccounts.add(accountUid);
+        try {
+          const accountRows = await paginatePodium(
+            fsmListPath('properties', locationUid, { accountUid }),
+            10
+          );
+          collected.push(...propertiesFromUnknown(accountRows));
+        } catch (err) {
+          console.warn(
+            'Podium account property lookup skipped:',
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+    }
+    return mergeContactProperties(collected);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn('Podium property lookup skipped:', message);
@@ -945,11 +1023,9 @@ async function fetchFsmPropertiesByContactUid(): Promise<Map<string, PodiumConta
     if (isBlockedPodiumLocation(locationUid) || isCurrentPodiumLocationBlocked()) {
       return new Map();
     }
-    const rows = await paginatePodium(
-      `/fsm/properties?limit=100&archived=false&locationUid=${encodeURIComponent(locationUid)}`,
-      20
-    );
-    return indexPropertiesByContactUid(rows);
+    const rows = await paginatePodium(fsmListPath('properties', locationUid), FSM_LIST_MAX_PAGES);
+    const accounts = await fetchFsmAccountRows(locationUid);
+    return indexPropertiesByContactUid(rows, accounts);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn('Podium property list skipped:', message);
@@ -969,10 +1045,30 @@ function withContactProperties<T extends MappedPodiumContact>(
   };
 }
 
-async function attachFsmProperties(contact: MappedPodiumContact): Promise<MappedPodiumContact> {
+async function attachFsmProperties(
+  contact: MappedPodiumContact,
+  input: { phone?: string; email?: string } = {}
+): Promise<MappedPodiumContact> {
   if (!contact.uid) return contact;
-  const fsmProperties = await fetchFsmPropertiesForContact(contact.uid);
+  const fsmProperties = await fetchFsmPropertiesForContact(contact.uid, {
+    phone: contact.phone || input.phone,
+    email: contact.email || input.email,
+  });
   return withContactProperties(contact, fsmProperties);
+}
+
+function contactLookupIdentifiers(input: {
+  contactUid?: string;
+  phone?: string;
+  email?: string;
+  conversationUid?: string;
+}): string[] {
+  const phone = String(input.phone || '').trim();
+  const normalizedPhone = normalizePhoneForPodium(phone);
+  return [input.contactUid, input.conversationUid, normalizedPhone, phone, input.email]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .filter((value, index, all) => all.indexOf(value) === index);
 }
 
 async function fetchPodiumContactDetails(input: {
@@ -982,44 +1078,34 @@ async function fetchPodiumContactDetails(input: {
   conversationUid?: string;
 }): Promise<MappedPodiumContact | null> {
   const contactUid = String(input.contactUid || '').trim();
-  if (contactUid) {
+  const identifiers = contactLookupIdentifiers(input);
+  for (const identifier of identifiers) {
     try {
-      const mapped = await lookupMappedContact(contactUid);
-      if (mapped) {
-        if (mapped.uid && mapped.uid !== contactUid) return null;
-        return attachFsmProperties({ ...mapped, uid: mapped.uid || contactUid });
-      }
-      const conversationUid = String(input.conversationUid || '').trim();
-      if (conversationUid && conversationUid !== contactUid) {
-        const byConversation = await lookupMappedContact(conversationUid);
-        if (byConversation?.uid === contactUid) {
-          return attachFsmProperties(byConversation);
-        }
-      }
+      const mapped = await lookupMappedContact(identifier);
+      if (!mapped) continue;
+      if (contactUid && mapped.uid && mapped.uid !== contactUid) continue;
+      return attachFsmProperties(
+        { ...mapped, uid: mapped.uid || contactUid },
+        { phone: input.phone, email: input.email }
+      );
     } catch (err) {
       console.warn('Podium contact lookup skipped:', err instanceof Error ? err.message : err);
     }
-    return null;
   }
-
-  const identifiers = [input.phone, input.email, input.conversationUid]
-    .map((value) => String(value || '').trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
-  for (const identifier of identifiers) {
-    if (seen.has(identifier)) continue;
-    seen.add(identifier);
-    try {
-      const mapped = await lookupMappedContact(identifier);
-      if (mapped) return attachFsmProperties(mapped);
-    } catch (err) {
-      console.warn(
-        'Podium contact lookup skipped:',
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
-  return null;
+  if (!contactUid) return null;
+  const properties = await fetchFsmPropertiesForContact(contactUid, {
+    phone: input.phone,
+    email: input.email,
+  });
+  if (properties.length === 0) return null;
+  return {
+    uid: contactUid,
+    name: '',
+    phone: String(input.phone || '').trim(),
+    email: String(input.email || '').trim(),
+    properties,
+    address: addressFromProperties(properties),
+  };
 }
 
 export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boolean> {
@@ -1401,7 +1487,24 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
   };
 }
 
-export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSearchHit | null> {
+function contactLookupHints(contactUid: string): {
+  phone: string;
+  email: string;
+  conversationUid: string;
+} {
+  const lead = listDocs('salesLeads').find((row) => String(row.data.podiumContactUid || '') === contactUid);
+  const estimate = listEstimates().find((row) => String(row.data.podiumContactUid || '') === contactUid);
+  return {
+    phone: firstString(lead?.data.customerPhone, lead?.data.phone, estimate?.data.customerPhone),
+    email: firstString(lead?.data.customerEmail, lead?.data.email, estimate?.data.customerEmail),
+    conversationUid: firstString(lead?.data.podiumConversationUid, estimate?.data.podiumConversationUid),
+  };
+}
+
+export async function hydratePodiumContactByUid(
+  uid: string,
+  hints: { phone?: string; email?: string; conversationUid?: string } = {}
+): Promise<CustomerSearchHit | null> {
   const contactUid = uid.trim();
   if (!contactUid) return null;
   if (shouldSkipDeletedPodiumUpsert(contactUid)) return null;
@@ -1413,7 +1516,13 @@ export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSe
     const hit = leadRowToHit(existing.id, existing.data, 'Podium / Sales');
     return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
   }
-  const details = await fetchPodiumContactDetails({ contactUid });
+  const storedHints = contactLookupHints(contactUid);
+  const details = await fetchPodiumContactDetails({
+    contactUid,
+    phone: firstString(hints.phone, storedHints.phone),
+    email: firstString(hints.email, storedHints.email),
+    conversationUid: firstString(hints.conversationUid, storedHints.conversationUid),
+  });
   if (!details) {
     const existing = listDocs('salesLeads').find(
       (row) => String(row.data.podiumContactUid || '') === contactUid
@@ -2894,7 +3003,16 @@ export async function fetchPodiumContactSnapshot(input: {
   email?: string;
 }): Promise<PodiumContactSnapshot | null> {
   const contactUid = String(input.contactUid || '').trim();
-  const identifiers = contactUid ? [contactUid] : contactIdentifiers(input);
+  const storedHints = contactUid ? contactLookupHints(contactUid) : { phone: '', email: '', conversationUid: '' };
+  const lookupInput = {
+    contactUid,
+    conversationUid: String(input.conversationUid || storedHints.conversationUid || '').trim(),
+    phone: String(input.phone || storedHints.phone || '').trim(),
+    email: String(input.email || storedHints.email || '').trim(),
+  };
+  const identifiers = contactUid
+    ? contactLookupIdentifiers(lookupInput)
+    : contactIdentifiers(lookupInput);
   for (const identifier of identifiers) {
     try {
       const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
@@ -2903,7 +3021,7 @@ export async function fetchPodiumContactSnapshot(input: {
       const source = Object.keys(payload).length > 0 ? payload : result.json;
       const mapped = contactFromUnknown(source);
       if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
-      if (contactUid && mapped.uid && mapped.uid !== contactUid) return null;
+      if (contactUid && mapped.uid && mapped.uid !== contactUid) continue;
       return {
         uid: mapped.uid || contactUid,
         name: mapped.name,

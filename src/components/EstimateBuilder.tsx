@@ -333,6 +333,36 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     return fallbackAddress;
   };
 
+  useEffect(() => {
+    const contactUid = estimate.podiumContactUid.trim();
+    if (!contactUid) return;
+    let cancelled = false;
+    void hydratePodiumContact(contactUid)
+      .then((hydrated) => {
+        if (cancelled) return;
+        const hydratedAddress = applyCustomerProperties(
+          hydrated.properties,
+          hydrated.customerAddress || estimate.customerAddress || ''
+        );
+        setDraft((prev) => {
+          if (prev.id !== estimate.id) return prev;
+          const nextAddress = prev.customerAddress.trim()
+            ? prev.customerAddress
+            : hydratedAddress || prev.customerAddress;
+          return {
+            ...prev,
+            customerAddress: nextAddress,
+            customerPhone: prev.customerPhone || hydrated.customerPhone,
+            customerEmail: prev.customerEmail || hydrated.customerEmail,
+          };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [estimate.id, estimate.podiumContactUid, estimate.customerAddress]);
+
   const applyCustomer = (hit: CustomerSearchHit) => {
     const nextAddress = applyCustomerProperties(hit.properties, hit.customerAddress || '');
     setDraft((prev) => ({

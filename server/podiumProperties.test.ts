@@ -127,4 +127,44 @@ import { BLOCKED_PODIUM_LOCATION_UID, PREFERRED_PODIUM_LOCATION_UID } from './po
   assert.equal(matt[0]?.uid, 'prop-home');
 }
 
+{
+  const indexed = indexPropertiesByContactUid(
+    [
+      {
+        uid: 'prop-account-home',
+        accountUid: 'acct-matt',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        address: { line1: '10 Pequot Way', city: 'Canton', state: 'MA', postalCode: '02021' },
+        contacts: [],
+      },
+      {
+        uid: 'prop-other-home',
+        accountUid: 'acct-other',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        address: { line1: '22 Shore Rd', city: 'Chatham', state: 'MA', postalCode: '02633' },
+        contacts: [],
+      },
+    ],
+    [
+      {
+        uid: 'acct-matt',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        contacts: [{ contactUid: '01a27f1b-b154-7b38-bfb4-6d67ce1e43f9', role: 'owner' }],
+      },
+      {
+        uid: 'acct-other',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        contacts: [{ contactUid: 'contact-other', role: 'owner' }],
+      },
+    ]
+  );
+  const matt = indexed.get('01a27f1b-b154-7b38-bfb4-6d67ce1e43f9') || [];
+  assert.equal(matt.length, 1);
+  assert.equal(matt[0]?.uid, 'prop-account-home');
+  assert.equal(matt[0]?.address.includes('10 Pequot Way'), true);
+  const other = indexed.get('contact-other') || [];
+  assert.equal(other.length, 1);
+  assert.equal(other[0]?.uid, 'prop-other-home');
+}
+
 console.log('podiumProperties tests passed');
