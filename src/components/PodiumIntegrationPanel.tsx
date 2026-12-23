@@ -343,6 +343,12 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 </p>
               ) : null}
 
+              {status.connected && status.hasReadFsmCustomers === false ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                  This connection does not include <code>read_fsm_customers</code>. Reconnect Podium OAuth to import contact property addresses.
+                </p>
+              ) : null}
+
               {status.pricebookLastSyncError ? (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                   Pricebook sync: {status.pricebookLastSyncError}

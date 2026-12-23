@@ -83,6 +83,12 @@ export interface PricebookItem {
   updatedAt: string;
 }
 
+export interface CustomerPropertyHit {
+  uid: string;
+  name: string;
+  address: string;
+}
+
 export interface CustomerSearchHit {
   id: string;
   customerName: string;
@@ -92,6 +98,7 @@ export interface CustomerSearchHit {
   podiumContactUid: string;
   podiumUrl: string;
   source: string;
+  properties?: CustomerPropertyHit[];
 }
 
 export const DEFAULT_TIER_COPY: Record<
