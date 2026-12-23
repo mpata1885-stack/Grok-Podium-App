@@ -289,6 +289,79 @@ export async function sendMicrosoftMail(input: {
   }
 }
 
+export interface MicrosoftCompanyDirectoryUser {
+  email: string;
+  name: string;
+}
+
+function microsoftDirectoryEmail(user: JsonRecord): string {
+  return firstString(user.mail, user.userPrincipalName);
+}
+
+export async function listMicrosoftCompanyDirectoryUsers(): Promise<{
+  ok: boolean;
+  users: MicrosoftCompanyDirectoryUser[];
+  error: string | null;
+}> {
+  if (!isMicrosoftConnected()) {
+    return { ok: false, users: [], error: 'Microsoft 365 is not connected.' };
+  }
+  const users: MicrosoftCompanyDirectoryUser[] = [];
+  const seen = new Set<string>();
+  const addUser = (email: string, name: string) => {
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    users.push({ email: trimmed, name: name.trim() || trimmed });
+  };
+
+  const tokens = getMicrosoftTokens();
+  if (tokens?.userEmail) {
+    addUser(tokens.userEmail, tokens.displayName || tokens.userEmail);
+  }
+
+  try {
+    const me = await graphFetch(GRAPH_ME_URL);
+    if (me.ok) {
+      addUser(firstString(me.json.mail, me.json.userPrincipalName), firstString(me.json.displayName));
+    }
+  } catch (err) {
+    if (!users.length) {
+      return {
+        ok: false,
+        users: [],
+        error: err instanceof Error ? err.message : 'Unable to read the Microsoft 365 profile.',
+      };
+    }
+  }
+
+  let nextUrl = 'https://graph.microsoft.com/v1.0/users?$select=displayName,mail,userPrincipalName,accountEnabled&$top=999';
+  for (let page = 0; page < 10 && nextUrl; page += 1) {
+    const result = await graphFetch(nextUrl);
+    if (!result.ok) {
+      const permissionDenied = result.status === 401 || result.status === 403;
+      return {
+        ok: users.length > 0,
+        users,
+        error: permissionDenied
+          ? 'Microsoft 365 can read the signed-in mailbox with User.Read, but listing company users needs User.Read.All or Directory.Read.All.'
+          : graphErrorMessage(result, 'Unable to list Microsoft 365 users'),
+      };
+    }
+    const rows = Array.isArray(result.json.value) ? result.json.value : [];
+    for (const row of rows) {
+      const user = asRecord(row);
+      if (user.accountEnabled === false) continue;
+      addUser(microsoftDirectoryEmail(user), firstString(user.displayName));
+    }
+    nextUrl = firstString(result.json['@odata.nextLink']);
+  }
+
+  return { ok: true, users, error: null };
+}
+
 function isoOrNull(ms: number): string | null {
   return ms > 0 ? new Date(ms).toISOString() : null;
 }

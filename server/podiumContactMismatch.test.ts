@@ -130,7 +130,7 @@ const calls: RecordedCall[] = [];
 const attributes = [
   { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
   { uid: ATTR_STATUS, label: 'Estimate Status' },
-  { uid: ATTR_LINK, label: 'Latest Estimate Link' },
+  { uid: ATTR_LINK, label: 'Estimate Link', dataType: 'URL' },
 ];
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

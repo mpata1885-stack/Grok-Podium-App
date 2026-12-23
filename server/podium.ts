@@ -569,6 +569,80 @@ export async function listPodiumLocations(forceRefresh = false): Promise<{
   };
 }
 
+export interface PodiumCompanyDirectoryUser {
+  uid: string;
+  email: string;
+  name: string;
+}
+
+function podiumUserLocationUids(user: JsonRecord): string[] {
+  return asArray(user.locations)
+    .map((item) => firstString(asRecord(item).uid, asRecord(item).locationUid, item))
+    .filter(Boolean);
+}
+
+export function podiumUserBelongsToAllowedLocation(user: JsonRecord, locationUid: string): boolean {
+  const locations = podiumUserLocationUids(user);
+  if (locations.some((uid) => isBlockedPodiumLocation(uid))) {
+    const allowed = locations.filter((uid) => !isBlockedPodiumLocation(uid));
+    if (allowed.length === 0) return false;
+  }
+  if (!locationUid || locations.length === 0) return true;
+  return locations.includes(locationUid);
+}
+
+export function mapPodiumCompanyDirectoryUser(user: JsonRecord): PodiumCompanyDirectoryUser | null {
+  if (user.archived === true) return null;
+  const email = firstString(user.email).trim();
+  if (!email) return null;
+  const name = [firstString(user.firstName), firstString(user.lastName)].filter(Boolean).join(' ').trim();
+  return {
+    uid: firstString(user.uid, user.id),
+    email,
+    name: name || email,
+  };
+}
+
+export async function listPodiumCompanyDirectoryUsers(): Promise<{
+  ok: boolean;
+  users: PodiumCompanyDirectoryUser[];
+  error: string | null;
+}> {
+  if (!isPodiumConnected()) {
+    return { ok: false, users: [], error: 'Podium is not connected.' };
+  }
+  if (isCurrentPodiumLocationBlocked()) {
+    return { ok: false, users: [], error: BLOCKED_PODIUM_RECONNECT_ERROR };
+  }
+  try {
+    const locationUid = await resolvePodiumLocationUid();
+    if (isBlockedPodiumLocation(locationUid)) {
+      return { ok: false, users: [], error: BLOCKED_PODIUM_RECONNECT_ERROR };
+    }
+    const allowedLocationUid =
+      locationUid === PREFERRED_PODIUM_LOCATION_UID ? locationUid : PREFERRED_PODIUM_LOCATION_UID;
+    const rows = await paginatePodium('/users?limit=100&includeAgents=false', 10);
+    const users: PodiumCompanyDirectoryUser[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!podiumUserBelongsToAllowedLocation(row, allowedLocationUid)) continue;
+      const mapped = mapPodiumCompanyDirectoryUser(row);
+      if (!mapped) continue;
+      const key = mapped.email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      users.push(mapped);
+    }
+    return { ok: true, users, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      users: [],
+      error: err instanceof Error ? err.message : 'Unable to list Podium users.',
+    };
+  }
+}
+
 export async function switchPodiumLocation(
   req: Request,
   locationUid: string

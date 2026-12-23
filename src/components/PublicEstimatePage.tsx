@@ -30,7 +30,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   const [viewTier, setViewTier] = useState<EstimateTier | null>(null);
   const [signTier, setSignTier] = useState<EstimateTier | null>(null);
   const [signerName, setSignerName] = useState('');
-  const [note, setNote] = useState('');
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
 
@@ -38,8 +37,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
     void fetchPublicEstimate(shareToken)
       .then((next) => {
         setEstimate(next);
-        setSignerName(next.customerName || '');
-        setNote(next.acceptedNote || '');
+        setSignerName('');
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load this estimate.'));
   }, [shareToken]);
@@ -98,10 +96,10 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
     if (!signTier) return;
     const name = signerName.trim();
     if (!name) {
-      setApproveError('Enter your name to sign and accept this option.');
+      setApproveError('Type your full name for signature to accept this option.');
       return;
     }
-    const signedNote = [`Signed by: ${name}`, note.trim()].filter(Boolean).join('\n');
+    const signedNote = `Signed by: ${name}`;
     setApproving(true);
     setApproveError(null);
     void approvePublicEstimate(shareToken, signTier.key, signedNote)
@@ -229,11 +227,9 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
         <SignModal
           tier={signTier}
           signerName={signerName}
-          note={note}
           approving={approving}
           error={approveError}
           onNameChange={setSignerName}
-          onNoteChange={setNote}
           onClose={() => setSignTier(null)}
           onConfirm={submitApproval}
         />
@@ -462,35 +458,23 @@ const BreakdownRow: React.FC<{ item: EstimateLineItem }> = ({ item }) => (
 const SignModal: React.FC<{
   tier: EstimateTier;
   signerName: string;
-  note: string;
   approving: boolean;
   error: string | null;
   onNameChange: (value: string) => void;
-  onNoteChange: (value: string) => void;
   onClose: () => void;
   onConfirm: () => void;
-}> = ({ tier, signerName, note, approving, error, onNameChange, onNoteChange, onClose, onConfirm }) => (
+}> = ({ tier, signerName, approving, error, onNameChange, onClose, onConfirm }) => (
   <ModalShell title={`Sign & Accept ${optionHeading(tier)}`} onClose={onClose}>
     <p className="text-sm text-slate-600">
-      Confirm that you want to approve this option for {formatMoney(tierTotal(tier))}. Type your name to sign.
+      Confirm that you want to approve this option for {formatMoney(tierTotal(tier))}.
     </p>
     <label className="block mt-4 text-xs font-semibold text-slate-700">
-      Full name
+      Type Full Name for Signature
       <input
         value={signerName}
         onChange={(event) => onNameChange(event.target.value)}
         className="mt-1 w-full text-sm border border-slate-300 rounded-md px-3 py-2"
-        placeholder="Your name"
-      />
-    </label>
-    <label className="block mt-3 text-xs font-semibold text-slate-700">
-      Optional note
-      <textarea
-        value={note}
-        onChange={(event) => onNoteChange(event.target.value)}
-        rows={3}
-        className="mt-1 w-full text-sm border border-slate-300 rounded-md px-3 py-2"
-        placeholder="Questions, preferred install timing, or approval notes"
+        autoComplete="name"
       />
     </label>
     {error ? <div className="mt-3 text-xs text-red-700">{error}</div> : null}
