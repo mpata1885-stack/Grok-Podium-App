@@ -34,15 +34,15 @@ export const LeadPhotosModal: React.FC<LeadPhotosModalProps> = ({ target, onClos
         <div
           className={`px-5 py-3.5 text-white flex items-center justify-between gap-3 shrink-0 ${
             isDocuments
-              ? 'bg-gradient-to-r from-emerald-900 to-emerald-700'
+              ? 'bg-gradient-to-r from-blue-900 to-blue-700'
               : 'bg-gradient-to-r from-blue-900 to-blue-700'
           }`}
         >
           <div className="min-w-0 flex items-center gap-2.5">
             {isDocuments ? (
-              <FileText className="w-4 h-4 text-emerald-200 shrink-0" />
+              <FileText className="w-4 h-4 text-blue-200 shrink-0" />
             ) : (
-              <Camera className="w-4 h-4 text-emerald-200 shrink-0" />
+              <Camera className="w-4 h-4 text-blue-200 shrink-0" />
             )}
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-white truncate">
@@ -51,7 +51,7 @@ export const LeadPhotosModal: React.FC<LeadPhotosModalProps> = ({ target, onClos
               {target.subtitle && (
                 <p
                   className={`text-[11px] truncate ${
-                    isDocuments ? 'text-emerald-100' : 'text-blue-100'
+                    isDocuments ? 'text-blue-100' : 'text-blue-100'
                   }`}
                 >
                   {target.subtitle}

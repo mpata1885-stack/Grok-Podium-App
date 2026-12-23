@@ -294,7 +294,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {isDocumentsMode ? (
-            <FileText className="w-4 h-4 text-emerald-700" />
+            <FileText className="w-4 h-4 text-blue-700" />
           ) : (
             <Camera className="w-4 h-4 text-blue-700" />
           )}
@@ -533,7 +533,7 @@ export const LeadPhotosSection: React.FC<LeadPhotosSectionProps> = ({
               {activeIsPdf ? (
                 loadingPdf ? (
                   <div className="py-12 flex flex-col items-center gap-2 text-slate-300 text-xs">
-                    <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
                     <span>Loading PDF document...</span>
                   </div>
                 ) : pdfLoadError ? (

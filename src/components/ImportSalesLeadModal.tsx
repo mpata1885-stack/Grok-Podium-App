@@ -632,7 +632,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                   >
                     {copiedPrompt ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-700" />
+                        <Check className="w-3 h-3 text-blue-700" />
                         <span>Copied Prompt</span>
                       </>
                     ) : (
@@ -1034,20 +1034,20 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
               </div>
 
               {/* Mass Save Discount / Rebate */}
-              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-md flex flex-wrap items-center justify-between gap-3">
+              <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-md flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <Leaf className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span className="text-xs font-semibold text-emerald-950">
+                  <Leaf className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span className="text-xs font-semibold text-blue-950">
                     Mass Save Discount / Rebate?
                   </span>
-                  <div className="inline-flex items-center rounded border border-emerald-300 bg-white overflow-hidden">
+                  <div className="inline-flex items-center rounded border border-blue-300 bg-white overflow-hidden">
                     <button
                       type="button"
                       onClick={() => setHasMassSaveRebate(true)}
                       className={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                         hasMassSaveRebate
-                          ? 'bg-emerald-700 text-white'
-                          : 'text-slate-700 hover:bg-emerald-50'
+                          ? 'bg-blue-700 text-white'
+                          : 'text-slate-700 hover:bg-blue-50'
                       }`}
                     >
                       Yes
@@ -1058,7 +1058,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                         setHasMassSaveRebate(false);
                         setMassSaveRebateAmountInput('');
                       }}
-                      className={`px-2.5 py-1 text-xs font-semibold border-l border-emerald-300 cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-semibold border-l border-blue-300 cursor-pointer ${
                         !hasMassSaveRebate
                           ? 'bg-slate-700 text-white'
                           : 'text-slate-700 hover:bg-slate-50'
@@ -1072,7 +1072,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                   <div className="flex items-center gap-1.5">
                     <label
                       htmlFor="import-mass-save-amount"
-                      className="text-xs font-medium text-emerald-900 whitespace-nowrap"
+                      className="text-xs font-medium text-blue-900 whitespace-nowrap"
                     >
                       Rebate ($):
                     </label>
@@ -1085,7 +1085,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
                       value={massSaveRebateAmountInput}
                       onChange={(e) => setMassSaveRebateAmountInput(e.target.value)}
                       placeholder="e.g. 10000"
-                      className="w-28 px-2.5 py-1 text-xs font-mono tabular-nums bg-white border border-emerald-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      className="w-28 px-2.5 py-1 text-xs font-mono tabular-nums bg-white border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                     />
                   </div>
                 )}

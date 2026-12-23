@@ -378,7 +378,7 @@ export const DispatchChatView: React.FC<DispatchChatViewProps> = ({
       </div>
 
       {/* Scrollable Message Thread */}
-      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4 bg-[#F3F8F5]">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4 bg-[#EEEEEE]">
         {messages.length === 0 ? (
           <div className="max-w-2xl mx-auto py-8 space-y-6">
             <div className="space-y-1.5">

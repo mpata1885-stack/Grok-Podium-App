@@ -497,9 +497,9 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
       title: 'Scheduled Installs',
       subtitle: 'Booked on the Weekly Install Crew Schedule or currently in progress',
       volumeLabel: 'Total Scheduled Sales Volume',
-      volumeToneClass: 'text-teal-800',
-      headerBgClass: 'bg-teal-50/80 hover:bg-teal-50 border-teal-200',
-      borderClass: 'border-teal-200',
+      volumeToneClass: 'text-blue-800',
+      headerBgClass: 'bg-blue-50/80 hover:bg-blue-50 border-blue-200',
+      borderClass: 'border-blue-200',
       emptyText: 'No scheduled installs match your current filter.',
       jobs: sections.scheduled,
       showScheduleInfo: true,
@@ -521,9 +521,9 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
       title: 'Completed Installs',
       subtitle: 'Finished installations and archived sold estimates',
       volumeLabel: 'Total Completed Sales Volume',
-      volumeToneClass: 'text-emerald-700',
-      headerBgClass: 'bg-emerald-50/75 hover:bg-emerald-50 border-emerald-200',
-      borderClass: 'border-emerald-200',
+      volumeToneClass: 'text-blue-700',
+      headerBgClass: 'bg-blue-50/75 hover:bg-blue-50 border-blue-200',
+      borderClass: 'border-blue-200',
       emptyText: 'No completed installs recorded yet.',
       jobs: sections.completed,
       showScheduleInfo: true,
@@ -688,7 +688,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                 <span className="text-slate-300">·</span>
                 <span className="text-slate-600">
                   Deposit:{' '}
-                  <strong className={hasDeposit ? 'text-emerald-700' : 'text-amber-800'}>
+                  <strong className={hasDeposit ? 'text-blue-700' : 'text-amber-800'}>
                     {hasDeposit
                       ? job.depositDate
                         ? `Yes (${formatShortDate(job.depositDate)})`
@@ -712,7 +712,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                     <span className="text-slate-300">·</span>
                     <span className="text-slate-600">
                       Mass Save:{' '}
-                      <strong className="font-mono tabular-nums text-emerald-700">
+                      <strong className="font-mono tabular-nums text-blue-700">
                         {job.massSaveRebateAmount && job.massSaveRebateAmount > 0
                           ? formatCurrency(job.massSaveRebateAmount)
                           : 'Yes'}
@@ -748,7 +748,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
             {job.status === 'completed' && (
               <>
                 <span className="text-slate-300">·</span>
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Completed
                 </span>
@@ -826,7 +826,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
           <label
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap select-none cursor-pointer ${
               gaveSchedule
-                ? 'bg-emerald-50 border-emerald-400 text-emerald-900 hover:bg-emerald-100'
+                ? 'bg-blue-50 border-blue-400 text-blue-900 hover:bg-blue-100'
                 : needsGaveScheduleOrange
                   ? 'bg-white border-orange-400 text-orange-950 hover:bg-orange-50'
                   : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -838,7 +838,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
               onChange={(e) =>
                 void onUpdateJob(job.id, { gaveSchedule: e.target.checked })
               }
-              className="w-3.5 h-3.5 rounded border-slate-400 text-emerald-700 focus:ring-emerald-600/30 cursor-pointer"
+              className="w-3.5 h-3.5 rounded border-slate-400 text-blue-700 focus:ring-blue-600/30 cursor-pointer"
             />
             <span>Gave Schedule</span>
           </label>
@@ -847,7 +847,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
             <label
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap select-none cursor-pointer ${
                 electricChecked
-                  ? 'bg-teal-50 border-teal-400 text-teal-900 hover:bg-teal-100'
+                  ? 'bg-blue-50 border-blue-400 text-blue-900 hover:bg-blue-100'
                   : needsGaveScheduleOrange
                     ? 'bg-white border-orange-300 text-slate-800 hover:bg-orange-50'
                     : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -859,7 +859,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                 onChange={(e) =>
                   void onUpdateJob(job.id, { electricChecked: e.target.checked })
                 }
-                className="w-3.5 h-3.5 rounded border-slate-400 text-teal-700 focus:ring-teal-600/30 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-slate-400 text-blue-700 focus:ring-blue-600/30 cursor-pointer"
               />
               <span>Electric</span>
             </label>
@@ -898,7 +898,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                   setCompletingJobId(null);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-md whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md whitespace-nowrap cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>{isCompleting ? 'Completing...' : 'Mark Completed'}</span>
@@ -1158,7 +1158,7 @@ export const SoldEstimatesView: React.FC<SoldEstimatesViewProps> = ({
                             {metrics.totalDeposits > 0 && (
                               <>
                                 <span className="text-slate-300" aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums text-emerald-700">
+                                <span className="font-mono tabular-nums text-blue-700">
                                   Deposits Collected: {formatCurrency(metrics.totalDeposits)}
                                 </span>
                               </>

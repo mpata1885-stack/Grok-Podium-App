@@ -97,7 +97,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
               Checking Microsoft 365 connection...
             </div>
           ) : (
-            <div className={`rounded-md border px-3 py-2 ${connected ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+            <div className={`rounded-md border px-3 py-2 ${connected ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
               <span>From: </span>
               <span className="font-semibold">
                 {connected ? status?.email || 'Connected Microsoft 365 account' : 'Not connected'}
@@ -190,7 +190,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
             </div>
           ) : null}
           {success ? (
-            <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
+            <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-blue-900">
               {success}
             </div>
           ) : null}

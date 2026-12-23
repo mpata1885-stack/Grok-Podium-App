@@ -285,7 +285,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <div className="text-sm font-bold text-blue-950 truncate">{draft.estimateNumber}</div>
             <div className="text-[11px] text-slate-500">Good / Better / Best builder</div>
             {emailedBadgeLabel(draft) ? (
-              <div className="mt-1 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+              <div className="mt-1 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
                 {emailedBadgeLabel(draft)}
               </div>
             ) : null}
@@ -863,7 +863,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 </div>
               </div>
               {sendChannel === 'email' ? (
-                <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-950">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] text-blue-950">
                   Podium email can only deliver a plain-text message. This send uses Microsoft 365 so the customer receives the formatted Good / Better / Best estimate.
                 </div>
               ) : (

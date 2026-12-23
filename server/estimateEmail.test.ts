@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
 import {
   EMAIL_DESCRIPTION_PREVIEW_CHARS,
+  EMAIL_LOGO_URL,
   buildEstimateEmailHtml,
   buildEstimateEmailText,
   emailOptionPreviewText,
@@ -148,6 +149,13 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
   assert.ok(totalIndex > bulletIndex);
   assert.ok(viewIndex >= 0 && financingIndex > viewIndex);
   assert.equal(html.split('Apply for Financing').length - 1, 1);
+  assert.equal(
+    EMAIL_LOGO_URL,
+    'https://dispatchflow-hvac-production.up.railway.app/assets/monomoy-mechanical-logo.png'
+  );
+  assert.match(html, /https:\/\/dispatchflow-hvac-production\.up\.railway\.app\/assets\/monomoy-mechanical-logo\.png/);
+  assert.equal(html.includes('localhost'), false);
+  assert.equal(html.includes('Gemini_Generated'), false);
   assert.match(html, /Show more/);
   assert.match(html, /expand=better#option-better/);
   assert.match(

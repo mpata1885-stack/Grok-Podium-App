@@ -76,7 +76,7 @@ function getJobStatusPresentation(job: InstallJob): {
   if (job.status === 'completed') {
     return {
       statusLabel: 'Completed',
-      toneClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      toneClass: 'bg-blue-50 text-blue-800 border-blue-200',
       category: 'completed',
     };
   }
@@ -90,14 +90,14 @@ function getJobStatusPresentation(job: InstallJob): {
   if (job.status === 'in_progress') {
     return {
       statusLabel: 'In Progress',
-      toneClass: 'bg-teal-50 text-teal-800 border-teal-200',
+      toneClass: 'bg-blue-50 text-blue-800 border-blue-200',
       category: 'active_jobs',
     };
   }
   if (job.startDate.trim()) {
     return {
       statusLabel: `Scheduled (${formatShortDate(job.startDate)})`,
-      toneClass: 'bg-teal-50 text-teal-800 border-teal-200',
+      toneClass: 'bg-blue-50 text-blue-800 border-blue-200',
       category: 'active_jobs',
     };
   }
@@ -235,7 +235,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Toolbar: Search, Status Category Filter, and Sort */}
-      <div className="bg-white border border-emerald-200/90 rounded-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      <div className="bg-white border border-blue-200/90 rounded-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           <div className="flex-1 min-w-[220px]">
             <PageCustomerLookup
@@ -247,7 +247,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 bg-emerald-50/90 border border-emerald-200/80 rounded-md overflow-x-auto">
+          <div className="flex items-center gap-1 p-0.5 bg-blue-50/90 border border-blue-200/80 rounded-md overflow-x-auto">
             {(
               [
                 { id: 'all', label: `All (${allMassSaveItems.length})` },
@@ -262,8 +262,8 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
                 onClick={() => setFilter(tab.id)}
                 className={`px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   filter === tab.id
-                    ? 'bg-emerald-700 text-white shadow-xs'
-                    : 'text-emerald-950/75 hover:text-emerald-950 hover:bg-white/75'
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'text-blue-950/75 hover:text-blue-950 hover:bg-white/75'
                 }`}
               >
                 {tab.label}
@@ -273,12 +273,12 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <ArrowUpDown className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <ArrowUpDown className="w-3.5 h-3.5 text-blue-700 shrink-0" />
           <select
             aria-label="Sort Mass Save records"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as MassSaveSort)}
-            className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+            className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
           >
             <option value="date_desc">Date: Newest First</option>
             <option value="date_asc">Date: Oldest First</option>
@@ -289,15 +289,15 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
       </div>
 
       {/* Main Mass Save Directory */}
-      <div className="bg-white border border-emerald-200/90 rounded-lg overflow-hidden">
-        <div className="px-4 py-2.5 bg-emerald-50/80 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white border border-blue-200/90 rounded-lg overflow-hidden">
+        <div className="px-4 py-2.5 bg-blue-50/80 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Leaf className="w-4 h-4 text-emerald-700" />
-            <h2 className="text-sm font-bold text-emerald-950">
+            <Leaf className="w-4 h-4 text-blue-700" />
+            <h2 className="text-sm font-bold text-blue-950">
               Mass Save Sold Estimates ({filteredItems.length})
             </h2>
-            <span className="text-emerald-300" aria-hidden="true">·</span>
-            <span className="text-xs font-mono tabular-nums font-semibold text-emerald-900">
+            <span className="text-blue-300" aria-hidden="true">·</span>
+            <span className="text-xs font-mono tabular-nums font-semibold text-blue-900">
               {metrics.totalRebates > 0
                 ? `${formatUsd(metrics.totalRebates)} Total Tracked Discounts`
                 : 'Showing sold estimates with a Mass Save discount'}
@@ -307,7 +307,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
 
         {filteredItems.length === 0 ? (
           <div className="p-10 text-center space-y-2">
-            <Leaf className="w-6 h-6 text-emerald-600/70 mx-auto" />
+            <Leaf className="w-6 h-6 text-blue-600/70 mx-auto" />
             <p className="text-sm font-semibold text-slate-800">
               {allMassSaveItems.length === 0
                 ? 'No sold estimates with a Mass Save discount yet.'
@@ -334,7 +334,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
                       openItemDetails();
                     }
                   }}
-                  className="group px-4 py-2.5 hover:bg-emerald-50/40 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 cursor-pointer"
+                  className="group px-4 py-2.5 hover:bg-blue-50/40 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 cursor-pointer"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -345,7 +345,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
                         <CopyNameButton name={item.customerName} />
                       </span>
 
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono tabular-nums">
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded bg-blue-100 text-blue-900 border border-blue-300 font-mono tabular-nums">
                         {item.rebateAmount > 0
                           ? `Mass Save ${formatUsd(item.rebateAmount)}`
                           : 'Mass Save Discount'}
@@ -455,7 +455,7 @@ export const MassSaveView: React.FC<MassSaveViewProps> = ({
                       title="View or upload documents (pictures & PDFs)"
                       className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md border whitespace-nowrap transition-colors cursor-pointer ${
                         item.photoCount > 0
-                          ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                          ? 'bg-blue-50 text-blue-900 border-blue-300 hover:bg-blue-100'
                           : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                       }`}
                     >

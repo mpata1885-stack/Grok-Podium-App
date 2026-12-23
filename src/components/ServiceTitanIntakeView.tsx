@@ -1141,9 +1141,9 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
     <div className="max-w-4xl mx-auto space-y-5">
       {/* Confirmation Banner After Saving */}
       {queuedNotice && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-emerald-900">
-            <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+        <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-blue-900">
+            <Check className="w-4 h-4 text-blue-700 shrink-0" />
             <span>
               <strong>{queuedNotice.label}</strong>{' '}
               {queuedNotice.updatedExisting ? 'updated on ' : 'saved to '}
@@ -1156,7 +1156,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
             <button
               type="button"
               onClick={onGoToInstallBoard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100/60 rounded-md cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-white border border-blue-300 hover:bg-blue-100/60 rounded-md cursor-pointer"
             >
               <span>Open Dispatch</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -1164,7 +1164,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
             <button
               type="button"
               onClick={onGoToSoldEstimates || onGoToInstallBoard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
             >
               <span>Open Install Schedule</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -1376,7 +1376,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                   ? 'bg-slate-50 border-slate-300'
                   : lat === 0 && lng === 0
                     ? 'bg-amber-50/70 border-amber-300'
-                    : 'bg-emerald-50/50 border-emerald-200'
+                    : 'bg-blue-50/50 border-blue-200'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -1393,7 +1393,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                     Verifying street address with Google Places...
                   </span>
                 ) : lat !== 0 || lng !== 0 ? (
-                  <span className="text-[11px] font-semibold text-emerald-700">
+                  <span className="text-[11px] font-semibold text-blue-700">
                     {addressAutoVerified
                       ? 'Verified via Google Places'
                       : 'Verified coordinates ready'}
@@ -1631,7 +1631,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                     className={`px-1.5 py-0.5 text-[10px] font-bold font-mono tabular-nums rounded border transition-colors whitespace-nowrap ${
                       halfSaleAmount > 0
                         ? parsedDepositAmount === halfSaleAmount
-                          ? 'bg-emerald-700 text-white border-emerald-700 cursor-pointer'
+                          ? 'bg-blue-700 text-white border-blue-700 cursor-pointer'
                           : 'bg-blue-50 hover:bg-blue-700 text-blue-800 hover:text-white border-blue-300 cursor-pointer'
                         : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                     }`}
@@ -1708,7 +1708,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
             <div
               className={`p-3.5 rounded-md border space-y-3 ${
                 hasMassSaveRebate
-                  ? 'bg-emerald-50/40 border-emerald-200'
+                  ? 'bg-blue-50/40 border-blue-200'
                   : 'bg-slate-50/70 border-slate-200'
               }`}
             >
@@ -1743,7 +1743,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                     onClick={() => setHasMassSaveRebate(true)}
                     className={`px-3.5 py-1.5 text-xs font-semibold border-l border-slate-300 transition-colors cursor-pointer ${
                       hasMassSaveRebate
-                        ? 'bg-emerald-700 text-white'
+                        ? 'bg-blue-700 text-white'
                         : 'text-slate-600 hover:bg-slate-50'
                     }`}
                   >
@@ -1768,7 +1768,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
                     value={massSaveRebateAmountInput}
                     onChange={(e) => setMassSaveRebateAmountInput(e.target.value)}
                     placeholder="e.g., 3000"
-                    className="w-full sm:max-w-xs px-2.5 py-2 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
+                    className="w-full sm:max-w-xs px-2.5 py-2 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
               )}
@@ -1872,7 +1872,7 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span
                   className={`text-xs font-medium ${
-                    qualifiesAsDeposited ? 'text-emerald-700' : 'text-amber-800'
+                    qualifiesAsDeposited ? 'text-blue-700' : 'text-amber-800'
                   }`}
                 >
                   {qualifiesAsDeposited
@@ -1943,8 +1943,8 @@ export const PodiumIntakeView: React.FC<ServiceTitanIntakeViewProps> = ({
             >
               {copiedPrompt ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-700" />
-                  <span className="text-emerald-700">Prompt Copied</span>
+                  <Check className="w-3.5 h-3.5 text-blue-700" />
+                  <span className="text-blue-700">Prompt Copied</span>
                 </>
               ) : (
                 <>

@@ -6,6 +6,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const CONTACT_PHONE = '(508) 987-4822';
 const CONTACT_EMAIL = 'mpatalano@monomoymechanical.com';
 export const EMAIL_DESCRIPTION_PREVIEW_CHARS = 150;
+export const EMAIL_LOGO_URL =
+  'https://dispatchflow-hvac-production.up.railway.app/assets/monomoy-mechanical-logo.png';
 
 export function isValidEmail(value: string): boolean {
   const email = value.trim();
@@ -117,30 +119,30 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: s
   const optionId = optionAnchorId(tier);
   const expandUrl = optionExpandUrl(proposalUrl, optionId);
   const descriptionHtml = preview.preview
-    ? `<div style="margin:10px 0 8px 0;padding:10px 10px;background:#f8fbf9;border:1px solid #d5f0e1;border-radius:8px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(preview.preview)}</div>`
+    ? `<div style="margin:10px 0 8px 0;padding:10px 10px;background:#f4f9fc;border:1px solid #d4eef8;border-radius:8px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(preview.preview)}</div>`
     : '';
   const showMoreHtml = preview.truncated
-    ? `<div style="margin:0 0 10px 0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#11633c;text-decoration:underline;">Show more</a></div>`
+    ? `<div style="margin:0 0 10px 0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#0855A6;text-decoration:underline;">Show more</a></div>`
     : '';
   const total = tierTotal(tier);
   const badge = recommended
-    ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#047857;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
+    ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#0855A6;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
     : '';
   return `
     <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d5f0e1;border-radius:12px;background:#ffffff;overflow:hidden;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d4eef8;border-radius:12px;background:#ffffff;overflow:hidden;">
         <tr>
-          <td style="height:6px;background:#059669;font-size:0;line-height:0;">&nbsp;</td>
+          <td style="height:6px;background:#25A9DF;font-size:0;line-height:0;">&nbsp;</td>
         </tr>
         <tr>
           <td style="padding:16px 14px 18px 14px;">
             ${badge}
-            <div style="font-size:16px;font-weight:700;color:#072618;">${escapeHtml(optionTitle(tier))}</div>
+            <div style="font-size:16px;font-weight:700;color:#031B34;">${escapeHtml(optionTitle(tier))}</div>
             ${descriptionHtml}
             ${showMoreHtml}
             <ul style="margin:10px 0 12px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
             <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
-            <div style="margin-top:4px;font-size:20px;font-weight:700;color:#11633c;">${escapeHtml(formatMoney(total))}</div>
+            <div style="margin-top:4px;font-size:20px;font-weight:700;color:#0855A6;">${escapeHtml(formatMoney(total))}</div>
           </td>
         </tr>
       </table>
@@ -159,8 +161,8 @@ export function buildEstimateEmailHtml(input: {
   const customerName = estimate.customerName.trim() || 'there';
   const address = estimate.customerAddress.trim();
   const noteHtml = personalNote.trim()
-    ? `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;white-space:pre-wrap;">${escapeHtml(personalNote.trim())}</p>`
-    : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#13201b;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
+    ? `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#343434;white-space:pre-wrap;">${escapeHtml(personalNote.trim())}</p>`
+    : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#343434;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
 
   const cards = estimate.tiers
     .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, viewUrl))
@@ -179,29 +181,31 @@ export function buildEstimateEmailHtml(input: {
     }
   </style>
 </head>
-<body style="margin:0;padding:0;background:#eef6f1;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef6f1;padding:16px 0;">
+<body style="margin:0;padding:0;background:#EEEEEE;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEEEEE;padding:16px 0;">
     <tr>
       <td align="center">
-        <table role="presentation" class="email-shell" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #d5f0e1;border-radius:16px;overflow:hidden;">
+        <table role="presentation" class="email-shell" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #d4eef8;border-radius:16px;overflow:hidden;">
           <tr>
-            <td style="height:4px;background:#157a4a;"></td>
+            <td style="height:4px;background:#0855A6;"></td>
           </tr>
           <tr>
-            <td style="padding:22px 24px 8px 24px;background:#0d3f29;">
-              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#aee0c6;font-weight:700;">Monomoy Mechanical</div>
-              <div style="margin-top:6px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
-              <div style="margin-top:4px;font-size:13px;color:#d5f0e1;">${escapeHtml(estimate.estimateNumber)} · Good / Better / Best</div>
+            <td style="padding:22px 24px 8px 24px;background:#031B34;">
+              <div style="display:inline-block;background:#ffffff;border-radius:10px;padding:8px 10px;">
+                <img src="${EMAIL_LOGO_URL}" alt="Monomoy Mechanical" width="140" height="140" style="display:block;width:140px;height:auto;border:0;outline:none;text-decoration:none;" />
+              </div>
+              <div style="margin-top:10px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
+              <div style="margin-top:4px;font-size:13px;color:#d4eef8;">${escapeHtml(estimate.estimateNumber)} · Good / Better / Best</div>
             </td>
           </tr>
           <tr>
             <td style="padding:22px 24px 8px 24px;">
               ${noteHtml}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#edf8f2;border:1px solid #d5f0e1;border-radius:12px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;background:#EEEEEE;border:1px solid #d4eef8;border-radius:12px;">
                 <tr>
                   <td style="padding:14px 16px;">
-                    <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#11633c;">Prepared for</div>
-                    <div style="margin-top:4px;font-size:16px;font-weight:700;color:#072618;">${escapeHtml(estimate.customerName.trim() || 'Customer')}</div>
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#0855A6;">Prepared for</div>
+                    <div style="margin-top:4px;font-size:16px;font-weight:700;color:#031B34;">${escapeHtml(estimate.customerName.trim() || 'Customer')}</div>
                     <div style="margin-top:4px;font-size:13px;line-height:1.45;color:#334155;">${escapeHtml(address || 'Service address on file with Monomoy Mechanical')}</div>
                   </td>
                 </tr>
@@ -219,26 +223,26 @@ export function buildEstimateEmailHtml(input: {
           </tr>
           <tr>
             <td align="center" style="padding:18px 24px 8px 24px;">
-              <a href="${escapeHtml(viewUrl)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#157a4a;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;">View &amp; Approve Estimate</a>
+              <a href="${escapeHtml(viewUrl)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#0855A6;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;">View &amp; Approve Estimate</a>
             </td>
           </tr>
           <tr>
             <td align="center" style="padding:4px 24px 12px 24px;">
-              <a href="${escapeHtml(financingApplyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 20px;border-radius:10px;border:1px solid #047857;background:#ffffff;color:#047857;font-size:14px;font-weight:700;text-decoration:none;">Apply for Financing</a>
+              <a href="${escapeHtml(financingApplyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 20px;border-radius:10px;border:1px solid #0855A6;background:#ffffff;color:#0855A6;font-size:14px;font-weight:700;text-decoration:none;">Apply for Financing</a>
             </td>
           </tr>
           <tr>
             <td align="center" style="padding:0 24px 22px 24px;">
               <div style="font-size:12px;line-height:1.5;color:#64748b;">If the button does not work, copy and paste this link:</div>
               <div style="margin-top:6px;font-size:12px;line-height:1.5;word-break:break-all;">
-                <a href="${escapeHtml(viewUrl)}" style="color:#11633c;">${escapeHtml(viewUrl)}</a>
+                <a href="${escapeHtml(viewUrl)}" style="color:#0855A6;">${escapeHtml(viewUrl)}</a>
               </div>
             </td>
           </tr>
           <tr>
-            <td style="padding:14px 24px 20px 24px;background:#edf8f2;border-top:1px solid #d5f0e1;">
-              <div style="font-size:12px;line-height:1.5;color:#0f4f32;">Monomoy Mechanical LLC · ${CONTACT_PHONE} · <a href="mailto:${CONTACT_EMAIL}" style="color:#0f4f32;text-decoration:none;">${CONTACT_EMAIL}</a></div>
-              <div style="margin-top:4px;font-size:12px;line-height:1.5;color:#0f4f32;">Cape Cod HVAC · Reply to this email with any questions.</div>
+            <td style="padding:14px 24px 20px 24px;background:#EEEEEE;border-top:1px solid #d4eef8;">
+              <div style="font-size:12px;line-height:1.5;color:#04264A;">Monomoy Mechanical LLC · ${CONTACT_PHONE} · <a href="mailto:${CONTACT_EMAIL}" style="color:#04264A;text-decoration:none;">${CONTACT_EMAIL}</a></div>
+              <div style="margin-top:4px;font-size:12px;line-height:1.5;color:#04264A;">Cape Cod HVAC · Reply to this email with any questions.</div>
             </td>
           </tr>
         </table>

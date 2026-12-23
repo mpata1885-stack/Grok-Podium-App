@@ -577,7 +577,7 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
                                         itemIdx > 0 ? 'ml-1' : ''
                                       } ${
                                         isCompleted
-                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                          ? 'bg-blue-50 border-blue-200 text-blue-900'
                                           : isEmergency
                                             ? 'bg-red-100 border-red-400 text-red-950 hover:bg-red-200/80'
                                             : 'bg-amber-100/80 border-amber-300 text-slate-900 hover:bg-amber-100'
@@ -858,7 +858,7 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
                                             itemIdx > 0 ? 'ml-1' : ''
                                           } ${
                                             isCompleted
-                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                              ? 'bg-blue-50 border-blue-200 text-blue-900'
                                               : isEmergency
                                                 ? 'bg-red-100 border-red-400 text-red-950 hover:bg-red-200/80'
                                                 : `${meta.barBg} ${meta.borderClass} text-slate-900 hover:brightness-95`
@@ -1158,7 +1158,7 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
                       <span className="text-slate-300">·</span>
                       <span className="text-slate-600">
                         Deposit:{' '}
-                        <strong className={hasDeposit ? 'text-emerald-700' : 'text-amber-800'}>
+                        <strong className={hasDeposit ? 'text-blue-700' : 'text-amber-800'}>
                           {hasDeposit ? 'Yes' : 'No'}
                         </strong>
                       </span>
@@ -1251,7 +1251,7 @@ export const InstallBoardView: React.FC<InstallBoardViewProps> = ({
                   {readyTotalDeposits > 0 && (
                     <>
                       <span className="text-slate-300" aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums text-emerald-700">
+                      <span className="font-mono tabular-nums text-blue-700">
                         Deposits Collected: {formatUsd(readyTotalDeposits)}
                       </span>
                     </>

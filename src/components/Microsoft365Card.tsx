@@ -96,7 +96,7 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
   const statusTone = !status?.configured
     ? 'bg-slate-100 text-slate-700 border-slate-200'
     : status.connected
-      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      ? 'bg-blue-50 text-blue-800 border-blue-200'
       : 'bg-amber-50 text-amber-900 border-amber-200';
 
   return (

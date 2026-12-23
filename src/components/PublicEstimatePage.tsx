@@ -11,8 +11,7 @@ import {
   tierTotal,
 } from '../utils/estimateMath';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../utils/financing';
-
-const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_ihibpjihibpjihib_39d0fe7d.jpg';
+import { AppLogo } from './AppLogo';
 const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
 const COMPANY_PHONE_TEL = 'tel:+15089874822';
 const COMPANY_EMAIL = 'mpatalano@monomoymechanical.com';
@@ -69,7 +68,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#EEEEEE] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-red-200 rounded-lg p-6 text-sm text-red-800">{error}</div>
       </div>
     );
@@ -77,7 +76,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
   if (!estimate) {
     return (
-      <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center gap-2 text-sm text-emerald-950">
+      <div className="min-h-screen bg-[#EEEEEE] flex items-center justify-center gap-2 text-sm text-blue-950">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading proposal...
       </div>
@@ -116,23 +115,11 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f7f5] text-[#13201b]">
+    <div className="min-h-screen bg-[#EEEEEE] text-[#343434]">
       <div className="lg:flex lg:min-h-screen">
         <aside className="print-hidden bg-white border-b border-slate-200 lg:border-b-0 lg:border-r lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col">
-          <div className="px-4 py-3 lg:px-5 lg:py-6 flex items-center lg:items-start gap-3">
-            <img
-              src={APP_LOGO_URL}
-              alt="Monomoy Mechanical"
-              className="w-10 h-10 lg:w-12 lg:h-12 rounded-lg object-cover border border-slate-200"
-            />
-            <div className="min-w-0">
-              <div className="text-[11px] lg:text-xs font-bold tracking-[0.16em] text-emerald-900 leading-tight">
-                MONOMOY
-              </div>
-              <div className="text-[11px] lg:text-xs font-bold tracking-[0.16em] text-emerald-800 leading-tight">
-                MECHANICAL
-              </div>
-            </div>
+          <div className="px-4 py-3 lg:px-5 lg:py-6 flex items-center lg:items-start">
+            <AppLogo className="h-16 lg:h-28 w-auto object-contain" />
           </div>
           <div className="hidden lg:block lg:mt-auto px-5 py-6 border-t border-slate-100">
             <ContactBlock />
@@ -145,7 +132,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
             <button
               type="button"
               onClick={() => window.print()}
-              className="print-hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-slate-200 rounded-md cursor-pointer"
+              className="print-hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-white border border-slate-200 rounded-md cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Print
@@ -157,7 +144,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
               <div className="flex flex-col sm:flex-row">
                 <div className="sm:w-28 bg-slate-100 border-b sm:border-b-0 sm:border-r border-slate-200 flex items-center justify-center py-5 sm:py-0">
                   <div className="text-center">
-                    <div className="mx-auto mb-1 w-9 h-9 rounded-md bg-white border border-slate-200 flex items-center justify-center text-emerald-800">
+                    <div className="mx-auto mb-1 w-9 h-9 rounded-md bg-white border border-slate-200 flex items-center justify-center text-blue-800">
                       <ProposalIcon />
                     </div>
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Proposal</div>
@@ -185,7 +172,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
             </section>
 
             {accepted ? (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+              <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
                 Approved {estimate.acceptedTier ? optionLabel(estimate.acceptedTier) : ''} option
                 {estimate.acceptedAt ? ` on ${new Date(estimate.acceptedAt).toLocaleString()}` : ''}.
               </div>
@@ -221,7 +208,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                   href={financingApplyUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex w-full max-w-sm items-center justify-center rounded-md border border-emerald-700 bg-white px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+                  className="inline-flex w-full max-w-sm items-center justify-center rounded-md border border-blue-700 bg-white px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-50"
                 >
                   Apply for Financing
                 </a>
@@ -258,11 +245,11 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 const ContactBlock: React.FC = () => (
   <div>
     <div className="text-[11px] font-bold tracking-[0.14em] text-slate-500 uppercase">Contact us</div>
-    <a href={COMPANY_PHONE_TEL} className="mt-3 flex items-center gap-2 text-sm font-semibold text-emerald-900">
+    <a href={COMPANY_PHONE_TEL} className="mt-3 flex items-center gap-2 text-sm font-semibold text-blue-900">
       <Phone className="w-4 h-4" />
       {COMPANY_PHONE_DISPLAY}
     </a>
-    <a href={`mailto:${COMPANY_EMAIL}`} className="mt-2 flex items-start gap-2 text-[12px] leading-snug text-emerald-900">
+    <a href={`mailto:${COMPANY_EMAIL}`} className="mt-2 flex items-start gap-2 text-[12px] leading-snug text-blue-900">
       <Mail className="w-4 h-4 shrink-0 mt-0.5" />
       <span className="whitespace-nowrap">{COMPANY_EMAIL}</span>
     </a>
@@ -279,7 +266,7 @@ const MetaField: React.FC<{ label: string; children: React.ReactNode }> = ({ lab
 const StatusPill: React.FC<{ status: PublicEstimate['status']; accepted: boolean }> = ({ status, accepted }) => {
   if (accepted || status === 'Accepted') {
     return (
-      <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-xs font-semibold">
+      <span className="inline-flex items-center whitespace-nowrap rounded-full bg-blue-100 text-blue-800 px-2.5 py-0.5 text-xs font-semibold">
         Approved
       </span>
     );
@@ -327,7 +314,7 @@ const OptionCard: React.FC<{
       id={`option-${tier.key}`}
       className="scroll-mt-4 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col print-break-inside-avoid"
     >
-      <div className="h-1.5 bg-[#059669]" />
+      <div className="h-1.5 bg-[#25A9DF]" />
       <div className="px-4 pt-3">
         <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-center">
           <div className="text-[10px] font-semibold tracking-[0.12em] uppercase text-amber-800">Experience</div>
@@ -342,7 +329,7 @@ const OptionCard: React.FC<{
           <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900">{optionHeading(tier)}</h3>
             {recommended ? (
-              <span className="mt-1 inline-flex text-[10px] font-semibold uppercase tracking-wide text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+              <span className="mt-1 inline-flex text-[10px] font-semibold uppercase tracking-wide text-blue-800 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
                 Recommended
               </span>
             ) : null}
@@ -366,7 +353,7 @@ const OptionCard: React.FC<{
                 <button
                   type="button"
                   onClick={() => setExpanded((value) => !value)}
-                  className="print-hidden mt-2 text-xs font-semibold text-emerald-800 cursor-pointer"
+                  className="print-hidden mt-2 text-xs font-semibold text-blue-800 cursor-pointer"
                 >
                   {expanded ? 'Show less' : 'Show more'}
                 </button>
@@ -386,7 +373,7 @@ const OptionCard: React.FC<{
             <button
               type="button"
               onClick={() => setExpanded((value) => !value)}
-              className="print-hidden mt-2 text-xs font-semibold text-emerald-800 cursor-pointer"
+              className="print-hidden mt-2 text-xs font-semibold text-blue-800 cursor-pointer"
             >
               {expanded ? 'Show less' : 'Show more'}
             </button>
@@ -407,7 +394,7 @@ const OptionCard: React.FC<{
           View
         </button>
         {accepted ? (
-          <div className="px-3 py-3 text-sm font-semibold text-white bg-emerald-700 flex items-center justify-center gap-1.5">
+          <div className="px-3 py-3 text-sm font-semibold text-white bg-blue-700 flex items-center justify-center gap-1.5">
             <Check className="w-4 h-4" />
             Approved
           </div>
@@ -416,7 +403,7 @@ const OptionCard: React.FC<{
             type="button"
             disabled={locked}
             onClick={onSign}
-            className="px-3 py-3 text-sm font-semibold text-white bg-[#047857] hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+            className="px-3 py-3 text-sm font-semibold text-white bg-[#0855A6] hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
           >
             Sign & Accept
           </button>
@@ -519,7 +506,7 @@ const SignModal: React.FC<{
         type="button"
         disabled={approving}
         onClick={onConfirm}
-        className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#047857] hover:bg-emerald-800 rounded-md disabled:opacity-60 cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#0855A6] hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
       >
         {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
         Sign & Accept

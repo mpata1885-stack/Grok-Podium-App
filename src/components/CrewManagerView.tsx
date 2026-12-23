@@ -186,13 +186,13 @@ export const CrewManagerView: React.FC<CrewManagerViewProps> = ({
       listRole === 'emergency'
         ? 'bg-red-50/75 border-red-200'
         : listRole === 'helper'
-          ? 'bg-teal-50/80 border-teal-200'
+          ? 'bg-blue-50/80 border-blue-200'
           : 'bg-blue-50/80 border-blue-200';
     const cardBorder =
       listRole === 'emergency'
         ? 'border-red-200'
         : listRole === 'helper'
-          ? 'border-teal-200'
+          ? 'border-blue-200'
           : 'border-blue-200';
     return (
       <div className={`bg-white border ${cardBorder} rounded-lg overflow-hidden`}>
@@ -239,7 +239,7 @@ export const CrewManagerView: React.FC<CrewManagerViewProps> = ({
                 <span className="text-slate-300">·</span>
                 <span
                   className={`font-semibold capitalize ${
-                    tech.status === 'off_duty' ? 'text-slate-400' : 'text-emerald-700'
+                    tech.status === 'off_duty' ? 'text-slate-400' : 'text-blue-700'
                   }`}
                 >
                   {tech.status.replace('_', ' ')}

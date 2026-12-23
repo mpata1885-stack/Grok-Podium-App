@@ -148,7 +148,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
 
   const statusTone =
     status?.statusLabel === 'Connected'
-      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      ? 'bg-blue-50 text-blue-800 border-blue-200'
       : status?.statusLabel === 'Ready to connect'
         ? 'bg-amber-50 text-amber-900 border-amber-200'
         : 'bg-slate-100 text-slate-700 border-slate-200';

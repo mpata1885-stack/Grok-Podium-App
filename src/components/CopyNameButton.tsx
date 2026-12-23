@@ -80,10 +80,10 @@ export const CopyNameButton: React.FC<CopyNameButtonProps> = ({
   const toneClass =
     tone === 'inverse'
       ? copied
-        ? 'text-emerald-200 bg-emerald-900/80'
-        : 'text-emerald-200/80 hover:text-white hover:bg-emerald-900/80'
+        ? 'text-blue-200 bg-blue-900/80'
+        : 'text-blue-200/80 hover:text-white hover:bg-blue-900/80'
       : copied
-        ? 'text-emerald-700 bg-emerald-50'
+        ? 'text-blue-700 bg-blue-50'
         : 'text-slate-400 hover:text-blue-700 hover:bg-blue-50/80';
 
   return (
