@@ -76,6 +76,7 @@ import {
   syncEstimateToPodiumBestEffort,
   type EstimatePodiumSyncEvent,
 } from './podiumEstimateSync.ts';
+import { checkEstimateAgainstSelectedPodiumContact } from './podiumContactLookup.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -249,6 +250,7 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     podiumNotePostedAt: asString(data.podiumNotePostedAt),
     podiumSyncStatus: clampStr(asString(data.podiumSyncStatus), 40),
     podiumSyncError: clampStr(asString(data.podiumSyncError), 300),
+    podiumContactMismatchConfirmedUid: clampStr(asString(data.podiumContactMismatchConfirmedUid), 80),
     salesRep: clampStr(asString(data.salesRep), 80),
     notes: clampStr(asString(data.notes), 4000),
     systemSummary: clampStr(
@@ -357,13 +359,15 @@ async function syncPersistedEstimate(
   estimate: HvacEstimate,
   event: EstimatePodiumSyncEvent,
   req: Request,
-  senderName?: string
+  senderName?: string,
+  confirmPodiumContactMismatch = false
 ): Promise<HvacEstimate> {
   try {
     const synced = await syncEstimateToPodiumBestEffort(estimate, {
       event,
       baseUrl: resolveAppBaseUrl(req),
       senderName,
+      confirmPodiumContactMismatch,
     });
     const row = getEstimate(synced.id);
     return row ? hydrateEstimate(row) : synced;
@@ -387,6 +391,7 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     podiumNotePostedAt: estimate.podiumNotePostedAt || '',
     podiumSyncStatus: estimate.podiumSyncStatus || '',
     podiumSyncError: estimate.podiumSyncError || '',
+    podiumContactMismatchConfirmedUid: estimate.podiumContactMismatchConfirmedUid || '',
     systemSummary: clampStr(asString(estimate.systemSummary), 4000),
     updatedAt: nowIso(),
   };
@@ -437,6 +442,7 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     podiumNotePostedAt: '',
     podiumSyncStatus: '',
     podiumSyncError: '',
+    podiumContactMismatchConfirmedUid: '',
     salesRep: clampStr(asString(input.salesRep) || salesRepFallback, 80),
     notes: clampStr(asString(input.notes), 4000),
     systemSummary: clampStr(asString(input.systemSummary), 4000),
@@ -1011,9 +1017,28 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ estimates });
   });
 
+  app.post('/api/estimates/podium-contact-check', async (req, res) => {
+    const body = asRecord(req.body);
+    const result = await checkEstimateAgainstSelectedPodiumContact({
+      customerName: clampStr(asString(body.customerName), VALIDATION_LIMITS.nameMax),
+      customerPhone: clampPhone(asString(body.customerPhone), VALIDATION_LIMITS.phoneMax),
+      podiumContactUid: clampStr(asString(body.podiumContactUid), 80),
+    });
+    res.json(result);
+  });
+
   app.post('/api/estimates', async (req, res) => {
-    const estimate = createEstimate(asRecord(req.body), actorName(req));
-    res.json({ estimate: await syncPersistedEstimate(estimate, 'created', req, actorName(req)) });
+    const body = asRecord(req.body);
+    const estimate = createEstimate(body, actorName(req));
+    res.json({
+      estimate: await syncPersistedEstimate(
+        estimate,
+        'created',
+        req,
+        actorName(req),
+        Boolean(body.confirmPodiumContactMismatch)
+      ),
+    });
   });
 
   app.get('/api/estimates/:id', (req, res) => {
@@ -1031,8 +1056,17 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 404, 'Estimate not found.');
       return;
     }
-    const estimate = applyEstimatePatch(hydrateEstimate(row), asRecord(req.body));
-    res.json({ estimate: await syncPersistedEstimate(estimate, 'saved', req, actorName(req)) });
+    const body = asRecord(req.body);
+    const estimate = applyEstimatePatch(hydrateEstimate(row), body);
+    res.json({
+      estimate: await syncPersistedEstimate(
+        estimate,
+        'saved',
+        req,
+        actorName(req),
+        Boolean(body.confirmPodiumContactMismatch)
+      ),
+    });
   });
 
   app.post('/api/estimates/:id/duplicate', async (req, res) => {

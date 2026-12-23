@@ -55,6 +55,7 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     podiumNotePostedAt: '',
     podiumSyncStatus: '',
     podiumSyncError: '',
+    podiumContactMismatchConfirmedUid: '',
     salesRep: 'Matt',
     notes: '',
     expirationDate: '2027-01-21',

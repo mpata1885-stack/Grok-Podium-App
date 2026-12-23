@@ -2274,7 +2274,7 @@ function contactIdentifiers(input: {
 }): string[] {
   const phone = normalizePhoneForPodium(input.phone || '');
   const email = normalizeEmail(input.email || '');
-  return [input.conversationUid, phone, email, input.contactUid]
+  return [input.contactUid, input.conversationUid, phone, email]
     .map((value) => String(value || '').trim())
     .filter(Boolean)
     .filter((value, index, all) => all.indexOf(value) === index);

@@ -88,7 +88,7 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
   );
 
   return (
-    <div className="min-h-screen flex bg-[#EEEEEE]">
+    <div className="min-h-screen flex bg-[#E8F6FC]">
       <aside className="hidden md:flex md:flex-col w-60 bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0">
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
           <div className="w-1/2 bg-blue-400" />

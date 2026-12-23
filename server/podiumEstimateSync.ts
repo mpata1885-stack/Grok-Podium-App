@@ -10,6 +10,7 @@ import {
   resolvePodiumConversationUid,
   updatePodiumContactEstimateAttributes,
 } from './podium.ts';
+import { checkEstimateAgainstSelectedPodiumContact } from './podiumContactLookup.ts';
 import { isBlockedPodiumLocation } from './podiumLocationGuard.ts';
 import { clampStr, nowIso } from './sanitize.ts';
 import { getEstimate, listDocs, putEstimate, type EstimateRow } from './store.ts';
@@ -20,6 +21,7 @@ export interface EstimatePodiumSyncOptions {
   event: EstimatePodiumSyncEvent;
   baseUrl: string;
   senderName?: string;
+  confirmPodiumContactMismatch?: boolean;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -91,6 +93,7 @@ function matchLeadForEstimate(estimate: HvacEstimate): JsonRecord | null {
     if (contactUid) {
       const byUid = rows.find((row) => String(row.data.podiumContactUid || '') === contactUid);
       if (byUid) return byUid.data;
+      continue;
     }
     if (phone) {
       const byPhone = rows.find((row) => phoneDigits(String(row.data.customerPhone || row.data.phone || '')) === phone);
@@ -184,20 +187,41 @@ async function syncEstimateToPodium(
     });
   }
 
-  const snapshot = await fetchPodiumContactSnapshot({
-    contactUid,
-    conversationUid: conversationUidHint,
-    phone: estimate.customerPhone,
-    email: estimate.customerEmail,
-  });
+  const snapshot = await fetchPodiumContactSnapshot({ contactUid });
   const resolvedContactUid = snapshot?.uid || contactUid;
+  if (resolvedContactUid !== contactUid) {
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: 'Podium returned a different contact than the one selected on this estimate.',
+    });
+  }
+
+  const mismatch = await checkEstimateAgainstSelectedPodiumContact({
+    customerName: estimate.customerName,
+    customerPhone: estimate.customerPhone,
+    podiumContactUid: contactUid,
+  });
+  const mismatchConfirmed =
+    Boolean(options.confirmPodiumContactMismatch) ||
+    estimate.podiumContactMismatchConfirmedUid === contactUid;
+  if (!mismatch.bothMatch && !mismatchConfirmed) {
+    const contactLabel = mismatch.contact?.name || contactUid;
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumContactMismatchConfirmedUid: '',
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: clampStr(
+        `Podium contact ${contactLabel} does not match this estimate's name and phone. Confirm the selected contact before syncing.`,
+        300
+      ),
+    });
+  }
+
   const estimateUrl = hostedEstimateUrl(options.baseUrl, estimate.shareToken);
 
   await updatePodiumContactEstimateAttributes({
     contactUid: resolvedContactUid,
-    conversationUid: conversationUidHint || snapshot?.conversationUid,
-    phone: estimate.customerPhone || snapshot?.phone,
-    email: estimate.customerEmail || snapshot?.email,
     latestEstimateNumber: estimate.estimateNumber,
     estimateStatus: estimate.status,
     latestEstimateLink: estimateUrl,
@@ -206,7 +230,8 @@ async function syncEstimateToPodium(
   const syncedAt = nowIso();
   let next = persistSyncFields(estimate, {
     podiumContactUid: resolvedContactUid,
-    podiumConversationUid: conversationUidHint || snapshot?.conversationUid || '',
+    podiumConversationUid: snapshot?.conversationUid || conversationUidHint || '',
+    podiumContactMismatchConfirmedUid: mismatch.bothMatch ? '' : contactUid,
     podiumEstimateSyncedAt: syncedAt,
     podiumSyncStatus: 'synced',
     podiumSyncError: '',
@@ -217,10 +242,8 @@ async function syncEstimateToPodium(
   }
 
   const conversationUid = await resolvePodiumConversationUid({
-    conversationUid: next.podiumConversationUid,
+    conversationUid: snapshot?.conversationUid || '',
     contactUid: resolvedContactUid,
-    phone: estimate.customerPhone || snapshot?.phone,
-    email: estimate.customerEmail || snapshot?.email,
   });
   if (!conversationUid) {
     return persistSyncFields(next, {

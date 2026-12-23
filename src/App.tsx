@@ -861,7 +861,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#EEEEEE]">
+    <div className="min-h-screen flex bg-[#E8F6FC]">
       {/* Desktop Fixed Sidebar — Expands to Full Menu or Collapses to Compact Icon Rail */}
       <aside
         className={`hidden md:flex md:flex-col bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0 transition-[width] duration-200 ${
@@ -1576,14 +1576,14 @@ export default function App() {
   return (
     <ErrorBoundary>
       {!authReady ? (
-        <div className="min-h-screen flex items-center justify-center bg-[#EEEEEE]">
+        <div className="min-h-screen flex items-center justify-center bg-[#E8F6FC]">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             <span>Connecting to Monomoy Mechanical...</span>
           </div>
         </div>
       ) : !user ? (
-        <div className="min-h-screen bg-[#EEEEEE] flex flex-col justify-center px-6 py-12">
+        <div className="min-h-screen bg-[#E8F6FC] flex flex-col justify-center px-6 py-12">
           <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm p-8 space-y-3">
             <h1 className="text-lg font-bold text-blue-950">Monomoy Mechanical</h1>
             <p className="text-sm text-slate-600">
