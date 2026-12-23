@@ -132,7 +132,7 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: s
     <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d4eef8;border-radius:12px;background:#ffffff;overflow:hidden;">
         <tr>
-          <td style="height:6px;background:#25A9DF;font-size:0;line-height:0;">&nbsp;</td>
+          <td style="height:6px;background:#20A8E0;font-size:0;line-height:0;">&nbsp;</td>
         </tr>
         <tr>
           <td style="padding:16px 14px 18px 14px;">
@@ -187,7 +187,7 @@ export function buildEstimateEmailHtml(input: {
       <td align="center">
         <table role="presentation" class="email-shell" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #d4eef8;border-radius:16px;overflow:hidden;">
           <tr>
-            <td style="height:4px;background:#0855A6;"></td>
+            <td style="height:4px;background:#20A8E0;"></td>
           </tr>
           <tr>
             <td style="padding:22px 24px 8px 24px;background:#031B34;">

@@ -861,7 +861,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#EEEEEE]">
+    <div className="min-h-screen flex bg-canvas">
       {/* Desktop Fixed Sidebar — Expands to Full Menu or Collapses to Compact Icon Rail */}
       <aside
         className={`hidden md:flex md:flex-col bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0 transition-[width] duration-200 ${
@@ -870,7 +870,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       >
         {/* Dual-tone Monomoy Mechanical blue hairline */}
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-          <div className="w-1/2 bg-blue-400" />
+          <div className="w-1/2 bg-logo-sky" />
           <div className="w-1/2 bg-blue-600" />
         </div>
 
@@ -929,7 +929,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                     : 'justify-between px-3 py-2 text-xs font-semibold'
                 } ${
                   active
-                    ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
+                    ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-logo-sky/70'
                     : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
                 }`}
               >
@@ -1093,10 +1093,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header Bar with subtle dual-tone HVAC accent trim */}
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-          <div className="w-1/2 bg-blue-500" />
+          <div className="w-1/2 bg-logo-sky" />
           <div className="w-1/2 bg-blue-600" />
         </div>
-        <header className="min-h-14 bg-white border-b border-blue-200/80 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+        <header className="min-h-14 bg-blue-50 border-b border-logo-sky/40 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -1576,14 +1576,14 @@ export default function App() {
   return (
     <ErrorBoundary>
       {!authReady ? (
-        <div className="min-h-screen flex items-center justify-center bg-[#EEEEEE]">
+        <div className="min-h-screen flex items-center justify-center bg-canvas">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             <span>Connecting to Monomoy Mechanical...</span>
           </div>
         </div>
       ) : !user ? (
-        <div className="min-h-screen bg-[#EEEEEE] flex flex-col justify-center px-6 py-12">
+        <div className="min-h-screen bg-canvas flex flex-col justify-center px-6 py-12">
           <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm p-8 space-y-3">
             <h1 className="text-lg font-bold text-blue-950">Monomoy Mechanical</h1>
             <p className="text-sm text-slate-600">

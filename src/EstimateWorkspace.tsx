@@ -88,10 +88,10 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
   );
 
   return (
-    <div className="min-h-screen flex bg-[#EEEEEE]">
+    <div className="min-h-screen flex bg-canvas">
       <aside className="hidden md:flex md:flex-col w-60 bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0">
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-          <div className="w-1/2 bg-blue-400" />
+          <div className="w-1/2 bg-logo-sky" />
           <div className="w-1/2 bg-blue-600" />
         </div>
         <div className="px-3 py-3 flex items-center justify-center border-b border-blue-800/80">
@@ -108,7 +108,7 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
               }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-md cursor-pointer ${
                 activeNav === item.id
-                  ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
+                  ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-logo-sky/70'
                   : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
               }`}
             >
@@ -160,10 +160,10 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
 
       <div className="flex-1 flex flex-col min-w-0">
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
-          <div className="w-1/2 bg-blue-500" />
+          <div className="w-1/2 bg-logo-sky" />
           <div className="w-1/2 bg-blue-600" />
         </div>
-        <header className="min-h-14 bg-white border-b border-blue-200/80 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 shrink-0">
+        <header className="min-h-14 bg-blue-50 border-b border-logo-sky/40 px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"

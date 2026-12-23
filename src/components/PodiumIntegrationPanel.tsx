@@ -60,7 +60,7 @@ const CopyField: React.FC<{ label: string; value: string }> = ({ label, value })
     <div className="space-y-1">
       <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
       <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-        <code className="flex-1 min-w-0 break-all rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800">
+        <code className="flex-1 min-w-0 break-all rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] text-slate-800">
           {value || '—'}
         </code>
         <button
@@ -158,9 +158,9 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
         role={variant === 'modal' ? 'dialog' : undefined}
         aria-modal={variant === 'modal' ? true : undefined}
         aria-labelledby="podium-panel-title"
-        className={`w-full ${variant === 'page' ? '' : 'max-w-3xl'} rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden`}
+        className={`w-full ${variant === 'page' ? '' : 'max-w-3xl'} rounded-xl border border-logo-sky/40 bg-white shadow-xl overflow-hidden`}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-logo-sky/30 bg-blue-50 px-5 py-4">
           <div>
             <div className="flex items-center gap-2">
               <Link2 className="w-4 h-4 text-blue-700" />
@@ -349,7 +349,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 </p>
               ) : null}
 
-              <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-3 space-y-2">
+              <div className="rounded-md border border-logo-sky/30 bg-blue-50 px-3 py-3 space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   Connected Podium location
                 </div>
@@ -426,7 +426,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
               </div>
 
               <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Last contact sync</div>
                   <div className="mt-0.5 font-medium text-slate-800">{formatWhen(status.lastSyncAt)}</div>
                   <div className="mt-1 text-[11px] text-slate-500">
@@ -451,15 +451,15 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                     <div className="mt-1 text-[11px] text-red-700">{status.syncError}</div>
                   ) : null}
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Webhook events</div>
                   <div className="mt-0.5 font-medium text-slate-800">{status.recentEventCount}</div>
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Webhook events in use</div>
                   <div className="mt-0.5 font-medium text-slate-800">{status.eventTypes.join(', ') || 'None'}</div>
                 </div>
-                <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2">
                   <div className="text-[11px] font-semibold text-slate-500">Pricebook items</div>
                   <div className="mt-0.5 font-medium text-slate-800">{status.pricebookCount ?? 0}</div>
                 </div>
@@ -472,7 +472,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 ) : (
                   <div className="overflow-x-auto rounded-md border border-slate-200">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] text-slate-500">
+                      <thead className="bg-blue-50 text-[11px] text-blue-800">
                         <tr>
                           <th className="px-3 py-2 font-semibold">Event</th>
                           <th className="px-3 py-2 font-semibold">Received</th>
