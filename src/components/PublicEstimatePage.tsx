@@ -11,8 +11,7 @@ import {
   tierTotal,
 } from '../utils/estimateMath';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../utils/financing';
-
-const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_ihibpjihibpjihib_39d0fe7d.jpg';
+import { AppLogo } from './AppLogo';
 const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
 const COMPANY_PHONE_TEL = 'tel:+15089874822';
 const COMPANY_EMAIL = 'mpatalano@monomoymechanical.com';
@@ -119,20 +118,8 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
     <div className="min-h-screen bg-[#f4f7f5] text-[#13201b]">
       <div className="lg:flex lg:min-h-screen">
         <aside className="print-hidden bg-white border-b border-slate-200 lg:border-b-0 lg:border-r lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col">
-          <div className="px-4 py-3 lg:px-5 lg:py-6 flex items-center lg:items-start gap-3">
-            <img
-              src={APP_LOGO_URL}
-              alt="Monomoy Mechanical"
-              className="w-10 h-10 lg:w-12 lg:h-12 rounded-lg object-cover border border-slate-200"
-            />
-            <div className="min-w-0">
-              <div className="text-[11px] lg:text-xs font-bold tracking-[0.16em] text-emerald-900 leading-tight">
-                MONOMOY
-              </div>
-              <div className="text-[11px] lg:text-xs font-bold tracking-[0.16em] text-emerald-800 leading-tight">
-                MECHANICAL
-              </div>
-            </div>
+          <div className="px-4 py-3 lg:px-5 lg:py-6 flex items-center lg:items-start">
+            <AppLogo className="h-16 lg:h-28 w-auto object-contain" />
           </div>
           <div className="hidden lg:block lg:mt-auto px-5 py-6 border-t border-slate-100">
             <ContactBlock />

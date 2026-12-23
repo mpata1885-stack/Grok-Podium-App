@@ -83,6 +83,7 @@ import { LeadPhotosModal, PhotoModalTarget } from './components/LeadPhotosModal'
 import { PodiumIntegrationPanel } from './components/PodiumIntegrationPanel';
 import { EstimateWorkspace } from './EstimateWorkspace';
 import { PublicEstimatePage } from './components/PublicEstimatePage';
+import { AppLogo } from './components/AppLogo';
 import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
@@ -91,7 +92,6 @@ import {
 } from './data/jasonPastSalesImport';
 
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
-const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_ihibpjihibpjihib_39d0fe7d.jpg';
 
 type NavSection =
   | 'overview'
@@ -106,29 +106,17 @@ type NavSection =
   | 'settings';
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const sizeClass =
-    size === 'lg'
-      ? 'w-14 h-14 rounded-xl'
-      : size === 'sm'
-        ? 'w-8 h-8 rounded-lg'
-        : 'w-9 h-9 rounded-lg';
+  if (size === 'sm') {
+    return (
+      <div className="rounded-md bg-white p-0.5 shrink-0">
+        <AppLogo variant="mark" className="h-8 w-8 object-contain" />
+      </div>
+    );
+  }
 
   return (
-    <div
-      className={`${sizeClass} overflow-hidden border border-slate-300/90 bg-[#E6E5E3] shrink-0 flex items-center justify-center shadow-xs`}
-    >
-      {imgFailed ? (
-        <span className="text-xs font-bold tracking-tight text-blue-700">MM</span>
-      ) : (
-        <img
-          src={APP_LOGO_URL}
-          alt="Monomoy Mechanical logo"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover scale-[1.28]"
-        />
-      )}
+    <div className="rounded-md bg-white px-1.5 py-1 shrink-0">
+      <AppLogo className={size === 'lg' ? 'h-24 w-auto object-contain' : 'h-20 w-auto object-contain'} />
     </div>
   );
 };
@@ -887,8 +875,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         </div>
 
         <div
-          className={`h-14 flex items-center border-b border-blue-800/80 ${
-            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4 gap-2'
+          className={`flex items-center border-b border-blue-800/80 ${
+            sidebarCollapsed ? 'h-14 justify-center px-2' : 'justify-between px-3 py-3 gap-2'
           }`}
         >
           {sidebarCollapsed ? (
@@ -903,11 +891,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             </button>
           ) : (
             <>
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center min-w-0">
                 <AppLogoMark size="md" />
-                <span className="text-sm font-bold tracking-tight text-white truncate">
-                  {workspace?.companyName || DEFAULT_COMPANY_NAME}
-                </span>
               </div>
               <button
                 type="button"
@@ -1044,12 +1029,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               <div className="w-1/2 bg-emerald-400" />
               <div className="w-1/2 bg-brand-orange-500" />
             </div>
-            <div className="h-14 px-4 flex items-center justify-between border-b border-blue-800/80">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <AppLogoMark size="sm" />
-                <span className="text-sm font-bold text-white truncate">
-                  {workspace?.companyName || DEFAULT_COMPANY_NAME}
-                </span>
+            <div className="px-4 py-3 flex items-center justify-between border-b border-blue-800/80">
+              <div className="flex items-center min-w-0">
+                <AppLogoMark size="md" />
               </div>
               <button
                 type="button"

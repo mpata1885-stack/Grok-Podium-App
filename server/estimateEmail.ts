@@ -6,6 +6,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const CONTACT_PHONE = '(508) 987-4822';
 const CONTACT_EMAIL = 'mpatalano@monomoymechanical.com';
 export const EMAIL_DESCRIPTION_PREVIEW_CHARS = 150;
+export const EMAIL_LOGO_URL =
+  'https://dispatchflow-hvac-production.up.railway.app/assets/monomoy-mechanical-logo.png';
 
 export function isValidEmail(value: string): boolean {
   const email = value.trim();
@@ -189,8 +191,10 @@ export function buildEstimateEmailHtml(input: {
           </tr>
           <tr>
             <td style="padding:22px 24px 8px 24px;background:#0d3f29;">
-              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#aee0c6;font-weight:700;">Monomoy Mechanical</div>
-              <div style="margin-top:6px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
+              <div style="display:inline-block;background:#ffffff;border-radius:10px;padding:8px 10px;">
+                <img src="${EMAIL_LOGO_URL}" alt="Monomoy Mechanical" width="140" height="140" style="display:block;width:140px;height:auto;border:0;outline:none;text-decoration:none;" />
+              </div>
+              <div style="margin-top:10px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
               <div style="margin-top:4px;font-size:13px;color:#d5f0e1;">${escapeHtml(estimate.estimateNumber)} · Good / Better / Best</div>
             </td>
           </tr>

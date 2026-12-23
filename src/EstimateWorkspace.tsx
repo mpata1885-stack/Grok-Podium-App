@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, ClipboardList, Link2, Menu, X } from 'lucide-react';
 import type { AppUser } from './dataClient';
-import { DEFAULT_COMPANY_NAME } from './dataClient';
 import { EstimateBuilder } from './components/EstimateBuilder';
 import { EstimatesListView } from './components/EstimatesListView';
 import { PodiumIntegrationPanel } from './components/PodiumIntegrationPanel';
 import { PricebookView } from './components/PricebookView';
 import type { HvacEstimate } from './types/estimates';
-
-const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_ihibpjihibpjihib_39d0fe7d.jpg';
+import { AppLogo } from './components/AppLogo';
 
 type NavSection = 'estimates' | 'pricebook' | 'podium';
 
@@ -21,7 +19,6 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeEstimate, setActiveEstimate] = useState<HvacEstimate | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [imgFailed, setImgFailed] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -80,18 +77,13 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
           : 'Good / Better / Best Estimates';
 
   const logo = (
-    <div className="w-9 h-9 rounded-lg overflow-hidden border border-slate-300/90 bg-[#E6E5E3] shrink-0 flex items-center justify-center">
-      {imgFailed ? (
-        <span className="text-xs font-bold tracking-tight text-blue-700">MM</span>
-      ) : (
-        <img
-          src={APP_LOGO_URL}
-          alt="Monomoy Mechanical logo"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover scale-[1.28]"
-        />
-      )}
+    <div className="rounded-md bg-white px-1.5 py-1 shrink-0">
+      <AppLogo className="h-24 w-auto object-contain" />
+    </div>
+  );
+  const compactLogo = (
+    <div className="rounded-md bg-white p-0.5 shrink-0">
+      <AppLogo variant="mark" className="h-8 w-8 object-contain" />
     </div>
   );
 
@@ -102,9 +94,8 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
           <div className="w-1/2 bg-emerald-400" />
           <div className="w-1/2 bg-brand-orange-500" />
         </div>
-        <div className="h-14 flex items-center px-4 gap-2.5 border-b border-blue-800/80">
+        <div className="px-3 py-3 flex items-center justify-center border-b border-blue-800/80">
           {logo}
-          <span className="text-sm font-bold tracking-tight text-white truncate">{DEFAULT_COMPANY_NAME}</span>
         </div>
         <nav className="flex-1 p-3 space-y-1">
           {navItems.map((item) => (
@@ -136,10 +127,9 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-blue-950/50" onClick={() => setMobileMenuOpen(false)} />
           <div className="relative w-64 bg-gradient-to-b from-blue-900 to-blue-950 text-blue-50 h-full border-r border-blue-800 flex flex-col z-10">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-blue-800/80">
+            <div className="px-4 py-3 flex items-center justify-between border-b border-blue-800/80">
               <div className="flex items-center gap-2.5 min-w-0">
                 {logo}
-                <span className="text-sm font-bold text-white truncate">{DEFAULT_COMPANY_NAME}</span>
               </div>
               <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1.5 text-blue-200 cursor-pointer">
                 <X className="w-4 h-4" />
@@ -183,7 +173,7 @@ export const EstimateWorkspace: React.FC<EstimateWorkspaceProps> = ({ user }) =>
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="md:hidden">{logo}</div>
+            <div className="md:hidden">{compactLogo}</div>
             <h1 className="text-sm sm:text-base font-bold text-blue-950 truncate">{heading}</h1>
           </div>
         </header>
