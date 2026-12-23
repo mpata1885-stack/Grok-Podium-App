@@ -15,7 +15,14 @@ import { isBlockedPodiumLocation } from './podiumLocationGuard.ts';
 import { clampStr, nowIso } from './sanitize.ts';
 import { getEstimate, listDocs, putEstimate, type EstimateRow } from './store.ts';
 
-export type EstimatePodiumSyncEvent = 'created' | 'saved' | 'sent_email' | 'sent_podium' | 'accepted' | 'unsold';
+export type EstimatePodiumSyncEvent =
+  | 'created'
+  | 'saved'
+  | 'sent_email'
+  | 'sent_podium'
+  | 'accepted'
+  | 'unsold'
+  | 'resync';
 
 export interface EstimatePodiumSyncOptions {
   event: EstimatePodiumSyncEvent;
@@ -145,8 +152,11 @@ function persistSyncFields(estimate: HvacEstimate, updates: Partial<HvacEstimate
   return { ...estimate, ...updates, updatedAt: String(nextData.updatedAt) };
 }
 
-function shouldPostNote(event: EstimatePodiumSyncEvent): boolean {
-  return event === 'sent_email' || event === 'sent_podium' || event === 'accepted' || event === 'unsold';
+function shouldPostNote(event: EstimatePodiumSyncEvent, estimate: HvacEstimate): boolean {
+  if (event === 'sent_email' || event === 'sent_podium' || event === 'accepted' || event === 'unsold') {
+    return true;
+  }
+  return event === 'resync' && estimate.status === 'Accepted';
 }
 
 export async function syncEstimateToPodiumBestEffort(
@@ -250,6 +260,9 @@ async function syncEstimateToPodium(
 
   await updatePodiumContactEstimateAttributes({
     contactUid: resolvedContactUid,
+    conversationUid: snapshot.conversationUid || conversationUidHint,
+    phone: snapshot.phone || estimate.customerPhone,
+    email: snapshot.email || estimate.customerEmail,
     latestEstimateNumber: estimate.estimateNumber,
     estimateStatus: estimate.status,
     estimateLink: estimateUrl,
@@ -266,7 +279,7 @@ async function syncEstimateToPodium(
     podiumSyncError: '',
   });
 
-  if (!shouldPostNote(options.event)) {
+  if (!shouldPostNote(options.event, next)) {
     return next;
   }
 
@@ -282,7 +295,7 @@ async function syncEstimateToPodium(
   }
 
   const noteBody =
-    options.event === 'accepted'
+    options.event === 'accepted' || (options.event === 'resync' && next.status === 'Accepted')
       ? formatEstimateAcceptedNote(next, estimateUrl)
       : options.event === 'unsold'
         ? formatEstimateUnsoldNote(next, estimateUrl)

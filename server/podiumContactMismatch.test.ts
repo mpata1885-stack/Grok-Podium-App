@@ -157,7 +157,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/v4/contacts/') && url.includes('/attributes/')) {
     return jsonResponse({ data: { ok: true } }, 202);
   }
-  if (url.includes(`/v4/contacts/${MATT_PAT_UID}`)) {
+  if (
+    url.includes(`/v4/contacts/${MATT_PAT_UID}`) ||
+    url.includes('/v4/contacts/conv-matt-pat') ||
+    url.includes('/v4/contacts/mpata1885%40gmail.com') ||
+    url.includes('/v4/contacts/mpata1885@gmail.com')
+  ) {
     return jsonResponse({
       data: {
         uid: MATT_PAT_UID,
@@ -168,7 +173,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     });
   }
-  if (url.includes('/v4/contacts/+16174202088') || url.includes(`/v4/contacts/${MATT_PATALANO_UID}`)) {
+  if (
+    url.includes('/v4/contacts/+16174202088') ||
+    url.includes('/v4/contacts/%2B16174202088') ||
+    url.includes(`/v4/contacts/${MATT_PATALANO_UID}`)
+  ) {
     return jsonResponse({
       data: {
         uid: MATT_PATALANO_UID,
@@ -265,12 +274,26 @@ try {
   );
   assert.equal(attributeWrites.length >= 3, true);
   assert.equal(
-    attributeWrites.every((call) => call.url.includes(`/v4/contacts/${MATT_PAT_UID}/attributes/`)),
+    attributeWrites.every(
+      (call) =>
+        call.url.includes(`/v4/contacts/${MATT_PAT_UID}/attributes/`) ||
+        call.url.includes('/v4/contacts/conv-matt-pat/attributes/') ||
+        call.url.includes('/v4/contacts/mpata1885%40gmail.com/attributes/') ||
+        call.url.includes('/v4/contacts/mpata1885@gmail.com/attributes/')
+    ),
     true
   );
   assert.equal(
     attributeWrites.some((call) => call.url.includes(MATT_PATALANO_UID) || call.url.includes('+16174202088')),
     false
+  );
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.method === 'GET' &&
+        (call.url.includes('/v4/contacts/+16174202088') || call.url.includes('/v4/contacts/%2B16174202088'))
+    ),
+    true
   );
 } finally {
   globalThis.fetch = originalFetch;

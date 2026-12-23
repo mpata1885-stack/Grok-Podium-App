@@ -2688,6 +2688,29 @@ function findEstimateLinkAttribute(
   return clickable || matches[0];
 }
 
+function overlayEstimateAttributesFromContact(
+  attributes: PodiumEstimateContactAttributes,
+  contactAttributes: PodiumContactAttributeDefinition[]
+): PodiumEstimateContactAttributes {
+  if (contactAttributes.length === 0) return attributes;
+  const next = { ...attributes };
+  const latestEstimateNumber = findAttributeByLabel(
+    contactAttributes,
+    PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber
+  );
+  const estimateStatus = findAttributeByLabel(contactAttributes, PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus);
+  const approvedEstimatePrice = findAttributeByLabel(
+    contactAttributes,
+    PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice
+  );
+  const estimateLink = findEstimateLinkAttribute(contactAttributes);
+  if (latestEstimateNumber) next.latestEstimateNumber = latestEstimateNumber.uid;
+  if (estimateStatus) next.estimateStatus = estimateStatus.uid;
+  if (approvedEstimatePrice) next.approvedEstimatePrice = approvedEstimatePrice.uid;
+  if (estimateLink) next.estimateLink = estimateLink.uid;
+  return next;
+}
+
 async function listAttributesFromContact(
   identifiers: string[]
 ): Promise<PodiumContactAttributeDefinition[]> {
@@ -2784,22 +2807,27 @@ function clearPodiumEstimateAttributeCache(): void {
 
 export async function ensurePodiumEstimateContactAttributes(
   identifiers: string[] = [],
-  options: { forceRefresh?: boolean } = {}
+  options: { forceRefresh?: boolean; contactAttributes?: PodiumContactAttributeDefinition[] } = {}
 ): Promise<PodiumEstimateContactAttributes> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
+  const contactAttributes = options.contactAttributes || [];
   if (!options.forceRefresh) {
     const cached = readCachedEstimateAttributes(locationUid);
-    if (cached?.approvedEstimatePrice) return cached;
+    if (cached?.approvedEstimatePrice) return overlayEstimateAttributesFromContact(cached, contactAttributes);
     if (cached) {
       try {
         const listed = mergeContactAttributes(
+          contactAttributes,
           await listPodiumContactAttributes(),
           await listOrganizationPodiumContactAttributes()
         );
         const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
-        const next = { ...cached, approvedEstimatePrice: resolvedPrice.uid };
+        const next = overlayEstimateAttributesFromContact(
+          { ...cached, approvedEstimatePrice: resolvedPrice.uid },
+          contactAttributes
+        );
         writeCachedEstimateAttributes(locationUid, next);
         return next;
       } catch (err) {
@@ -2807,7 +2835,7 @@ export async function ensurePodiumEstimateContactAttributes(
           'Podium Approved Estimate Price field lookup skipped:',
           err instanceof Error ? err.message : err
         );
-        return cached;
+        return overlayEstimateAttributesFromContact(cached, contactAttributes);
       }
     }
   } else {
@@ -2815,6 +2843,7 @@ export async function ensurePodiumEstimateContactAttributes(
   }
 
   let listed = mergeContactAttributes(
+    contactAttributes,
     await listPodiumContactAttributes(),
     await listOrganizationPodiumContactAttributes()
   );
@@ -2851,7 +2880,7 @@ export async function ensurePodiumEstimateContactAttributes(
     }
     writeCachedEstimateAttributes(locationUid, attributes);
   }
-  return attributes;
+  return overlayEstimateAttributesFromContact(attributes, contactAttributes);
 }
 
 function contactIdentifiers(input: {
@@ -2866,6 +2895,67 @@ function contactIdentifiers(input: {
     .map((value) => String(value || '').trim())
     .filter(Boolean)
     .filter((value, index, all) => all.indexOf(value) === index);
+}
+
+function documentedContactWriteIdentifiers(input: {
+  conversationUid?: string;
+  phone?: string;
+  email?: string;
+  contactUid?: string;
+}): string[] {
+  const phone = normalizePhoneForPodium(input.phone || '');
+  const email = normalizeEmail(input.email || '');
+  // Podium documents /contacts/{identifier} as a conversation uid, email, or phone.
+  // Contact uid is tried last because some tenants reject it for attribute writes.
+  return [input.conversationUid, email, phone, input.contactUid]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .filter((value, index, all) => all.indexOf(value) === index);
+}
+
+async function resolveLinkedContactWriteTargets(input: {
+  contactUid?: string;
+  conversationUid?: string;
+  phone?: string;
+  email?: string;
+}): Promise<{ identifiers: string[]; contactAttributes: PodiumContactAttributeDefinition[] }> {
+  const linkedUid = String(input.contactUid || '').trim();
+  const pending = documentedContactWriteIdentifiers(input);
+  const seen = new Set<string>();
+  const identifiers: string[] = [];
+  let contactAttributes: PodiumContactAttributeDefinition[] = [];
+
+  while (pending.length > 0) {
+    const identifier = pending.shift() || '';
+    if (!identifier || seen.has(identifier)) continue;
+    seen.add(identifier);
+    try {
+      const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
+      if (!result.ok) continue;
+      const payload = asRecord(result.json.data);
+      const source = Object.keys(payload).length > 0 ? payload : result.json;
+      const mapped = contactFromUnknown(source);
+      if (linkedUid && mapped.uid && mapped.uid !== linkedUid) continue;
+      if (linkedUid && !mapped.uid && identifier !== linkedUid) continue;
+      identifiers.push(identifier);
+      if (contactAttributes.length === 0) {
+        contactAttributes = asArray(source.attributes)
+          .map(contactAttributeFromUnknown)
+          .filter((item): item is PodiumContactAttributeDefinition => Boolean(item));
+      }
+      const conversationUid = conversationUidFromContact(source);
+      if (conversationUid && !seen.has(conversationUid)) {
+        pending.unshift(conversationUid);
+      }
+    } catch (err) {
+      console.warn(
+        'Podium contact write identifier lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  return { identifiers, contactAttributes };
 }
 
 async function setPodiumContactAttributeValue(
@@ -2941,39 +3031,57 @@ export async function updatePodiumContactEstimateAttributes(input: {
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   const linkedUid = String(input.contactUid || '').trim();
-  const identifiers = linkedUid ? [linkedUid] : contactIdentifiers(input);
-  if (identifiers.length === 0) {
-    throw new Error('A Podium contact identifier is required to update estimate attributes.');
+  let targets = linkedUid
+    ? await resolveLinkedContactWriteTargets(input)
+    : { identifiers: contactIdentifiers(input), contactAttributes: [] as PodiumContactAttributeDefinition[] };
+  if (targets.identifiers.length === 0) {
+    throw new Error(
+      linkedUid
+        ? 'The linked Podium contact could not be reached with a conversation uid, email, or phone. DispatchFlow will not write this estimate onto a different contact.'
+        : 'A Podium contact identifier is required to update estimate attributes.'
+    );
   }
 
   const writeAll = async (attributes: PodiumEstimateContactAttributes) => {
-    await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
-    await setPodiumContactAttributeValue(identifiers, attributes.estimateStatus, input.estimateStatus);
+    await setPodiumContactAttributeValue(targets.identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
+    await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateStatus, input.estimateStatus);
     if (!attributes.estimateLink) {
       throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
     }
     try {
-      await setPodiumContactAttributeValue(identifiers, attributes.estimateLink, input.estimateLink);
+      await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateLink, input.estimateLink);
     } catch (err) {
       const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
       throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
     }
     await syncApprovedEstimatePriceBestEffort(
-      identifiers,
+      targets.identifiers,
       attributes.approvedEstimatePrice,
       input.approvedEstimatePrice
     );
   };
 
   try {
-    await writeAll(await ensurePodiumEstimateContactAttributes(identifiers));
+    await writeAll(
+      await ensurePodiumEstimateContactAttributes(targets.identifiers, {
+        contactAttributes: targets.contactAttributes,
+      })
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
     if (!isMissingPodiumAttributeError(message)) {
       throw err instanceof Error ? err : new Error(message || 'Unable to update Podium estimate attributes.');
     }
     clearPodiumEstimateAttributeCache();
-    await writeAll(await ensurePodiumEstimateContactAttributes(identifiers, { forceRefresh: true }));
+    if (linkedUid) {
+      targets = await resolveLinkedContactWriteTargets(input);
+    }
+    await writeAll(
+      await ensurePodiumEstimateContactAttributes(targets.identifiers, {
+        forceRefresh: true,
+        contactAttributes: targets.contactAttributes,
+      })
+    );
   }
 }
 
