@@ -35,7 +35,8 @@ const CONTACT_UID = 'contact-jane-1';
 const CONVERSATION_UID = 'conv-jane-1';
 const ATTR_NUMBER = 'attr-latest-estimate-number';
 const ATTR_STATUS = 'attr-estimate-status';
-const ATTR_LINK = 'attr-latest-estimate-link';
+const ATTR_OLD_LINK = 'attr-latest-estimate-link';
+const ATTR_ESTIMATE_LINK = 'attr-estimate-link';
 
 interface RecordedCall {
   method: string;
@@ -209,23 +210,59 @@ async function runScenario(options: {
   locationUid?: string;
   conversations?: unknown[];
   contactConversations?: unknown[];
+  contactAttributes?: unknown[];
+  organizationAttributes?: unknown[];
   failAttributes?: boolean;
+  failEstimateLinkWrites?: boolean;
   existingAttributes?: boolean;
+  omitEstimateLink?: boolean;
+  staleCache?: boolean;
   handler: (baseUrl: string, calls: RecordedCall[]) => Promise<void>;
 }): Promise<void> {
   resetPodiumEstimateAttributeCache();
-  setMeta('podium_estimate_contact_attributes', '');
+  if (options.staleCache) {
+    setMeta(
+      'podium_estimate_contact_attributes',
+      JSON.stringify({
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        latestEstimateNumber: ATTR_NUMBER,
+        estimateStatus: ATTR_STATUS,
+        latestEstimateLink: ATTR_OLD_LINK,
+      })
+    );
+  } else {
+    setMeta('podium_estimate_contact_attributes', '');
+  }
   connectPodium(options.locationUid);
   connectMicrosoft();
   const originalFetch = globalThis.fetch;
   const calls: RecordedCall[] = [];
   const attributes = options.existingAttributes
     ? [
-        { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
-        { uid: ATTR_STATUS, label: 'Estimate Status' },
-        { uid: ATTR_LINK, label: 'Latest Estimate Link' },
+        { uid: ATTR_NUMBER, label: 'Latest Estimate #', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
+        { uid: ATTR_STATUS, label: 'Estimate Status', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
+        { uid: ATTR_OLD_LINK, label: 'Latest Estimate Link', dataType: 'STRING', ownerResource: { type: 'PRODUCT' } },
+        ...(options.omitEstimateLink
+          ? []
+          : [
+              {
+                uid: ATTR_ESTIMATE_LINK,
+                label: 'Estimate Link',
+                dataType: 'URL',
+                ownerResource: { type: 'ORGANIZATION' },
+              },
+            ]),
       ]
-    : [];
+    : options.omitEstimateLink
+      ? []
+      : [
+          {
+            uid: ATTR_ESTIMATE_LINK,
+            label: 'Estimate Link',
+            dataType: 'URL',
+            ownerResource: { type: 'ORGANIZATION' },
+          },
+        ];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith('http://127.0.0.1')) {
@@ -243,22 +280,26 @@ async function runScenario(options: {
       });
     }
     if (url.includes('/v4/contact_attributes') && method === 'GET') {
+      if (url.includes('ownerResourceType=ORGANIZATION')) {
+        return jsonResponse({ data: options.organizationAttributes ?? [] });
+      }
       return jsonResponse({ data: attributes });
     }
     if (url.endsWith('/v4/contact_attributes') && method === 'POST') {
       const label = String(body.label || '');
-      const uid =
-        label === 'Latest Estimate #'
-          ? ATTR_NUMBER
-          : label === 'Estimate Status'
-            ? ATTR_STATUS
-            : ATTR_LINK;
-      attributes.push({ uid, label });
+      if (label === 'Estimate Link' || label === 'Latest Estimate Link') {
+        return jsonResponse({ message: `Refusing to create "${label}"` }, 500);
+      }
+      const uid = label === 'Latest Estimate #' ? ATTR_NUMBER : ATTR_STATUS;
+      attributes.push({ uid, label, dataType: 'STRING', ownerResource: { type: 'PRODUCT' } });
       return jsonResponse({ data: { uid, label, dataType: 'STRING' } });
     }
     if (url.includes('/v4/contacts/') && url.includes('/attributes/')) {
       if (options.failAttributes) {
         return jsonResponse({ message: 'attribute write failed' }, 500);
+      }
+      if (options.failEstimateLinkWrites && url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)) {
+        return jsonResponse({ message: 'Estimate Link write failed' }, 500);
       }
       return jsonResponse({ data: { ok: true } }, method === 'PATCH' ? 202 : 202);
     }
@@ -270,6 +311,7 @@ async function runScenario(options: {
           phoneNumbers: ['+15085551212'],
           emails: ['jane@example.com'],
           conversations: options.contactConversations ?? [{ uid: CONVERSATION_UID }],
+          attributes: options.contactAttributes ?? [],
         },
       });
     }
@@ -364,7 +406,24 @@ await runScenario({
     assert.equal(savedBody.estimate.podiumSyncStatus, 'synced');
     assert.equal(
       calls.filter((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')).length,
-      3
+      2
+    );
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.endsWith('/v4/contact_attributes') &&
+          (call.body.label === 'Estimate Link' || call.body.label === 'Latest Estimate Link')
+      ),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
     );
   },
 });
@@ -433,6 +492,19 @@ await runScenario({
       .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
       .map((call) => String(call.body.value || ''));
     assert.equal(statusWrites.includes('Accepted'), true);
+    const estimateLinkWrites = calls
+      .filter((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`))
+      .map((call) => String(call.body.value || ''));
+    assert.equal(
+      estimateLinkWrites.some((value) =>
+        value.startsWith('https://dispatchflow-hvac-production.up.railway.app/estimate/')
+      ),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
+    );
   },
 });
 
@@ -493,6 +565,145 @@ await runScenario({
     assert.equal(createdBody.estimate.status, 'Draft');
     assert.equal(createdBody.estimate.podiumSyncStatus, 'error');
     assert.match(String(createdBody.estimate.podiumSyncError || ''), /attribute write failed|Podium request failed/);
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  omitEstimateLink: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.status, 'Draft');
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'error');
+    assert.match(String(createdBody.estimate.podiumSyncError || ''), /Estimate Link/);
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.endsWith('/v4/contact_attributes') &&
+          String(call.body.label || '') === 'Estimate Link'
+      ),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  staleCache: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+    assert.equal(
+      calls.some((call) => call.method === 'GET' && call.url.includes('/v4/contact_attributes')),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  omitEstimateLink: true,
+  contactAttributes: [
+    {
+      uid: ATTR_ESTIMATE_LINK,
+      label: 'Estimate Link',
+      dataType: 'URL',
+      ownerResource: { type: 'ORGANIZATION' },
+    },
+  ],
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+        recommendedTier: 'better',
+        tiers: sampleTiers(),
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
+    );
+  },
+});
+
+await runScenario({
+  existingAttributes: true,
+  failEstimateLinkWrites: true,
+  handler: async (baseUrl, calls) => {
+    const created = await fetch(`${baseUrl}/api/estimates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Jane Doe',
+        customerPhone: '5085551212',
+        podiumContactUid: CONTACT_UID,
+      }),
+    });
+    assert.equal(created.status, 200);
+    const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
+    assert.equal(createdBody.estimate.status, 'Draft');
+    assert.equal(createdBody.estimate.podiumSyncStatus, 'error');
+    assert.match(String(createdBody.estimate.podiumSyncError || ''), /Estimate Link/);
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+      false
+    );
   },
 });
 
@@ -559,7 +770,8 @@ await runScenario({
         data: [
           { uid: ATTR_NUMBER, label: 'Latest Estimate #' },
           { uid: ATTR_STATUS, label: 'Estimate Status' },
-          { uid: ATTR_LINK, label: 'Latest Estimate Link' },
+          { uid: ATTR_OLD_LINK, label: 'Latest Estimate Link' },
+          { uid: ATTR_ESTIMATE_LINK, label: 'Estimate Link', dataType: 'URL' },
         ],
       });
     }
@@ -590,6 +802,14 @@ await runScenario({
       const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
       assert.equal(createdBody.estimate.podiumContactUid, CONTACT_UID);
       assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+        true
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
+        false
+      );
     });
   } finally {
     globalThis.fetch = originalFetch;

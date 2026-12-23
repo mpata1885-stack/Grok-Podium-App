@@ -2119,15 +2119,26 @@ export async function sendPodiumEstimateMessage(input: {
 export const PODIUM_ESTIMATE_ATTRIBUTE_LABELS = {
   latestEstimateNumber: 'Latest Estimate #',
   estimateStatus: 'Estimate Status',
-  latestEstimateLink: 'Latest Estimate Link',
+  estimateLink: 'Estimate Link',
 } as const;
 
+export const PODIUM_ESTIMATE_LINK_MISSING_ERROR =
+  'Podium custom field "Estimate Link" was not found or is not writable with this API connection. Create it in Podium as a Link field; DispatchFlow will not create a plain-text replacement.';
+
 export type PodiumEstimateAttributeKey = keyof typeof PODIUM_ESTIMATE_ATTRIBUTE_LABELS;
+type PodiumWritableEstimateAttributeKey = 'latestEstimateNumber' | 'estimateStatus';
 
 export interface PodiumEstimateContactAttributes {
   latestEstimateNumber: string;
   estimateStatus: string;
-  latestEstimateLink: string;
+  estimateLink: string;
+}
+
+interface PodiumContactAttributeDefinition {
+  uid: string;
+  label: string;
+  dataType: string;
+  ownerResourceType: string;
 }
 
 const PODIUM_ESTIMATE_ATTRIBUTE_META_KEY = 'podium_estimate_contact_attributes';
@@ -2150,12 +2161,18 @@ function podiumWriteGuard(): void {
   }
 }
 
-function contactAttributeFromUnknown(value: unknown): { uid: string; label: string } | null {
+function contactAttributeFromUnknown(value: unknown): PodiumContactAttributeDefinition | null {
   const rec = asRecord(value);
   const uid = firstString(rec.uid, rec.id);
   const label = firstString(rec.label, rec.name);
   if (!uid || !label) return null;
-  return { uid, label };
+  const owner = asRecord(rec.ownerResource);
+  return {
+    uid,
+    label,
+    dataType: firstString(rec.dataType),
+    ownerResourceType: firstString(owner.type, rec.ownerResourceType),
+  };
 }
 
 function labelsMatch(left: string, right: string): boolean {
@@ -2168,7 +2185,7 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
     cachedEstimateContactAttributes.locationUid === locationUid &&
     cachedEstimateContactAttributes.attributes.latestEstimateNumber &&
     cachedEstimateContactAttributes.attributes.estimateStatus &&
-    cachedEstimateContactAttributes.attributes.latestEstimateLink
+    cachedEstimateContactAttributes.attributes.estimateLink
   ) {
     return cachedEstimateContactAttributes.attributes;
   }
@@ -2180,9 +2197,9 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
     const attributes = {
       latestEstimateNumber: firstString(parsed.latestEstimateNumber),
       estimateStatus: firstString(parsed.estimateStatus),
-      latestEstimateLink: firstString(parsed.latestEstimateLink),
+      estimateLink: firstString(parsed.estimateLink),
     };
-    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.latestEstimateLink) {
+    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.estimateLink) {
       return null;
     }
     cachedEstimateContactAttributes = { locationUid, attributes };
@@ -2203,12 +2220,84 @@ function writeCachedEstimateAttributes(locationUid: string, attributes: PodiumEs
   );
 }
 
-async function listPodiumContactAttributes(): Promise<Array<{ uid: string; label: string }>> {
-  const rows = await paginatePodium('/contact_attributes?limit=100', 10);
-  return rows.map(contactAttributeFromUnknown).filter((item): item is { uid: string; label: string } => Boolean(item));
+async function listPodiumContactAttributes(
+  path = '/contact_attributes?limit=100'
+): Promise<PodiumContactAttributeDefinition[]> {
+  const rows = await paginatePodium(path, 10);
+  return rows
+    .map(contactAttributeFromUnknown)
+    .filter((item): item is PodiumContactAttributeDefinition => Boolean(item));
 }
 
-async function createPodiumContactAttribute(label: string): Promise<{ uid: string; label: string }> {
+async function listOrganizationPodiumContactAttributes(): Promise<PodiumContactAttributeDefinition[]> {
+  try {
+    return await listPodiumContactAttributes('/contact_attributes?limit=100&ownerResourceType=ORGANIZATION');
+  } catch (err) {
+    console.warn(
+      'Podium organization contact attribute lookup skipped:',
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  }
+}
+
+function mergeContactAttributes(
+  ...groups: PodiumContactAttributeDefinition[][]
+): PodiumContactAttributeDefinition[] {
+  const merged: PodiumContactAttributeDefinition[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    for (const item of group) {
+      if (seen.has(item.uid)) continue;
+      seen.add(item.uid);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function findAttributeByLabel(
+  listed: PodiumContactAttributeDefinition[],
+  label: string
+): PodiumContactAttributeDefinition | undefined {
+  return listed.find((item) => labelsMatch(item.label, label));
+}
+
+function findEstimateLinkAttribute(
+  listed: PodiumContactAttributeDefinition[]
+): PodiumContactAttributeDefinition | undefined {
+  const matches = listed.filter((item) => labelsMatch(item.label, PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateLink));
+  if (matches.length === 0) return undefined;
+  const clickable = matches.find((item) => item.dataType && item.dataType.toUpperCase() !== 'STRING');
+  return clickable || matches[0];
+}
+
+async function listAttributesFromContact(
+  identifiers: string[]
+): Promise<PodiumContactAttributeDefinition[]> {
+  let fallback: PodiumContactAttributeDefinition[] = [];
+  for (const identifier of identifiers) {
+    try {
+      const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
+      if (!result.ok) continue;
+      const payload = asRecord(result.json.data);
+      const source = Object.keys(payload).length > 0 ? payload : result.json;
+      const attributes = asArray(source.attributes)
+        .map(contactAttributeFromUnknown)
+        .filter((item): item is PodiumContactAttributeDefinition => Boolean(item));
+      if (findEstimateLinkAttribute(attributes)) return attributes;
+      if (attributes.length > 0) fallback = attributes;
+    } catch (err) {
+      console.warn(
+        'Podium contact attribute lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+  return fallback;
+}
+
+async function createPodiumContactAttribute(label: string): Promise<PodiumContactAttributeDefinition> {
   const result = await podiumApi('/contact_attributes', {
     method: 'POST',
     body: JSON.stringify({
@@ -2229,22 +2318,37 @@ async function createPodiumContactAttribute(label: string): Promise<{ uid: strin
   return mapped;
 }
 
-export async function ensurePodiumEstimateContactAttributes(): Promise<PodiumEstimateContactAttributes> {
+async function resolveEstimateLinkAttribute(
+  listed: PodiumContactAttributeDefinition[],
+  identifiers: string[] = []
+): Promise<PodiumContactAttributeDefinition | undefined> {
+  const fromList = findEstimateLinkAttribute(listed);
+  if (fromList) return fromList;
+  const organizationListed = await listOrganizationPodiumContactAttributes();
+  const fromOrganization = findEstimateLinkAttribute(organizationListed);
+  if (fromOrganization) return fromOrganization;
+  if (identifiers.length === 0) return undefined;
+  return findEstimateLinkAttribute(await listAttributesFromContact(identifiers));
+}
+
+export async function ensurePodiumEstimateContactAttributes(
+  identifiers: string[] = []
+): Promise<PodiumEstimateContactAttributes> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   const cached = readCachedEstimateAttributes(locationUid);
   if (cached) return cached;
 
-  const listed = await listPodiumContactAttributes();
+  let listed = await listPodiumContactAttributes();
   const attributes: PodiumEstimateContactAttributes = {
     latestEstimateNumber: '',
     estimateStatus: '',
-    latestEstimateLink: '',
+    estimateLink: '',
   };
-  for (const key of Object.keys(PODIUM_ESTIMATE_ATTRIBUTE_LABELS) as PodiumEstimateAttributeKey[]) {
+  for (const key of ['latestEstimateNumber', 'estimateStatus'] as PodiumWritableEstimateAttributeKey[]) {
     const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
-    const existing = listed.find((item) => labelsMatch(item.label, label));
+    const existing = findAttributeByLabel(listed, label);
     if (existing) {
       attributes[key] = existing.uid;
       continue;
@@ -2252,17 +2356,29 @@ export async function ensurePodiumEstimateContactAttributes(): Promise<PodiumEst
     try {
       const created = await createPodiumContactAttribute(label);
       attributes[key] = created.uid;
-      listed.push(created);
+      listed = mergeContactAttributes(listed, [created]);
     } catch (err) {
       const refreshed = await listPodiumContactAttributes();
-      const recovered = refreshed.find((item) => labelsMatch(item.label, label));
+      const recovered = findAttributeByLabel(refreshed, label);
       if (!recovered) {
         throw err instanceof Error ? err : new Error(`Unable to create Podium contact attribute "${label}".`);
       }
       attributes[key] = recovered.uid;
+      listed = mergeContactAttributes(listed, refreshed);
     }
   }
-  writeCachedEstimateAttributes(locationUid, attributes);
+
+  const estimateLink = await resolveEstimateLinkAttribute(listed, identifiers);
+  if (estimateLink) {
+    attributes.estimateLink = estimateLink.uid;
+    if (estimateLink.dataType) {
+      console.info(
+        `Podium Estimate Link attribute ${estimateLink.uid} dataType=${estimateLink.dataType}` +
+          (estimateLink.ownerResourceType ? ` ownerResourceType=${estimateLink.ownerResourceType}` : '')
+      );
+    }
+    writeCachedEstimateAttributes(locationUid, attributes);
+  }
   return attributes;
 }
 
@@ -2310,7 +2426,7 @@ export async function updatePodiumContactEstimateAttributes(input: {
   email?: string;
   latestEstimateNumber: string;
   estimateStatus: string;
-  latestEstimateLink: string;
+  estimateLink: string;
 }): Promise<void> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
@@ -2319,10 +2435,20 @@ export async function updatePodiumContactEstimateAttributes(input: {
   if (identifiers.length === 0) {
     throw new Error('A Podium contact identifier is required to update estimate attributes.');
   }
-  const attributes = await ensurePodiumEstimateContactAttributes();
+  const attributes = await ensurePodiumEstimateContactAttributes(identifiers);
   await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
   await setPodiumContactAttributeValue(identifiers, attributes.estimateStatus, input.estimateStatus);
-  await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateLink, input.latestEstimateLink);
+  if (!attributes.estimateLink) {
+    throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
+  }
+  try {
+    await setPodiumContactAttributeValue(identifiers, attributes.estimateLink, input.estimateLink);
+  } catch (err) {
+    resetPodiumEstimateAttributeCache();
+    setMeta(PODIUM_ESTIMATE_ATTRIBUTE_META_KEY, '');
+    const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
+    throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
+  }
 }
 
 export interface PodiumContactSnapshot {

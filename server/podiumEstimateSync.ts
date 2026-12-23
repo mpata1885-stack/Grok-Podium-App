@@ -200,7 +200,7 @@ async function syncEstimateToPodium(
     email: estimate.customerEmail || snapshot?.email,
     latestEstimateNumber: estimate.estimateNumber,
     estimateStatus: estimate.status,
-    latestEstimateLink: estimateUrl,
+    estimateLink: estimateUrl,
   });
 
   const syncedAt = nowIso();
