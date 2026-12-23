@@ -76,9 +76,9 @@ export const SALES_LEAD_STATUS_META: Record<
   },
   won: {
     label: 'Sold',
-    textClass: 'text-emerald-800',
-    bgClass: 'bg-emerald-50',
-    borderClass: 'border-emerald-200',
+    textClass: 'text-blue-800',
+    bgClass: 'bg-blue-50',
+    borderClass: 'border-blue-200',
   },
   lost: {
     label: 'Lost',
@@ -343,9 +343,9 @@ export const PLUMBING_LEAD_STATUS_META: Record<
   },
   completed: {
     label: 'Completed',
-    textClass: 'text-emerald-800',
-    bgClass: 'bg-emerald-50',
-    borderClass: 'border-emerald-200',
+    textClass: 'text-blue-800',
+    bgClass: 'bg-blue-50',
+    borderClass: 'border-blue-200',
   },
 };
 

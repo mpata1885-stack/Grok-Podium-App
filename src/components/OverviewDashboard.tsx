@@ -246,20 +246,20 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           className={`border rounded-lg px-3.5 py-2.5 min-w-0 ${
             unscheduledInstallCount > 0
               ? 'bg-amber-50/75 border-amber-200'
-              : 'bg-emerald-50/70 border-emerald-200'
+              : 'bg-blue-50/70 border-blue-200'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span
               className={`text-[11px] font-semibold truncate ${
-                unscheduledInstallCount > 0 ? 'text-amber-900' : 'text-emerald-900'
+                unscheduledInstallCount > 0 ? 'text-amber-900' : 'text-blue-900'
               }`}
             >
               Ready to Schedule (Deposited)
             </span>
             <span
               className={`text-[11px] font-semibold shrink-0 ${
-                unscheduledInstallCount > 0 ? 'text-amber-800' : 'text-emerald-700'
+                unscheduledInstallCount > 0 ? 'text-amber-800' : 'text-blue-700'
               }`}
             >
               {unscheduledInstallCount > 0 ? 'Needs crew' : 'Queue clear'}
@@ -578,7 +578,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className="text-slate-600">
                       Deposit:{' '}
-                      <strong className={hasDep ? 'text-emerald-700' : 'text-amber-800'}>
+                      <strong className={hasDep ? 'text-blue-700' : 'text-amber-800'}>
                         {hasDep ? 'Yes' : 'No'}
                       </strong>
                     </span>

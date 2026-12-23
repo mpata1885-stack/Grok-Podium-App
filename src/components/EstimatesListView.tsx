@@ -15,7 +15,7 @@ interface EstimatesListViewProps {
 const STATUS_TONE: Record<EstimateStatus, string> = {
   Draft: 'bg-slate-100 text-slate-700 border-slate-200',
   Sent: 'bg-amber-50 text-amber-900 border-amber-200',
-  Accepted: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  Accepted: 'bg-blue-50 text-blue-800 border-blue-200',
   Declined: 'bg-red-50 text-red-800 border-red-200',
 };
 
@@ -125,7 +125,7 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
                       {estimate.status}
                     </span>
                     {emailedBadgeLabel(estimate) ? (
-                      <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
                         {emailedBadgeLabel(estimate)}
                       </span>
                     ) : null}

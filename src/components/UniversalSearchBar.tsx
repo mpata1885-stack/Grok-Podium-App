@@ -242,7 +242,7 @@ export const UniversalSearchBar: React.FC<UniversalSearchBarProps> = ({
                                   : job.startDate.trim()
                                     ? 'text-blue-700'
                                     : hasEstimateDeposit(job)
-                                      ? 'text-emerald-700'
+                                      ? 'text-blue-700'
                                       : 'text-amber-700'
                               }`}
                             >
@@ -292,7 +292,7 @@ export const UniversalSearchBar: React.FC<UniversalSearchBarProps> = ({
                             {job.hasMassSaveRebate && (
                               <>
                                 <span className="text-slate-300">·</span>
-                                <span className="text-emerald-700 font-medium">
+                                <span className="text-blue-700 font-medium">
                                   Mass Save
                                   {job.massSaveRebateAmount
                                     ? ` $${job.massSaveRebateAmount.toLocaleString()}`

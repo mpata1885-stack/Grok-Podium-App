@@ -192,7 +192,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200 text-xs">
             <div className="flex items-center gap-2 text-slate-700">
               {mapConsentMode === 'map_with_location' ? (
-                <LocateFixed className="w-4 h-4 text-emerald-600 shrink-0" />
+                <LocateFixed className="w-4 h-4 text-blue-600 shrink-0" />
               ) : (
                 <LocateOff className="w-4 h-4 text-slate-400 shrink-0" />
               )}
@@ -219,7 +219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <tr key={row.feature}>
                     <td className="py-2.5 pr-4 font-medium text-slate-900">{row.feature}</td>
                     <td className="py-2.5 pr-4 text-slate-600 whitespace-nowrap">{row.tier}</td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                    <td className="py-2.5 pr-4 font-mono tabular-nums font-semibold text-blue-700 whitespace-nowrap">
                       {row.freeMonthlyCap}
                     </td>
                     <td className="py-2.5 text-slate-600">{row.safeguard}</td>

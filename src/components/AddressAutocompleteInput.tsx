@@ -81,7 +81,7 @@ export const AddressAutocompleteInput: React.FC<AddressAutocompleteInputProps> =
         <div className="absolute right-2.5 flex items-center gap-1">
           {(isLoading || resolving) && <Loader2 className="w-4 h-4 text-slate-400 animate-spin" />}
           {!isLoading && !resolving && hasCoordinates && value === inputValue && (
-            <Check className="w-4 h-4 text-emerald-600" aria-label="Verified address" />
+            <Check className="w-4 h-4 text-blue-600" aria-label="Verified address" />
           )}
           {inputValue && !disabled && onClear && (
             <button

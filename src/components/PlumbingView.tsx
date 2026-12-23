@@ -122,7 +122,7 @@ const InlinePlumbingNotes: React.FC<InlinePlumbingNotesProps> = ({
         }`}
       />
       {(saving || savedFlash) && (
-        <span className="pointer-events-none absolute right-2 top-1.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
+        <span className="pointer-events-none absolute right-2 top-1.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-700">
           {saving ? (
             <Loader2 className="w-3 h-3 animate-spin text-slate-400" />
           ) : (

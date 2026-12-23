@@ -108,9 +108,9 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
   // - Paid in Full -> Light Green card
   // - Default -> White card
   const cardSurfaceClass = isCommissionPaid
-    ? 'bg-emerald-800 border-emerald-950 text-white shadow-sm'
+    ? 'bg-blue-800 border-blue-950 text-white shadow-sm'
     : isPaidInFull
-      ? 'bg-emerald-100 border-emerald-300 text-slate-900'
+      ? 'bg-blue-100 border-blue-300 text-slate-900'
       : 'bg-white border-slate-200 text-slate-900';
 
   const cardRingClass = isNeedsReview
@@ -128,13 +128,13 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
     }
     if (isCommissionPaid) {
       return checked
-        ? 'bg-white text-emerald-950 border-white shadow-sm hover:bg-emerald-50'
-        : 'bg-emerald-900/75 border-emerald-500/80 text-white hover:bg-emerald-900';
+        ? 'bg-white text-blue-950 border-white shadow-sm hover:bg-blue-50'
+        : 'bg-blue-900/75 border-blue-500/80 text-white hover:bg-blue-900';
     }
     if (isPaidInFull) {
       return checked
-        ? 'bg-emerald-700 border-emerald-800 text-white shadow-sm hover:bg-emerald-800'
-        : 'bg-white border-emerald-300 text-slate-900 hover:bg-emerald-50';
+        ? 'bg-blue-700 border-blue-800 text-white shadow-sm hover:bg-blue-800'
+        : 'bg-white border-blue-300 text-slate-900 hover:bg-blue-50';
     }
     if (checked) {
       return 'bg-blue-700 border-blue-800 text-white shadow-sm hover:bg-blue-800';
@@ -145,13 +145,13 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
   const getSecondaryToggleClass = (checked: boolean) => {
     if (isCommissionPaid) {
       return checked
-        ? 'bg-emerald-950/80 border-emerald-400 text-white'
-        : 'bg-emerald-900/45 border-emerald-600/70 text-emerald-100 hover:bg-emerald-900/75';
+        ? 'bg-blue-950/80 border-blue-400 text-white'
+        : 'bg-blue-900/45 border-blue-600/70 text-blue-100 hover:bg-blue-900/75';
     }
     if (isPaidInFull) {
       return checked
         ? 'bg-amber-600 border-amber-700 text-white'
-        : 'bg-white/80 border-emerald-300 text-slate-700 hover:bg-white';
+        : 'bg-white/80 border-blue-300 text-slate-700 hover:bg-white';
     }
     return checked
       ? 'bg-amber-600 border-amber-700 text-white'
@@ -186,7 +186,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
           {job.saleAmount !== undefined && job.saleAmount > 0 && (
             <span
               className={`text-xs font-mono tabular-nums font-bold shrink-0 ${
-                isCommissionPaid ? 'text-emerald-100' : 'text-emerald-800'
+                isCommissionPaid ? 'text-blue-100' : 'text-blue-800'
               }`}
             >
               {formatUsd(job.saleAmount)}
@@ -197,14 +197,14 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
         {(job.address.trim() || displayDate || job.estimateNumber) && (
           <div
             className={`flex items-center gap-1 text-[11px] min-w-0 mt-0.5 ${
-              isCommissionPaid ? 'text-emerald-100/90' : 'text-slate-600'
+              isCommissionPaid ? 'text-blue-100/90' : 'text-slate-600'
             }`}
           >
             {job.address.trim() && (
               <>
                 <MapPin
                   className={`w-3 h-3 shrink-0 ${
-                    isCommissionPaid ? 'text-emerald-300' : 'text-slate-400'
+                    isCommissionPaid ? 'text-blue-300' : 'text-slate-400'
                   }`}
                 />
                 <span className="truncate" title={job.address}>
@@ -215,7 +215,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
             {displayDate && (
               <span
                 className={`font-mono tabular-nums shrink-0 ${
-                  isCommissionPaid ? 'text-emerald-200' : 'text-slate-500'
+                  isCommissionPaid ? 'text-blue-200' : 'text-slate-500'
                 }`}
               >
                 {job.address.trim() ? '· ' : ''}
@@ -225,7 +225,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
             {job.estimateNumber && (
               <span
                 className={`font-mono shrink-0 ${
-                  isCommissionPaid ? 'text-emerald-200' : 'text-slate-500'
+                  isCommissionPaid ? 'text-blue-200' : 'text-slate-500'
                 }`}
               >
                 · #{job.estimateNumber}
@@ -295,7 +295,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
           <label
             htmlFor={`jason-equip-${job.id}`}
             className={`text-[9px] font-medium leading-none mb-0.5 whitespace-nowrap ${
-              isCommissionPaid ? 'text-emerald-200' : 'text-slate-500'
+              isCommissionPaid ? 'text-blue-200' : 'text-slate-500'
             }`}
           >
             HWH / Gen
@@ -314,9 +314,9 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
             }}
             className={`w-[126px] px-2 py-1 text-[11px] font-medium rounded-md border focus:outline-none focus:ring-2 cursor-pointer ${
               isCommissionPaid
-                ? 'bg-emerald-900/75 border-emerald-600 text-white focus:ring-white/30 focus:border-white'
+                ? 'bg-blue-900/75 border-blue-600 text-white focus:ring-white/30 focus:border-white'
                 : isPaidInFull
-                  ? 'bg-white border-emerald-300 text-slate-900 focus:ring-emerald-600/20 focus:border-emerald-600'
+                  ? 'bg-white border-blue-300 text-slate-900 focus:ring-blue-600/20 focus:border-blue-600'
                   : 'bg-white border-slate-300 text-slate-800 focus:ring-blue-600/20 focus:border-blue-600'
             }`}
           >
@@ -368,9 +368,9 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
           placeholder="Notes..."
           className={`w-full px-2.5 py-1.5 text-xs rounded-md border focus:outline-none focus:ring-2 ${
             isCommissionPaid
-              ? 'bg-emerald-900/70 border-emerald-600 text-white placeholder:text-emerald-300/75 focus:ring-white/30 focus:border-white'
+              ? 'bg-blue-900/70 border-blue-600 text-white placeholder:text-blue-300/75 focus:ring-white/30 focus:border-white'
               : isPaidInFull
-                ? 'bg-white/95 border-emerald-300 text-slate-900 placeholder:text-slate-400 focus:ring-emerald-600/20 focus:border-emerald-600'
+                ? 'bg-white/95 border-blue-300 text-slate-900 placeholder:text-slate-400 focus:ring-blue-600/20 focus:border-blue-600'
                 : 'bg-slate-50/70 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:ring-blue-600/20 focus:border-blue-600'
           }`}
         />
@@ -381,7 +381,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
             onClick={() => void saveNotes()}
             className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               isCommissionPaid
-                ? 'bg-white text-emerald-950 hover:bg-emerald-50'
+                ? 'bg-white text-blue-950 hover:bg-blue-50'
                 : 'bg-blue-700 text-white hover:bg-blue-800'
             }`}
           >
@@ -392,7 +392,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
           <Check
             aria-label="Notes saved"
             className={`w-3.5 h-3.5 shrink-0 ${
-              isCommissionPaid ? 'text-emerald-200' : 'text-emerald-700'
+              isCommissionPaid ? 'text-blue-200' : 'text-blue-700'
             }`}
           />
         )}
@@ -406,7 +406,7 @@ const JasonSaleCard: React.FC<JasonSaleCardProps> = ({
         title={`Open ${job.customerName} in Podium`}
         className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 ${
           isCommissionPaid
-            ? 'bg-emerald-900/75 hover:bg-emerald-900 border-emerald-500 text-white'
+            ? 'bg-blue-900/75 hover:bg-blue-900 border-blue-500 text-white'
             : 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700'
         }`}
       >
@@ -510,7 +510,7 @@ export const JasonsSalesView: React.FC<JasonsSalesViewProps> = ({
       <div className="bg-white border border-blue-200/80 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
           <div className="flex items-center gap-2">
-            <BadgeDollarSign className="w-4 h-4 text-emerald-700 shrink-0" />
+            <BadgeDollarSign className="w-4 h-4 text-blue-700 shrink-0" />
             <span className="font-bold text-slate-900">
               Completed Jobs Sold by Jason ({jasonsCompletedJobs.length})
             </span>
@@ -519,13 +519,13 @@ export const JasonsSalesView: React.FC<JasonsSalesViewProps> = ({
             |
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-700">
-            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-200 border border-emerald-400 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-200 border border-blue-400 inline-block" />
             <span>
               Paid in Full: <strong className="font-mono tabular-nums">{metrics.paidInFullCount}</strong>
             </span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-700">
-            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-800 border border-emerald-950 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-800 border border-blue-950 inline-block" />
             <span>
               Commission Paid:{' '}
               <strong className="font-mono tabular-nums">{metrics.commissionPaidCount}</strong>
@@ -548,7 +548,7 @@ export const JasonsSalesView: React.FC<JasonsSalesViewProps> = ({
         {metrics.totalSales > 0 && (
           <div className="flex items-baseline gap-2 shrink-0">
             <span className="text-xs text-slate-500 font-medium">Completed Volume:</span>
-            <span className="text-sm font-mono tabular-nums font-bold text-emerald-700">
+            <span className="text-sm font-mono tabular-nums font-bold text-blue-700">
               {formatUsd(metrics.totalSales)}
             </span>
           </div>
