@@ -63,8 +63,10 @@ import {
   buildEstimateEmailHtml,
   defaultEstimateEmailSubject,
   isValidEmail,
+  mergeEmailRecipients,
   parseEmailList,
 } from './estimateEmail.ts';
+import { loadCompanyEmailDirectory } from './companyEmailDirectory.ts';
 import {
   isMicrosoftConfigured,
   isMicrosoftConnected,
@@ -815,6 +817,14 @@ export function isPublicEstimatePath(pathname: string): boolean {
 }
 
 export function registerEstimateRoutes(app: Express): void {
+  app.get('/api/company-emails', async (req, res) => {
+    try {
+      res.json(await loadCompanyEmailDirectory(req));
+    } catch (err) {
+      sendError(res, 502, err instanceof Error ? err.message : 'Unable to load company email addresses.');
+    }
+  });
+
   app.get('/api/customers/search', async (req, res) => {
     const q = asString(req.query.q);
     try {
@@ -1136,8 +1146,11 @@ export function registerEstimateRoutes(app: Express): void {
     const estimate = hydrateEstimate(row);
     const body = asRecord(req.body);
     const to = clampStr(asString(body.to) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
-    const ccRaw = clampStr(asString(body.cc), 400);
-    const ccList = parseEmailList(ccRaw);
+    const ccRaw = clampStr(asString(body.cc), 2000);
+    const ccFromArray = Array.isArray(body.ccEmails)
+      ? body.ccEmails.map((item) => clampStr(asString(item), VALIDATION_LIMITS.emailMax)).filter(Boolean)
+      : [];
+    const ccList = mergeEmailRecipients(parseEmailList(ccRaw), ccFromArray);
     const subject =
       clampStr(asString(body.subject), 180) || defaultEstimateEmailSubject(estimate.estimateNumber);
     const personalNote = clampStr(asString(body.personalNote), 2000);

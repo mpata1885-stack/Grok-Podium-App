@@ -2,24 +2,17 @@ import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
 import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../src/utils/financing.ts';
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const CONTACT_PHONE = '(508) 987-4822';
 const CONTACT_EMAIL = 'mpatalano@monomoymechanical.com';
 export const EMAIL_DESCRIPTION_PREVIEW_CHARS = 150;
 export const EMAIL_LOGO_URL =
   'https://dispatchflow-hvac-production.up.railway.app/assets/monomoy-mechanical-logo.png';
 
-export function isValidEmail(value: string): boolean {
-  const email = value.trim();
-  return email.length > 2 && email.length <= 160 && EMAIL_PATTERN.test(email);
-}
-
-export function parseEmailList(value: string): string[] {
-  return value
-    .split(/[;,]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
+export {
+  isValidEmailAddress as isValidEmail,
+  parseEmailList,
+  mergeEmailRecipients,
+} from '../src/utils/companyEmail.ts';
 
 export function defaultEstimateEmailSubject(estimateNumber: string): string {
   return `Your HVAC Estimate (${estimateNumber}) — Monomoy Mechanical`;

@@ -716,9 +716,35 @@ export async function disconnectMicrosoft365(): Promise<void> {
   await api('/api/microsoft/disconnect', { method: 'POST', body: '{}' });
 }
 
+export interface CompanyEmailRecipient {
+  email: string;
+  name: string;
+  sources: Array<'podium' | 'microsoft' | 'app'>;
+}
+
+export interface CompanyEmailDirectory {
+  recipients: CompanyEmailRecipient[];
+  sources: {
+    podium: { ok: boolean; count: number; error: string | null };
+    microsoft: { ok: boolean; count: number; error: string | null };
+    app: { ok: boolean; count: number; error: string | null };
+  };
+}
+
+export async function fetchCompanyEmailDirectory(): Promise<CompanyEmailDirectory> {
+  return api<CompanyEmailDirectory>('/api/company-emails');
+}
+
 export async function sendEstimateEmail(
   id: string,
-  payload: { to?: string; cc?: string; subject?: string; personalNote?: string; systemSummary?: string }
+  payload: {
+    to?: string;
+    cc?: string;
+    ccEmails?: string[];
+    subject?: string;
+    personalNote?: string;
+    systemSummary?: string;
+  }
 ): Promise<{
   estimate: import('./types/estimates').HvacEstimate;
   from: string;

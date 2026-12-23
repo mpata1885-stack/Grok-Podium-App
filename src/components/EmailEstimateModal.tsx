@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, Mail, Plug } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Loader2, Mail, Plug } from 'lucide-react';
 import {
   checkEstimatePodiumContact,
+  fetchCompanyEmailDirectory,
   fetchMicrosoft365Status,
   sendEstimateEmail,
   updateEstimate,
+  type CompanyEmailRecipient,
   type Microsoft365Status,
 } from '../dataClient';
 import type { HvacEstimate } from '../types/estimates';
+import { mergeEmailRecipients } from '../utils/companyEmail';
 import { formatMoney, tierTotal } from '../utils/estimateMath';
 
 const DEFAULT_NOTE =
@@ -40,13 +43,23 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [to, setTo] = useState(estimate.customerEmail);
   const [cc, setCc] = useState('');
+  const [companyRecipients, setCompanyRecipients] = useState<CompanyEmailRecipient[]>([]);
+  const [selectedCompanyEmails, setSelectedCompanyEmails] = useState<string[]>([]);
+  const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [loadingCompanyEmails, setLoadingCompanyEmails] = useState(true);
+  const [companyEmailError, setCompanyEmailError] = useState<string | null>(null);
   const [subject, setSubject] = useState(defaultSubject(estimate.estimateNumber));
   const [personalNote, setPersonalNote] = useState(DEFAULT_NOTE);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const companyDropdownRef = useRef<HTMLDivElement>(null);
 
   const publicLink = useMemo(() => shareUrl(estimate.shareToken), [estimate.shareToken]);
+  const selectedCompanySet = useMemo(
+    () => new Set(selectedCompanyEmails.map((email) => email.toLowerCase())),
+    [selectedCompanyEmails]
+  );
 
   useEffect(() => {
     setTo(estimate.customerEmail);
@@ -55,11 +68,27 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      if (companyDropdownOpen) {
+        setCompanyDropdownOpen(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [companyDropdownOpen, onClose]);
+
+  useEffect(() => {
+    if (!companyDropdownOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      if (companyDropdownRef.current && !companyDropdownRef.current.contains(event.target as Node)) {
+        setCompanyDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => document.removeEventListener('mousedown', handleMouseDown);
+  }, [companyDropdownOpen]);
 
   useEffect(() => {
     let active = true;
@@ -79,8 +108,41 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setLoadingCompanyEmails(true);
+    setCompanyEmailError(null);
+    void fetchCompanyEmailDirectory()
+      .then((directory) => {
+        if (!active) return;
+        setCompanyRecipients(directory.recipients);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCompanyEmailError(err instanceof Error ? err.message : 'Unable to load company email addresses.');
+      })
+      .finally(() => {
+        if (active) setLoadingCompanyEmails(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const connected = Boolean(status?.connected);
   const configured = Boolean(status?.configured);
+  const selectedCompanyLabels = companyRecipients
+    .filter((recipient) => selectedCompanySet.has(recipient.email.toLowerCase()))
+    .map((recipient) => recipient.name || recipient.email);
+
+  const toggleCompanyEmail = (email: string) => {
+    const key = email.toLowerCase();
+    setSelectedCompanyEmails((prev) =>
+      prev.some((item) => item.toLowerCase() === key)
+        ? prev.filter((item) => item.toLowerCase() !== key)
+        : [...prev, email]
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
@@ -144,15 +206,110 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
               className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
             />
           </label>
-          <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold text-slate-600">CC (optional)</span>
-            <input
-              value={cc}
-              onChange={(e) => setCc(e.target.value)}
-              placeholder="office@monomoymechanical.com"
-              className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
-            />
-          </label>
+          <div className="block">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-semibold text-slate-600">CC (optional)</span>
+              <input
+                value={cc}
+                onChange={(e) => setCc(e.target.value)}
+                placeholder="office@monomoymechanical.com"
+                className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
+              />
+            </label>
+            <div ref={companyDropdownRef} className="relative mt-1.5">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={companyDropdownOpen}
+                aria-label="Company CC recipients"
+                onClick={() => setCompanyDropdownOpen((prev) => !prev)}
+                className={`w-full px-3 py-2 text-left text-xs bg-white border rounded-md flex items-center justify-between gap-2 cursor-pointer ${
+                  companyDropdownOpen
+                    ? 'border-blue-600 ring-2 ring-blue-600/20'
+                    : 'border-slate-300 hover:border-slate-400'
+                }`}
+              >
+                <span className={`truncate ${selectedCompanyLabels.length > 0 ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
+                  {loadingCompanyEmails
+                    ? 'Loading company emails...'
+                    : selectedCompanyLabels.length > 0
+                      ? selectedCompanyLabels.join(', ')
+                      : 'Select company CC recipients...'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                    companyDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {companyDropdownOpen ? (
+                <div
+                  role="listbox"
+                  aria-multiselectable="true"
+                  aria-label="Company CC email addresses"
+                  className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-300 rounded-md shadow-lg overflow-hidden"
+                >
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    {loadingCompanyEmails ? (
+                      <div className="flex items-center gap-2 px-3 py-2 text-slate-500">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                        Loading @monomoymechanical.com addresses...
+                      </div>
+                    ) : companyEmailError ? (
+                      <div className="px-3 py-2 text-red-700">{companyEmailError}</div>
+                    ) : companyRecipients.length === 0 ? (
+                      <div className="px-3 py-2 text-slate-500">
+                        No @monomoymechanical.com addresses were found from Podium, Microsoft 365, or stored company records.
+                      </div>
+                    ) : (
+                      companyRecipients.map((recipient) => {
+                        const checked = selectedCompanySet.has(recipient.email.toLowerCase());
+                        return (
+                          <button
+                            key={recipient.email}
+                            type="button"
+                            role="option"
+                            aria-selected={checked}
+                            onClick={() => toggleCompanyEmail(recipient.email)}
+                            className={`w-full text-left flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer ${
+                              checked ? 'bg-blue-50/80' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                                checked ? 'bg-blue-700 border-blue-700 text-white' : 'bg-white border-slate-300'
+                              }`}
+                            >
+                              {checked ? <Check className="w-3 h-3" /> : null}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block font-semibold text-slate-900 truncate">{recipient.name}</span>
+                              <span className="block text-[11px] text-slate-500 truncate">{recipient.email}</span>
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+            {selectedCompanyEmails.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {selectedCompanyEmails.map((email) => (
+                  <button
+                    key={email}
+                    type="button"
+                    onClick={() => toggleCompanyEmail(email)}
+                    className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-900 cursor-pointer"
+                  >
+                    {email}
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Subject</span>
             <input
@@ -211,6 +368,7 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                 setSending(true);
                 setError(null);
                 setSuccess(null);
+                const ccRecipients = mergeEmailRecipients(cc, selectedCompanyEmails);
                 void (async () => {
                   if (estimate.podiumContactUid.trim()) {
                     const check = await checkEstimatePodiumContact({
@@ -233,7 +391,8 @@ export const EmailEstimateModal: React.FC<EmailEstimateModalProps> = ({
                   .then((saved) =>
                     sendEstimateEmail(saved.id, {
                       to: to.trim(),
-                      cc: cc.trim(),
+                      cc: ccRecipients.join(', '),
+                      ccEmails: ccRecipients,
                       subject: subject.trim(),
                       personalNote: personalNote.trim(),
                     })
