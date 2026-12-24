@@ -182,4 +182,54 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
   assert.equal(text.split('Apply for Financing:').length - 1, 1);
 }
 
+{
+  const estimate = sampleEstimate([
+    tier({
+      key: 'good',
+      title: 'Good',
+      subtitle: '',
+      summary: '',
+      lineItems: [line('g1', 'Standard heat pump', 'Includes startup.', 6400)],
+    }),
+    tier({
+      key: 'better',
+      title: 'Better',
+      subtitle: '',
+      summary: '',
+      recommended: true,
+      lineItems: [line('b1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 9800)],
+    }),
+    tier({
+      key: 'best',
+      title: 'Best',
+      subtitle: '',
+      summary: '',
+      lineItems: [line('x1', 'Fujitsu XLTH dual-zone package', 'Premium install package', 12400)],
+    }),
+  ]);
+  const html = buildEstimateEmailHtml({
+    estimate,
+    personalNote: '',
+    viewUrl: 'https://example.test/estimate/share-token-test',
+  });
+  const text = buildEstimateEmailText({
+    estimate,
+    personalNote: '',
+    viewUrl: 'https://example.test/estimate/share-token-test',
+  });
+  assert.match(html, />Good</);
+  assert.match(html, />Better</);
+  assert.match(html, />Best</);
+  assert.equal(html.includes('Good —'), false);
+  assert.equal(html.includes('Better —'), false);
+  assert.equal(html.includes('Best —'), false);
+  assert.equal(html.includes('Reliable comfort'), false);
+  assert.equal(html.includes('Recommended efficiency'), false);
+  assert.equal(html.includes('Premium performance'), false);
+  assert.match(html, /Includes startup/);
+  assert.match(text, /^Good$/m);
+  assert.match(text, /^Better$/m);
+  assert.match(text, /^Best$/m);
+}
+
 console.log('Estimate email Fujitsu preview and financing layout tests passed.');

@@ -80,7 +80,7 @@ export function optionEmailPreviewSource(tier: EstimateTier): string {
 
 function optionHighlights(tier: EstimateTier): string[] {
   const highlights: string[] = [];
-  const subtitle = tier.subtitle.trim().toLowerCase();
+  const subtitle = (tier.subtitle || '').trim().toLowerCase();
   for (const item of tier.lineItems) {
     if (!isLineIncluded(item) || item.kind === 'discount') continue;
     const name = item.name.trim();

@@ -107,17 +107,17 @@ export const DEFAULT_TIER_COPY: Record<
 > = {
   good: {
     title: 'Good',
-    subtitle: 'Reliable comfort',
-    summary: 'Quality equipment sized for the home, with a solid manufacturer warranty.',
+    subtitle: '',
+    summary: '',
   },
   better: {
     title: 'Better',
-    subtitle: 'Recommended efficiency',
-    summary: 'Higher SEER/AFUE, quieter operation, and stronger warranty coverage.',
+    subtitle: '',
+    summary: '',
   },
   best: {
     title: 'Best',
-    subtitle: 'Premium performance',
-    summary: 'Top-tier efficiency, longest warranty, and the most complete install package.',
+    subtitle: '',
+    summary: '',
   },
 };

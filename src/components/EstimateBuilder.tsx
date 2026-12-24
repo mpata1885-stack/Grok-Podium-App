@@ -47,6 +47,7 @@ import {
 } from '../utils/phone';
 import { publicEstimateUrl } from '../utils/estimateUrls';
 import { podiumContactUrl } from '../utils/podium';
+import { AutoGrowTextarea } from './AutoGrowTextarea';
 import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
 import { SortableEstimateLineItems } from './SortableEstimateLineItems';
 
@@ -773,11 +774,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             ))}
           </div>
         ) : null}
-        <textarea
+        <AutoGrowTextarea
           value={draft.notes}
-          onChange={(e) => setDraft((prev) => ({ ...prev, notes: e.target.value }))}
+          onValueChange={(notes) => setDraft((prev) => ({ ...prev, notes }))}
           placeholder="General estimate notes, Mass Save rebate notes, or install details"
-          rows={3}
+          minHeight={72}
           className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
         />
       </div>
@@ -817,17 +818,20 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                   {recommended ? 'Recommended' : 'Mark recommended'}
                 </button>
               </div>
-              <input
+              <AutoGrowTextarea
                 value={tier.subtitle}
-                onChange={(e) => patchTier(key, { subtitle: e.target.value })}
+                onValueChange={(subtitle) => patchTier(key, { subtitle })}
                 placeholder="Subtitle, model, SEER/AFUE"
+                minHeight={36}
+                aria-label={`${tier.title} subtitle`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
-              <textarea
+              <AutoGrowTextarea
                 value={tier.summary}
-                onChange={(e) => patchTier(key, { summary: e.target.value })}
+                onValueChange={(summary) => patchTier(key, { summary })}
                 placeholder="Warranty, rebate, and scope summary"
-                rows={2}
+                minHeight={56}
+                aria-label={`${tier.title} summary`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
 

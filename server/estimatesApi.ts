@@ -217,8 +217,8 @@ function sanitizeTiers(raw: unknown, recommendedTier: EstimateTierKey): Estimate
     return {
       key,
       title: clampStr(asString(found.title) || copy.title, 80) || copy.title,
-      subtitle: clampStr(asString(found.subtitle) || copy.subtitle, 160),
-      summary: clampStr(asString(found.summary) || copy.summary, 4000),
+      subtitle: clampStr(asString(found.subtitle), 160),
+      summary: clampStr(asString(found.summary), 4000),
       recommended: key === recommendedTier,
       lineItems: lines,
     };
