@@ -899,7 +899,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         },
         {
           id: 'chat',
-          label: 'Dispatch Assistant',
+          label: 'Mary Jane',
           icon: <MessageSquare className="w-4 h-4" />,
         },
         {
@@ -965,7 +965,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     mass_save: 'Mass Save Discounts & Rebates',
     jasons_sales: "Jason's Sales",
     intake: 'Podium Sold-Estimate Intake',
-    chat: 'HVAC Dispatch Assistant Chat',
+    chat: 'Mary Jane',
     settings: 'Settings, Theme & Crew Roster',
   };
 
