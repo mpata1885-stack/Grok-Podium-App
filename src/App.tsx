@@ -118,6 +118,7 @@ type NavGroup = { id: string; label?: string; collapsible?: boolean; items: NavI
 
 const ESTIMATES_NAV_IDS: NavSection[] = ['estimates', 'pricebook', 'jasons_sales', 'sales'];
 const INSTALLS_NAV_IDS: NavSection[] = ['overview', 'installs', 'install_schedule'];
+const MORE_NAV_IDS: NavSection[] = ['mass_save', 'settings', 'podium'];
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
   if (size === 'sm') {
@@ -162,6 +163,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   });
   const [estimatesNavOpen, setEstimatesNavOpen] = useState(true);
   const [installsNavOpen, setInstallsNavOpen] = useState(true);
+  const [moreNavOpen, setMoreNavOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(toDateString(new Date()));
   const [mapConsentMode, setMapConsentMode] = useState<MapConsentMode>(() => readMapConsentMode());
 
@@ -892,15 +894,22 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           count: plumbingLeads.filter((l) => l.status !== 'completed').length,
         },
         {
+          id: 'chat',
+          label: 'Mary Jane',
+          icon: <MessageSquare className="w-4 h-4" />,
+        },
+      ],
+    },
+    {
+      id: 'more',
+      label: 'More',
+      collapsible: true,
+      items: [
+        {
           id: 'mass_save',
           label: 'Mass Save',
           icon: <Leaf className="w-4 h-4" />,
           count: massSaveCount,
-        },
-        {
-          id: 'chat',
-          label: 'Mary Jane',
-          icon: <MessageSquare className="w-4 h-4" />,
         },
         {
           id: 'settings',
@@ -918,8 +927,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   const isEstimatesSection = activeNav === 'estimates' || activeNav === 'pricebook' || activeNav === 'podium';
   const estimatesSectionActive = ESTIMATES_NAV_IDS.includes(activeNav);
   const installsSectionActive = INSTALLS_NAV_IDS.includes(activeNav);
+  const moreSectionActive = MORE_NAV_IDS.includes(activeNav);
   const estimatesGroupOpen = estimatesNavOpen || estimatesSectionActive;
   const installsGroupOpen = installsNavOpen || installsSectionActive;
+  const moreGroupOpen = moreNavOpen || moreSectionActive;
 
   useEffect(() => {
     if (estimatesSectionActive) setEstimatesNavOpen(true);
@@ -929,10 +940,15 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     if (installsSectionActive) setInstallsNavOpen(true);
   }, [installsSectionActive]);
 
+  useEffect(() => {
+    if (moreSectionActive) setMoreNavOpen(true);
+  }, [moreSectionActive]);
+
   const isNavGroupOpen = (group: NavGroup) => {
     if (!group.collapsible) return true;
     if (group.id === 'estimates') return estimatesGroupOpen;
     if (group.id === 'installs') return installsGroupOpen;
+    if (group.id === 'more') return moreGroupOpen;
     return true;
   };
 
@@ -945,6 +961,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     if (group.id === 'installs') {
       if (installsSectionActive) return;
       setInstallsNavOpen((open) => !open);
+      return;
+    }
+    if (group.id === 'more') {
+      if (moreSectionActive) return;
+      setMoreNavOpen((open) => !open);
     }
   };
 
@@ -1320,7 +1341,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setPodiumPanelOpen(true)}
+              onClick={() => {
+                setMoreNavOpen(true);
+                setPodiumPanelOpen(true);
+              }}
               aria-label="Podium"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-blue-800 bg-white hover:bg-blue-50 border border-blue-200 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
