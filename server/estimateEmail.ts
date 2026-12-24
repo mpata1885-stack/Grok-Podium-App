@@ -1,5 +1,7 @@
 import type { EstimateTier, HvacEstimate } from '../src/types/estimates.ts';
-import { formatMoney, isLineIncluded, tierTotal } from '../src/utils/estimateMath.ts';
+import { estimateLineDisplayName } from '../src/utils/estimateDiscounts.ts';
+import { formatMoney, isLineIncluded, lineItemAmount, tierTotal } from '../src/utils/estimateMath.ts';
+import { estimateEmailCardsPerRow, estimateOptionsLabel } from '../src/utils/estimateTiers.ts';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../src/utils/financing.ts';
 
 const CONTACT_PHONE = '(508) 987-4822';
@@ -101,7 +103,18 @@ function optionTitle(tier: EstimateTier): string {
   return title;
 }
 
-function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: string): string {
+function optionDiscountLines(tier: EstimateTier): string[] {
+  return tier.lineItems
+    .filter((item) => isLineIncluded(item) && item.kind === 'discount')
+    .map((item) => `${estimateLineDisplayName(item)}: ${formatMoney(lineItemAmount(item))}`);
+}
+
+function optionCardHtml(
+  tier: EstimateTier,
+  recommended: boolean,
+  proposalUrl: string,
+  widthPercent: number
+): string {
   const highlights = optionHighlights(tier)
     .map(
       (item) =>
@@ -118,11 +131,17 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: s
     ? `<div style="margin:0 0 10px 0;"><a href="${escapeHtml(expandUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;color:#0855A6;text-decoration:underline;">Show more</a></div>`
     : '';
   const total = tierTotal(tier);
+  const discountHtml = optionDiscountLines(tier)
+    .map(
+      (line) =>
+        `<div style="margin-top:6px;font-size:12px;line-height:1.4;color:#047857;">${escapeHtml(line)}</div>`
+    )
+    .join('');
   const badge = recommended
     ? `<div style="display:inline-block;margin-bottom:8px;padding:3px 8px;border-radius:999px;background:#0855A6;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Recommended</div>`
     : '';
   return `
-    <td class="option-card" valign="top" style="width:33.33%;padding:6px;">
+    <td class="option-card" valign="top" style="width:${widthPercent}%;padding:6px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #d4eef8;border-radius:12px;background:#ffffff;overflow:hidden;">
         <tr>
           <td style="height:6px;background:#25A9DF;font-size:0;line-height:0;">&nbsp;</td>
@@ -136,6 +155,7 @@ function optionCardHtml(tier: EstimateTier, recommended: boolean, proposalUrl: s
             <ul style="margin:10px 0 12px 18px;padding:0;">${highlights || '<li style="margin:0;color:#64748b;font-size:13px;">See the hosted estimate for full details.</li>'}</ul>
             <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">Total Price</div>
             <div style="margin-top:4px;font-size:20px;font-weight:700;color:#0855A6;">${escapeHtml(formatMoney(total))}</div>
+            ${discountHtml}
           </td>
         </tr>
       </table>
@@ -155,11 +175,19 @@ export function buildEstimateEmailHtml(input: {
   const address = estimate.customerAddress.trim();
   const noteHtml = personalNote.trim()
     ? `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#343434;white-space:pre-wrap;">${escapeHtml(personalNote.trim())}</p>`
-    : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#343434;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the Good, Better, and Best options for your home.</p>`;
+    : `<p style="margin:0 0 18px 0;font-size:15px;line-height:1.55;color:#343434;">Hi ${escapeHtml(customerName.split(' ')[0] || 'there')}, here are the ${escapeHtml(estimateOptionsLabel(estimate.tiers))} options for your home.</p>`;
 
-  const cards = estimate.tiers
-    .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, viewUrl))
-    .join('');
+  const cardsPerRow = estimateEmailCardsPerRow(estimate.tiers.length);
+  const cardWidth = Number((100 / cardsPerRow).toFixed(2));
+  const cardRows: string[] = [];
+  for (let index = 0; index < estimate.tiers.length; index += cardsPerRow) {
+    const rowCards = estimate.tiers
+      .slice(index, index + cardsPerRow)
+      .map((tier) => optionCardHtml(tier, estimate.recommendedTier === tier.key, viewUrl, cardWidth))
+      .join('');
+    cardRows.push(`<tr>${rowCards}</tr>`);
+  }
+  const cards = cardRows.join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -188,7 +216,7 @@ export function buildEstimateEmailHtml(input: {
                 <img src="${EMAIL_LOGO_URL}" alt="Monomoy Mechanical" width="140" height="140" style="display:block;width:140px;height:auto;border:0;outline:none;text-decoration:none;" />
               </div>
               <div style="margin-top:10px;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Your HVAC Estimate</div>
-              <div style="margin-top:4px;font-size:13px;color:#d4eef8;">${escapeHtml(estimate.estimateNumber)} · Good / Better / Best</div>
+              <div style="margin-top:4px;font-size:13px;color:#d4eef8;">${escapeHtml(estimate.estimateNumber)} · ${escapeHtml(estimateOptionsLabel(estimate.tiers))}</div>
             </td>
           </tr>
           <tr>
@@ -208,9 +236,7 @@ export function buildEstimateEmailHtml(input: {
           <tr>
             <td style="padding:0 18px 8px 18px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  ${cards}
-                </tr>
+                ${cards}
               </table>
             </td>
           </tr>
@@ -269,6 +295,9 @@ export function buildEstimateEmailText(input: {
         optionLines.push(`  Show more: ${optionExpandUrl(viewUrl, optionAnchorId(tier))}`);
       }
       optionLines.push(`  Total Price: ${formatMoney(total)}`);
+      for (const discountLine of optionDiscountLines(tier)) {
+        optionLines.push(`  ${discountLine}`);
+      }
       return optionLines;
     }),
     '',

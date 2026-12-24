@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Loader2,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Trash2,
 } from 'lucide-react';
 import {
   checkEstimatePodiumContact,
@@ -36,8 +39,22 @@ import type {
   HvacEstimate,
   PricebookItem,
 } from '../types/estimates';
-import { ESTIMATE_STATUSES, ESTIMATE_TIER_KEYS } from '../types/estimates';
+import { ESTIMATE_STATUSES } from '../types/estimates';
+import { newDiscountLineDefaults } from '../utils/estimateDiscounts';
 import { formatMoney, makeLineId, tierDiscountTotal, tierSubtotal, tierTotal } from '../utils/estimateMath';
+import {
+  addEstimateOption,
+  canAddEstimateOption,
+  canDeleteEstimateOption,
+  estimateOptionsLabel,
+  removeEstimateOption,
+} from '../utils/estimateTiers';
+import {
+  defaultEstimateTierCollapseState,
+  estimateTierGridTemplateColumns,
+  pruneEstimateTierCollapseState,
+  toggleEstimateTierCollapsed,
+} from '../utils/estimateTierLayout';
 import {
   isValidEmailAddress,
   normalizePhoneForPodium,
@@ -111,6 +128,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [mismatchOpen, setMismatchOpen] = useState(false);
   const [pendingSave, setPendingSave] = useState<HvacEstimate | null>(null);
   const [propertyChoices, setPropertyChoices] = useState<Array<{ uid: string; name: string; address: string }>>([]);
+  const [collapsedTiers, setCollapsedTiers] = useState(() => defaultEstimateTierCollapseState(estimate.tiers));
 
   const normalizedPhone = normalizePhoneForPodium(draft.customerPhone);
   const emailReady = isValidEmailAddress(draft.customerEmail);
@@ -120,6 +138,14 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     setDraft(estimate);
     setCustomerQuery(estimate.customerName);
   }, [estimate]);
+
+  useEffect(() => {
+    setCollapsedTiers(defaultEstimateTierCollapseState(estimate.tiers));
+  }, [estimate.id]);
+
+  useEffect(() => {
+    setCollapsedTiers((prev) => pruneEstimateTierCollapseState(prev, draft.tiers));
+  }, [draft.tiers]);
 
   useEffect(() => {
     if (!draft.podiumContactUid.trim()) {
@@ -445,7 +471,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </button>
           <div className="min-w-0">
             <div className="text-sm font-bold text-blue-950 truncate">{draft.estimateNumber}</div>
-            <div className="text-[11px] text-slate-500">Good / Better / Best builder</div>
+            <div className="text-[11px] text-slate-500">{estimateOptionsLabel(draft.tiers)} builder</div>
             {emailedBadgeLabel(draft) ? (
               <div className="mt-1 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
                 {emailedBadgeLabel(draft)}
@@ -783,10 +809,82 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
         />
       </div>
 
-      <div className="grid gap-3 grid-cols-1 xl:grid-cols-3">
-        {ESTIMATE_TIER_KEYS.map((key) => {
-          const tier = draft.tiers.find((item) => item.key === key) || draft.tiers[0];
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-blue-950">Estimate options</h3>
+          <p className="text-[11px] text-slate-500">
+            Edit each option title, collapse columns for more room, or add and remove options.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!canAddEstimateOption(draft.tiers)}
+          onClick={() =>
+            setDraft((prev) => ({
+              ...prev,
+              tiers: addEstimateOption(prev.tiers),
+            }))
+          }
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Add Option
+        </button>
+      </div>
+
+      <div
+        className="estimate-option-grid"
+        style={{ ['--estimate-option-cols' as string]: estimateTierGridTemplateColumns(draft.tiers, collapsedTiers) }}
+      >
+        {draft.tiers.map((tier) => {
+          const key = tier.key;
           const recommended = draft.recommendedTier === key;
+          const collapsed = Boolean(collapsedTiers[key]);
+          const optionTitle = tier.title.trim() || 'Option';
+          if (collapsed) {
+            return (
+              <section
+                key={key}
+                className={`rounded-xl border bg-white ${
+                  recommended ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                  className="xl:hidden w-full flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+                  aria-label={`Expand ${optionTitle}`}
+                >
+                  <span className="text-sm font-bold text-blue-950 truncate">{optionTitle}</span>
+                  <span className="flex items-center gap-2 text-[11px] text-slate-600">
+                    {recommended ? (
+                      <span className="rounded-full bg-blue-700 text-white px-2 py-0.5 text-[10px] font-semibold">
+                        Recommended
+                      </span>
+                    ) : null}
+                    <span className="font-mono tabular-nums">{formatMoney(tierTotal(tier))}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                  className="hidden xl:flex w-full min-h-[28rem] flex-col items-center gap-3 px-1.5 py-3 cursor-pointer"
+                  aria-label={`Expand ${optionTitle}`}
+                  title={`Expand ${optionTitle}`}
+                >
+                  <ChevronRight className="w-4 h-4 text-blue-800" />
+                  {recommended ? <span className="h-2 w-2 rounded-full bg-blue-700" title="Recommended" /> : null}
+                  <span className="estimate-option-rail-label text-xs font-bold text-blue-950 tracking-wide">
+                    {optionTitle}
+                  </span>
+                  <span className="estimate-option-rail-label text-[10px] font-mono text-slate-600">
+                    {formatMoney(tierTotal(tier))}
+                  </span>
+                </button>
+              </section>
+            );
+          }
           return (
             <section
               key={key}
@@ -795,35 +893,79 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               }`}
             >
               <div className="flex items-start justify-between gap-2">
-                <input
-                  value={tier.title}
-                  onChange={(e) => patchTier(key, { title: e.target.value })}
-                  className="text-sm font-bold text-blue-950 border-0 p-0 w-full focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      recommendedTier: key,
-                      tiers: prev.tiers.map((item) => ({ ...item, recommended: item.key === key })),
-                    }))
-                  }
-                  className={`shrink-0 px-2 py-1 text-[10px] font-semibold rounded-full border cursor-pointer ${
-                    recommended
-                      ? 'bg-blue-700 text-white border-blue-700'
-                      : 'bg-white text-slate-600 border-slate-300'
-                  }`}
-                >
-                  {recommended ? 'Recommended' : 'Mark recommended'}
-                </button>
+                <label className="min-w-0 flex-1">
+                  <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Option title
+                  </span>
+                  <input
+                    value={tier.title}
+                    onChange={(e) => patchTier(key, { title: e.target.value })}
+                    placeholder="Good, Better, Best, or a custom title"
+                    aria-label={`${optionTitle} title`}
+                    className="w-full text-sm font-bold text-blue-950 border border-slate-300 rounded-md px-2.5 py-1.5"
+                  />
+                </label>
+                <div className="flex items-center gap-1 shrink-0 pt-5">
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                    className="p-1.5 text-slate-500 hover:text-blue-800 border border-slate-200 rounded-md cursor-pointer"
+                    aria-label={`Collapse ${optionTitle}`}
+                    title={`Collapse ${optionTitle}`}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canDeleteEstimateOption(draft.tiers)}
+                    onClick={() => {
+                      if (!canDeleteEstimateOption(draft.tiers)) return;
+                      if (
+                        tier.lineItems.length > 0 &&
+                        !window.confirm(`Delete the ${optionTitle} option and its line items?`)
+                      ) {
+                        return;
+                      }
+                      setDraft((prev) => {
+                        const next = removeEstimateOption(prev.tiers, key, prev.recommendedTier);
+                        return { ...prev, tiers: next.tiers, recommendedTier: next.recommendedTier };
+                      });
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-red-700 border border-slate-200 rounded-md disabled:opacity-40 cursor-pointer"
+                    aria-label={`Delete ${optionTitle}`}
+                    title={
+                      canDeleteEstimateOption(draft.tiers)
+                        ? `Delete ${optionTitle}`
+                        : 'An estimate needs at least one option'
+                    }
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    recommendedTier: key,
+                    tiers: prev.tiers.map((item) => ({ ...item, recommended: item.key === key })),
+                  }))
+                }
+                className={`px-2 py-1 text-[10px] font-semibold rounded-full border cursor-pointer ${
+                  recommended
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {recommended ? 'Recommended' : 'Mark recommended'}
+              </button>
               <AutoGrowTextarea
                 value={tier.subtitle}
                 onValueChange={(subtitle) => patchTier(key, { subtitle })}
                 placeholder="Subtitle, model, SEER/AFUE"
                 minHeight={36}
-                aria-label={`${tier.title} subtitle`}
+                aria-label={`${optionTitle} subtitle`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
               <AutoGrowTextarea
@@ -831,7 +973,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 onValueChange={(summary) => patchTier(key, { summary })}
                 placeholder="Warranty, rebate, and scope summary"
                 minHeight={56}
-                aria-label={`${tier.title} summary`}
+                aria-label={`${optionTitle} summary`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
 
@@ -867,7 +1009,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => addLine(key, { name: 'Discount / rebate', kind: 'discount', unitPrice: 0 })}
+                  onClick={() => addLine(key, newDiscountLineDefaults())}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
                 >
                   Discount
@@ -879,6 +1021,16 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                   <span>Subtotal</span>
                   <span className="font-mono tabular-nums">{formatMoney(tierSubtotal(tier))}</span>
                 </div>
+                {tier.lineItems
+                  .filter((item) => item.kind === 'discount')
+                  .map((item) => (
+                    <div key={item.id} className="flex justify-between text-emerald-800">
+                      <span className="truncate pr-2">{item.name.trim() || 'Discount / rebate'}</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatMoney(Math.abs(item.quantity * item.unitPrice))}
+                      </span>
+                    </div>
+                  ))}
                 <div className="flex justify-between text-slate-600">
                   <span>Discounts / rebates</span>
                   <span className="font-mono tabular-nums">-{formatMoney(tierDiscountTotal(tier))}</span>

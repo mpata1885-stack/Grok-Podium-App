@@ -1,6 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { GripVertical, Trash2 } from 'lucide-react';
 import type { EstimateLineItem } from '../types/estimates';
+import {
+  DISCOUNT_PRESET_CUSTOM,
+  DISCOUNT_PRESET_UNSET,
+  MASS_SAVE_INSTANT_REBATE_NAME,
+  discountNameSelectValue,
+  nameAfterDiscountPreset,
+} from '../utils/estimateDiscounts';
 import { insertionIndexFromPointer, moveItemById } from '../utils/reorderLineItems';
 
 interface SortableEstimateLineItemsProps {
@@ -25,6 +32,7 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
   const listRef = useRef<HTMLDivElement>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const nameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const dragRef = useRef<{
     id: string;
     pointerId: number;
@@ -60,6 +68,7 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
     <div ref={listRef} className={`space-y-2 ${draggingId ? 'select-none' : ''}`}>
       {items.map((item) => {
         const dragging = draggingId === item.id;
+        const isDiscount = item.kind === 'discount';
         return (
           <div
             key={item.id}
@@ -92,7 +101,9 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
             className={`rounded-md border p-2 space-y-1.5 ${
               dragging
                 ? 'border-blue-400 bg-blue-50 shadow-md ring-2 ring-blue-200'
-                : 'border-slate-200 bg-white'
+                : isDiscount
+                  ? 'border-emerald-200 bg-emerald-50/40'
+                  : 'border-slate-200 bg-white'
             }`}
             style={{ touchAction: draggingId ? 'none' : 'manipulation' }}
           >
@@ -115,10 +126,14 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
                 <GripVertical className="w-3.5 h-3.5" />
               </span>
               <input
+                ref={(node) => {
+                  nameInputRefs.current[item.id] = node;
+                }}
                 value={item.name}
                 onChange={(e) => onPatch(item.id, { name: e.target.value })}
-                placeholder="Line item"
-                className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1"
+                placeholder={isDiscount ? 'Type a rebate or discount name' : 'Line item'}
+                aria-label={isDiscount ? 'Rebate or discount name' : 'Line item name'}
+                className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
               />
               <button
                 type="button"
@@ -129,13 +144,36 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
+            {isDiscount ? (
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
+                  Rebate preset
+                </span>
+                <select
+                  value={discountNameSelectValue(item.name)}
+                  onChange={(event) => {
+                    const preset = event.target.value;
+                    onPatch(item.id, { name: nameAfterDiscountPreset(item.name, preset) });
+                    if (preset === DISCOUNT_PRESET_CUSTOM || preset === DISCOUNT_PRESET_UNSET) {
+                      window.requestAnimationFrame(() => nameInputRefs.current[item.id]?.focus());
+                    }
+                  }}
+                  aria-label="Rebate preset"
+                  className="w-full text-xs border border-emerald-200 rounded-md px-2 py-1 bg-white"
+                >
+                  <option value={DISCOUNT_PRESET_UNSET}>Choose a rebate…</option>
+                  <option value={MASS_SAVE_INSTANT_REBATE_NAME}>{MASS_SAVE_INSTANT_REBATE_NAME}</option>
+                  <option value={DISCOUNT_PRESET_CUSTOM}>Custom…</option>
+                </select>
+              </label>
+            ) : null}
             <input
               value={item.description}
               onChange={(e) => onPatch(item.id, { description: e.target.value })}
               placeholder="Description"
               className="w-full text-[11px] border border-slate-300 rounded-md px-2 py-1"
             />
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="number"
                 value={item.quantity}
@@ -153,7 +191,8 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
               <select
                 value={item.kind}
                 onChange={(e) => onPatch(item.id, { kind: e.target.value as EstimateLineItem['kind'] })}
-                className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                className="col-span-2 text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
+                aria-label="Line item kind"
               >
                 <option value="item">Item</option>
                 <option value="addon">Add-on</option>

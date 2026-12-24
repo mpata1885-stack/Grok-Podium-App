@@ -23,10 +23,21 @@ export const AutoGrowTextarea: React.FC<AutoGrowTextareaProps> = ({
   };
 
   useLayoutEffect(() => {
+    const node = ref.current;
     resize();
     const onResize = () => resize();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const observer =
+      node && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            resize();
+          })
+        : null;
+    if (node && observer) observer.observe(node);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
   }, [value, minHeight]);
 
   return (

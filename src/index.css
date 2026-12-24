@@ -343,6 +343,23 @@ html.dark option {
   color: #f1f5f9;
 }
 
+.estimate-option-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.estimate-option-rail-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+@media (min-width: 1280px) {
+  .estimate-option-grid {
+    grid-template-columns: var(--estimate-option-cols, repeat(3, minmax(0, 1fr)));
+  }
+}
+
 @media print {
   html,
   body,

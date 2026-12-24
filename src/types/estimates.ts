@@ -2,7 +2,9 @@ export const ESTIMATE_STATUSES = ['Draft', 'Sent', 'Accepted', 'Declined'] as co
 export type EstimateStatus = (typeof ESTIMATE_STATUSES)[number];
 
 export const ESTIMATE_TIER_KEYS = ['good', 'better', 'best'] as const;
-export type EstimateTierKey = (typeof ESTIMATE_TIER_KEYS)[number];
+export type DefaultEstimateTierKey = (typeof ESTIMATE_TIER_KEYS)[number];
+export type EstimateTierKey = string;
+export const MAX_ESTIMATE_OPTIONS = 8;
 
 export type EstimateLineKind = 'item' | 'addon' | 'discount';
 
@@ -102,7 +104,7 @@ export interface CustomerSearchHit {
 }
 
 export const DEFAULT_TIER_COPY: Record<
-  EstimateTierKey,
+  DefaultEstimateTierKey,
   { title: string; subtitle: string; summary: string }
 > = {
   good: {
