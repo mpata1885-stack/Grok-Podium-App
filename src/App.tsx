@@ -116,6 +116,7 @@ type NavSection =
 type NavItem = { id: NavSection; label: string; icon: React.ReactNode; count?: number };
 type NavGroup = { id: string; label?: string; collapsible?: boolean; items: NavItem[] };
 
+const ESTIMATES_NAV_IDS: NavSection[] = ['estimates', 'pricebook', 'jasons_sales', 'sales'];
 const INSTALLS_NAV_IDS: NavSection[] = ['overview', 'installs', 'install_schedule'];
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
@@ -159,6 +160,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       return false;
     }
   });
+  const [estimatesNavOpen, setEstimatesNavOpen] = useState(true);
   const [installsNavOpen, setInstallsNavOpen] = useState(true);
   const [selectedDate, setSelectedDate] = useState(toDateString(new Date()));
   const [mapConsentMode, setMapConsentMode] = useState<MapConsentMode>(() => readMapConsentMode());
@@ -825,6 +827,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     {
       id: 'estimates',
       label: 'Estimates',
+      collapsible: true,
       items: [
         {
           id: 'estimates',
@@ -835,6 +838,18 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'pricebook',
           label: 'Pricebook',
           icon: <BookOpen className="w-4 h-4" />,
+        },
+        {
+          id: 'jasons_sales',
+          label: "Jason's Sales",
+          icon: <BadgeDollarSign className="w-4 h-4" />,
+          count: installJobs.filter(isJasonsCompletedSale).length,
+        },
+        {
+          id: 'sales',
+          label: 'Sales CRM',
+          icon: <TrendingUp className="w-4 h-4" />,
+          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
         },
       ],
     },
@@ -871,12 +886,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       id: 'workspace',
       items: [
         {
-          id: 'sales',
-          label: 'Sales CRM',
-          icon: <TrendingUp className="w-4 h-4" />,
-          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
-        },
-        {
           id: 'plumbing',
           label: 'Plumbing',
           icon: <Droplets className="w-4 h-4" />,
@@ -887,12 +896,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           label: 'Mass Save',
           icon: <Leaf className="w-4 h-4" />,
           count: massSaveCount,
-        },
-        {
-          id: 'jasons_sales',
-          label: "Jason's Sales",
-          icon: <BadgeDollarSign className="w-4 h-4" />,
-          count: installJobs.filter(isJasonsCompletedSale).length,
         },
         {
           id: 'chat',
@@ -913,16 +916,36 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     },
   ];
   const isEstimatesSection = activeNav === 'estimates' || activeNav === 'pricebook' || activeNav === 'podium';
+  const estimatesSectionActive = ESTIMATES_NAV_IDS.includes(activeNav);
   const installsSectionActive = INSTALLS_NAV_IDS.includes(activeNav);
+  const estimatesGroupOpen = estimatesNavOpen || estimatesSectionActive;
   const installsGroupOpen = installsNavOpen || installsSectionActive;
+
+  useEffect(() => {
+    if (estimatesSectionActive) setEstimatesNavOpen(true);
+  }, [estimatesSectionActive]);
 
   useEffect(() => {
     if (installsSectionActive) setInstallsNavOpen(true);
   }, [installsSectionActive]);
 
-  const toggleInstallsNav = () => {
-    if (installsSectionActive) return;
-    setInstallsNavOpen((open) => !open);
+  const isNavGroupOpen = (group: NavGroup) => {
+    if (!group.collapsible) return true;
+    if (group.id === 'estimates') return estimatesGroupOpen;
+    if (group.id === 'installs') return installsGroupOpen;
+    return true;
+  };
+
+  const toggleNavGroup = (group: NavGroup) => {
+    if (group.id === 'estimates') {
+      if (estimatesSectionActive) return;
+      setEstimatesNavOpen((open) => !open);
+      return;
+    }
+    if (group.id === 'installs') {
+      if (installsSectionActive) return;
+      setInstallsNavOpen((open) => !open);
+    }
   };
 
   const openNav = (id: NavSection) => {
@@ -995,16 +1018,16 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
         <nav className={`flex-1 overflow-y-auto ${sidebarCollapsed ? 'p-2 space-y-1.5' : 'p-3 space-y-3'}`}>
           {navGroups.map((group) => {
-            const groupOpen = !group.collapsible || sidebarCollapsed || installsGroupOpen;
+            const groupOpen = sidebarCollapsed || isNavGroupOpen(group);
             return (
               <div key={group.id} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
                 {!sidebarCollapsed && group.label && (
                   group.collapsible ? (
                     <button
                       type="button"
-                      onClick={toggleInstallsNav}
+                      onClick={() => toggleNavGroup(group)}
                       aria-expanded={groupOpen}
-                      aria-controls="sidebar-installs-nav"
+                      aria-controls={`sidebar-${group.id}-nav`}
                       className="w-full flex items-center justify-between px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70 hover:text-blue-100 cursor-pointer"
                     >
                       <span>{group.label}</span>
@@ -1019,7 +1042,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   )
                 )}
                 <div
-                  id={group.collapsible ? 'sidebar-installs-nav' : undefined}
+                  id={group.collapsible ? `sidebar-${group.id}-nav` : undefined}
                   inert={group.collapsible && !sidebarCollapsed && !groupOpen ? true : undefined}
                   aria-hidden={group.collapsible && !sidebarCollapsed && !groupOpen ? true : undefined}
                   className={
@@ -1171,16 +1194,16 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-3">
               {navGroups.map((group) => {
-                const groupOpen = !group.collapsible || installsGroupOpen;
+                const groupOpen = isNavGroupOpen(group);
                 return (
                   <div key={group.id} className="space-y-1">
                     {group.label ? (
                       group.collapsible ? (
                         <button
                           type="button"
-                          onClick={toggleInstallsNav}
+                          onClick={() => toggleNavGroup(group)}
                           aria-expanded={groupOpen}
-                          aria-controls="mobile-installs-nav"
+                          aria-controls={`mobile-${group.id}-nav`}
                           className="w-full flex items-center justify-between px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70 hover:text-blue-100 cursor-pointer"
                         >
                           <span>{group.label}</span>
@@ -1195,7 +1218,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                       )
                     ) : null}
                     <div
-                      id={group.collapsible ? 'mobile-installs-nav' : undefined}
+                      id={group.collapsible ? `mobile-${group.id}-nav` : undefined}
                       inert={group.collapsible && !groupOpen ? true : undefined}
                       aria-hidden={group.collapsible && !groupOpen ? true : undefined}
                       className={
