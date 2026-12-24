@@ -1,5 +1,6 @@
 import type { EstimateTier, EstimateTierKey, HvacEstimate } from '../src/types/estimates.ts';
 import { formatMoney, recommendedTierOf, tierTotal } from '../src/utils/estimateMath.ts';
+import { inAppEstimateUrl } from '../src/utils/estimateUrls.ts';
 import { sanitizePhoneDisplay } from '../src/utils/phone.ts';
 import {
   BLOCKED_PODIUM_RECONNECT_ERROR,
@@ -41,10 +42,6 @@ function phoneDigits(value: string): string {
   const digits = sanitizePhoneDisplay(value).replace(/\D+/g, '');
   if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
   return digits;
-}
-
-function hostedEstimateUrl(baseUrl: string, shareToken: string): string {
-  return `${baseUrl.replace(/\/+$/, '')}/estimate/${shareToken}`;
 }
 
 export function approvedEstimatePriceValue(estimate: HvacEstimate): string {
@@ -256,7 +253,7 @@ async function syncEstimateToPodium(
     });
   }
 
-  const estimateUrl = hostedEstimateUrl(options.baseUrl, estimate.shareToken);
+  const estimateUrl = inAppEstimateUrl(options.baseUrl, estimate.id);
 
   await updatePodiumContactEstimateAttributes({
     contactUid: resolvedContactUid,

@@ -180,17 +180,18 @@ function sampleTiers() {
     acceptedNote: '',
     customerName: 'Jane Doe',
     shareToken: 'share-token',
+    id: 'gbb_est_1002',
     tiers: sampleTiers(),
   } as Parameters<typeof formatEstimateSentNote>[0];
   const sent = formatEstimateSentNote(
     estimate,
     'email',
-    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+    'https://dispatchflow-hvac-production.up.railway.app/estimates/gbb_est_1002'
   );
   assert.match(sent, /Estimate EST-1002 sent/);
   assert.match(sent, /Status: Sent via Email/);
   assert.match(sent, /Better \(Recommended\): \$11,200.00/);
-  assert.match(sent, /View estimate: https:\/\/dispatchflow-hvac-production\.up\.railway\.app\/estimate\/share-token/);
+  assert.match(sent, /View estimate: https:\/\/dispatchflow-hvac-production\.up\.railway\.app\/estimates\/gbb_est_1002/);
 
   const accepted = formatEstimateAcceptedNote(
     {
@@ -200,7 +201,7 @@ function sampleTiers() {
       acceptedAt: '2026-12-23T02:51:00.000Z',
       acceptedNote: 'Signed by: Jane Doe\nLooks good',
     },
-    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+    'https://dispatchflow-hvac-production.up.railway.app/estimates/gbb_est_1002'
   );
   assert.match(accepted, /Estimate EST-1002 accepted/);
   assert.match(accepted, /Accepted option: Best — \$14,500.00/);
@@ -224,7 +225,7 @@ function sampleTiers() {
   );
   const unsold = formatEstimateUnsoldNote(
     { ...estimate, status: 'Sent' },
-    'https://dispatchflow-hvac-production.up.railway.app/estimate/share-token'
+    'https://dispatchflow-hvac-production.up.railway.app/estimates/gbb_est_1002'
   );
   assert.match(unsold, /Estimate EST-1002 unsold/);
   assert.match(unsold, /Status: Sent/);
@@ -450,10 +451,14 @@ await runScenario({
     assert.equal(attributeBodies.includes(String(createdBody.estimate.estimateNumber)), true);
     assert.equal(attributeBodies.includes('Draft'), true);
     assert.equal(
-      attributeBodies.some((value) =>
-        value.startsWith('https://dispatchflow-hvac-production.up.railway.app/estimate/')
+      attributeBodies.some(
+        (value) => value === `https://dispatchflow-hvac-production.up.railway.app/estimates/${createdBody.estimate.id}`
       ),
       true
+    );
+    assert.equal(
+      attributeBodies.some((value) => /\/estimate\/[^/]+/.test(value) && !/\/estimates\//.test(value)),
+      false
     );
 
     const saved = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}`, {
@@ -518,7 +523,22 @@ await runScenario({
     assert.ok(emailNote);
     assert.match(String(emailNote?.body.body || ''), /Sent via Email/);
     assert.match(String(emailNote?.body.body || ''), /Better \(Recommended\)/);
+    assert.match(
+      String(emailNote?.body.body || ''),
+      new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
+    );
+    assert.equal(String(emailNote?.body.body || '').includes(`/estimate/${createdBody.estimate.shareToken}`), false);
     assert.equal(emailNote?.body.senderName, 'Matt');
+    const emailSend = calls.find((call) => call.url.includes('graph.microsoft.com') && call.url.includes('/sendMail'));
+    assert.ok(emailSend);
+    assert.match(
+      JSON.stringify(emailSend?.body || {}),
+      new RegExp(`/estimate/${createdBody.estimate.shareToken}`)
+    );
+    assert.equal(
+      JSON.stringify(emailSend?.body || {}).includes(`/estimates/${createdBody.estimate.id}`),
+      false
+    );
 
     const podiumSent = await fetch(`${baseUrl}/api/estimates/${createdBody.estimate.id}/send-podium`, {
       method: 'POST',
@@ -534,6 +554,12 @@ await runScenario({
     assert.equal(podiumBody.estimate.status, 'Sent');
     const podiumNote = [...calls].reverse().find((call) => call.url.includes('/notes') && call.method === 'POST');
     assert.match(String(podiumNote?.body.body || ''), /Sent via Podium/);
+    assert.match(
+      String(podiumNote?.body.body || ''),
+      new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
+    );
+    const podiumMessage = [...calls].reverse().find((call) => call.url.includes('/v4/messages') && call.method === 'POST');
+    assert.equal(String(podiumMessage?.body.body || ''), 'Here is your estimate');
 
     const approved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
       method: 'POST',
@@ -548,6 +574,10 @@ await runScenario({
     assert.match(String(acceptedNote?.body.body || ''), /accepted/);
     assert.match(String(acceptedNote?.body.body || ''), /Best/);
     assert.match(String(acceptedNote?.body.body || ''), /Signed by: Jane Doe/);
+    assert.match(
+      String(acceptedNote?.body.body || ''),
+      new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
+    );
     const statusWrites = calls
       .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
       .map((call) => String(call.body.value || ''));
@@ -564,10 +594,14 @@ await runScenario({
       .filter((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`))
       .map((call) => String(call.body.value || ''));
     assert.equal(
-      estimateLinkWrites.some((value) =>
-        value.startsWith('https://dispatchflow-hvac-production.up.railway.app/estimate/')
+      estimateLinkWrites.some(
+        (value) => value === `https://dispatchflow-hvac-production.up.railway.app/estimates/${createdBody.estimate.id}`
       ),
       true
+    );
+    assert.equal(
+      estimateLinkWrites.some((value) => value.includes(`/estimate/${createdBody.estimate.shareToken}`)),
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
@@ -592,6 +626,10 @@ await runScenario({
     const unsoldNote = [...calls].reverse().find((call) => call.url.includes('/notes') && call.method === 'POST');
     assert.match(String(unsoldNote?.body.body || ''), /unsold/);
     assert.match(String(unsoldNote?.body.body || ''), /Status: Sent/);
+    assert.match(
+      String(unsoldNote?.body.body || ''),
+      new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
+    );
     const statusWritesAfterUnsell = calls
       .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
       .map((call) => String(call.body.value || ''));

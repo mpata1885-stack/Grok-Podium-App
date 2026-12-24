@@ -12,6 +12,7 @@ import {
 import type { HvacEstimate } from '../types/estimates';
 import { mergeEmailRecipients } from '../utils/companyEmail';
 import { formatMoney, tierTotal } from '../utils/estimateMath';
+import { publicEstimateUrl } from '../utils/estimateUrls';
 
 const DEFAULT_NOTE =
   'Thanks for having us out today! Here are the Good, Better, and Best options we discussed.';
@@ -25,7 +26,7 @@ interface EmailEstimateModalProps {
 }
 
 function shareUrl(token: string): string {
-  return `${window.location.origin}/estimate/${token}`;
+  return publicEstimateUrl(window.location.origin, token);
 }
 
 function defaultSubject(estimateNumber: string): string {

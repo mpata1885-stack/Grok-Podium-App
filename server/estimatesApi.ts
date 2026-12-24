@@ -15,6 +15,7 @@ import {
 } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
 import { recommendedTierOf, roundMoney } from '../src/utils/estimateMath.ts';
+import { publicEstimateUrl } from '../src/utils/estimateUrls.ts';
 import {
   contactTextMatchesQuery,
   isValidEmailAddress,
@@ -327,7 +328,7 @@ async function sendFormattedEstimateEmail(input: {
   }
   const prepared = await fillBlankEstimateAddress(reopenAcceptedEstimateForEmail(input.estimate));
   const origin = resolvePublicBaseUrl(input.req);
-  const viewUrl = `${origin}/estimate/${prepared.shareToken}`;
+  const viewUrl = publicEstimateUrl(origin, prepared.shareToken);
   const subject = input.subject?.trim() || defaultEstimateEmailSubject(prepared.estimateNumber);
   const html = buildEstimateEmailHtml({
     estimate: prepared,
