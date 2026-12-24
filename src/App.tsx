@@ -98,6 +98,15 @@ import {
   readPublicEstimateToken,
 } from './utils/estimateUrls';
 import {
+  ESTIMATES_NAV_IDS,
+  INSTALLS_NAV_IDS,
+  MORE_NAV_IDS,
+  isEstimatesGroupOpen,
+  isInstallsGroupOpen,
+  isMoreGroupOpen,
+  type SidebarNavSection,
+} from './utils/sidebarNav';
+import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
   JASON_PAST_SALES_IMPORT_ROWS,
@@ -106,27 +115,10 @@ import {
 
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
 
-type NavSection =
-  | 'estimates'
-  | 'pricebook'
-  | 'podium'
-  | 'overview'
-  | 'installs'
-  | 'install_schedule'
-  | 'sales'
-  | 'plumbing'
-  | 'mass_save'
-  | 'jasons_sales'
-  | 'intake'
-  | 'chat'
-  | 'settings';
+type NavSection = SidebarNavSection;
 
 type NavItem = { id: NavSection; label: string; icon: React.ReactNode; count?: number };
 type NavGroup = { id: string; label?: string; collapsible?: boolean; items: NavItem[] };
-
-const ESTIMATES_NAV_IDS: NavSection[] = ['estimates', 'pricebook', 'jasons_sales', 'sales'];
-const INSTALLS_NAV_IDS: NavSection[] = ['overview', 'installs', 'install_schedule'];
-const MORE_NAV_IDS: NavSection[] = ['mass_save', 'settings', 'podium'];
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
   if (size === 'sm') {
@@ -918,11 +910,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           icon: <ClipboardList className="w-4 h-4" />,
         },
         {
-          id: 'pricebook',
-          label: 'Pricebook',
-          icon: <BookOpen className="w-4 h-4" />,
-        },
-        {
           id: 'jasons_sales',
           label: "Jason's Sales",
           icon: <BadgeDollarSign className="w-4 h-4" />,
@@ -987,6 +974,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       collapsible: true,
       items: [
         {
+          id: 'pricebook',
+          label: 'Pricebook',
+          icon: <BookOpen className="w-4 h-4" />,
+        },
+        {
           id: 'mass_save',
           label: 'Mass Save',
           icon: <Leaf className="w-4 h-4" />,
@@ -1009,9 +1001,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   const estimatesSectionActive = ESTIMATES_NAV_IDS.includes(activeNav);
   const installsSectionActive = INSTALLS_NAV_IDS.includes(activeNav);
   const moreSectionActive = MORE_NAV_IDS.includes(activeNav);
-  const estimatesGroupOpen = estimatesNavOpen || estimatesSectionActive;
-  const installsGroupOpen = installsNavOpen || installsSectionActive;
-  const moreGroupOpen = moreNavOpen || moreSectionActive;
+  const estimatesGroupOpen = isEstimatesGroupOpen(estimatesNavOpen, activeNav);
+  const installsGroupOpen = isInstallsGroupOpen(installsNavOpen, activeNav);
+  const moreGroupOpen = isMoreGroupOpen(moreNavOpen, activeNav);
 
   useEffect(() => {
     if (estimatesSectionActive) setEstimatesNavOpen(true);
