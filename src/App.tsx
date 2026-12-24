@@ -816,7 +816,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     [installJobs, salesLeads, showToast]
   );
 
-  const navGroups: { label: string; items: NavItem[] }[] = [
+  const navGroups: { label?: string; items: NavItem[] }[] = [
     {
       label: 'Estimates',
       items: [
@@ -829,11 +829,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'pricebook',
           label: 'Pricebook',
           icon: <BookOpen className="w-4 h-4" />,
-        },
-        {
-          id: 'podium',
-          label: 'Podium / Integrations',
-          icon: <Link2 className="w-4 h-4" />,
         },
       ],
     },
@@ -895,6 +890,15 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'settings',
           label: 'Settings',
           icon: <Settings className="w-4 h-4" />,
+        },
+      ],
+    },
+    {
+      items: [
+        {
+          id: 'podium',
+          label: 'Podium / Integrations',
+          icon: <Link2 className="w-4 h-4" />,
         },
       ],
     },
@@ -971,8 +975,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
         <nav className={`flex-1 overflow-y-auto ${sidebarCollapsed ? 'p-2 space-y-1.5' : 'p-3 space-y-3'}`}>
           {navGroups.map((group) => (
-            <div key={group.label} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
-              {!sidebarCollapsed && (
+            <div key={group.label || group.items[0]?.id} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
+              {!sidebarCollapsed && group.label && (
                 <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
                   {group.label}
                 </div>
@@ -1114,10 +1118,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-3">
               {navGroups.map((group) => (
-                <div key={group.label} className="space-y-1">
-                  <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
-                    {group.label}
-                  </div>
+                <div key={group.label || group.items[0]?.id} className="space-y-1">
+                  {group.label ? (
+                    <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
+                      {group.label}
+                    </div>
+                  ) : null}
                   {group.items.map((item) => (
                     <button
                       key={item.id}
