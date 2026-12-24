@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   BadgeDollarSign,
+  BookOpen,
   CalendarRange,
   ClipboardList,
   Droplets,
@@ -81,9 +82,12 @@ import { DrawerMode, JobDrawerModal } from './components/JobDrawerModal';
 import { StreetViewModal, StreetViewTarget } from './components/StreetViewModal';
 import { LeadPhotosModal, PhotoModalTarget } from './components/LeadPhotosModal';
 import { PodiumIntegrationPanel } from './components/PodiumIntegrationPanel';
-import { EstimateWorkspace } from './EstimateWorkspace';
+import { EstimateBuilder } from './components/EstimateBuilder';
+import { EstimatesListView } from './components/EstimatesListView';
+import { PricebookView } from './components/PricebookView';
 import { PublicEstimatePage } from './components/PublicEstimatePage';
 import { AppLogo } from './components/AppLogo';
+import type { HvacEstimate } from './types/estimates';
 import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
@@ -94,9 +98,12 @@ import {
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
 
 type NavSection =
+  | 'estimates'
+  | 'pricebook'
+  | 'podium'
   | 'overview'
   | 'installs'
-  | 'estimates'
+  | 'install_schedule'
   | 'sales'
   | 'plumbing'
   | 'mass_save'
@@ -104,6 +111,8 @@ type NavSection =
   | 'intake'
   | 'chat'
   | 'settings';
+
+type NavItem = { id: NavSection; label: string; icon: React.ReactNode; count?: number };
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
   if (size === 'sm') {
@@ -136,7 +145,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 }) => {
   const placesLib = useMapsLibrary('places');
 
-  const [activeNav, setActiveNav] = useState<NavSection>('overview');
+  const [activeNav, setActiveNav] = useState<NavSection>('estimates');
+  const [activeEstimate, setActiveEstimate] = useState<HvacEstimate | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -196,7 +206,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     const params = new URLSearchParams(window.location.search);
     const podium = params.get('podium');
     if (!podium) return;
-    setPodiumPanelOpen(true);
+    setActiveNav('podium');
+    setActiveEstimate(null);
     if (podium === 'connected') {
       showToast('Podium connected. Webhook registration completed.');
     } else if (podium === 'connected_webhook_pending') {
@@ -206,6 +217,23 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       showToast(`Podium connection failed: ${reason}`);
     }
     params.delete('podium');
+    params.delete('reason');
+    const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', next);
+  }, [showToast]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const m365 = params.get('m365');
+    if (!m365) return;
+    setActiveNav('podium');
+    setActiveEstimate(null);
+    if (m365 === 'connected') {
+      showToast('Microsoft 365 connected. Estimates can now be emailed from Outlook.');
+    } else if (m365 === 'error') {
+      showToast(`Microsoft 365 connection failed: ${params.get('reason') || 'OAuth did not complete.'}`);
+    }
+    params.delete('m365');
     params.delete('reason');
     const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', next);
@@ -788,69 +816,103 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     [installJobs, salesLeads, showToast]
   );
 
-  const navItems: { id: NavSection; label: string; icon: React.ReactNode; count?: number }[] = [
+  const navGroups: { label: string; items: NavItem[] }[] = [
     {
-      id: 'overview',
-      label: 'Install Overview',
-      icon: <LayoutDashboard className="w-4 h-4" />,
+      label: 'Estimates',
+      items: [
+        {
+          id: 'estimates',
+          label: 'Estimates',
+          icon: <ClipboardList className="w-4 h-4" />,
+        },
+        {
+          id: 'pricebook',
+          label: 'Pricebook',
+          icon: <BookOpen className="w-4 h-4" />,
+        },
+        {
+          id: 'podium',
+          label: 'Podium / Integrations',
+          icon: <Link2 className="w-4 h-4" />,
+        },
+      ],
     },
     {
-      id: 'installs',
       label: 'Dispatch',
-      icon: <CalendarRange className="w-4 h-4" />,
-      count: installJobs.filter(
-        (j) =>
-          j.status !== 'completed' &&
-          j.status !== 'cancelled' &&
-          (Boolean(j.startDate.trim()) || hasEstimateDeposit(j))
-      ).length,
-    },
-    {
-      id: 'estimates',
-      label: 'Install Schedule',
-      icon: <ClipboardList className="w-4 h-4" />,
-      count: installJobs.filter((j) => j.status !== 'cancelled').length,
-    },
-    {
-      id: 'sales',
-      label: 'Sales CRM',
-      icon: <TrendingUp className="w-4 h-4" />,
-      count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
-    },
-    {
-      id: 'plumbing',
-      label: 'Plumbing',
-      icon: <Droplets className="w-4 h-4" />,
-      count: plumbingLeads.filter((l) => l.status !== 'completed').length,
-    },
-    {
-      id: 'mass_save',
-      label: 'Mass Save',
-      icon: <Leaf className="w-4 h-4" />,
-      count: massSaveCount,
-    },
-    {
-      id: 'jasons_sales',
-      label: "Jason's Sales",
-      icon: <BadgeDollarSign className="w-4 h-4" />,
-      count: installJobs.filter(isJasonsCompletedSale).length,
-    },
-    {
-      id: 'chat',
-      label: 'Dispatch Assistant',
-      icon: <MessageSquare className="w-4 h-4" />,
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: <Settings className="w-4 h-4" />,
+      items: [
+        {
+          id: 'overview',
+          label: 'Install Overview',
+          icon: <LayoutDashboard className="w-4 h-4" />,
+        },
+        {
+          id: 'installs',
+          label: 'Dispatch',
+          icon: <CalendarRange className="w-4 h-4" />,
+          count: installJobs.filter(
+            (j) =>
+              j.status !== 'completed' &&
+              j.status !== 'cancelled' &&
+              (Boolean(j.startDate.trim()) || hasEstimateDeposit(j))
+          ).length,
+        },
+        {
+          id: 'install_schedule',
+          label: 'Install Schedule',
+          icon: <ClipboardList className="w-4 h-4" />,
+          count: installJobs.filter((j) => j.status !== 'cancelled').length,
+        },
+        {
+          id: 'sales',
+          label: 'Sales CRM',
+          icon: <TrendingUp className="w-4 h-4" />,
+          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
+        },
+        {
+          id: 'plumbing',
+          label: 'Plumbing',
+          icon: <Droplets className="w-4 h-4" />,
+          count: plumbingLeads.filter((l) => l.status !== 'completed').length,
+        },
+        {
+          id: 'mass_save',
+          label: 'Mass Save',
+          icon: <Leaf className="w-4 h-4" />,
+          count: massSaveCount,
+        },
+        {
+          id: 'jasons_sales',
+          label: "Jason's Sales",
+          icon: <BadgeDollarSign className="w-4 h-4" />,
+          count: installJobs.filter(isJasonsCompletedSale).length,
+        },
+        {
+          id: 'chat',
+          label: 'Dispatch Assistant',
+          icon: <MessageSquare className="w-4 h-4" />,
+        },
+        {
+          id: 'settings',
+          label: 'Settings',
+          icon: <Settings className="w-4 h-4" />,
+        },
+      ],
     },
   ];
+  const isEstimatesSection = activeNav === 'estimates' || activeNav === 'pricebook' || activeNav === 'podium';
+
+  const openNav = (id: NavSection) => {
+    setActiveNav(id);
+    if (id !== 'estimates') setActiveEstimate(null);
+  };
 
   const sectionHeading: Record<NavSection, string> = {
+    estimates: activeEstimate ? `${activeEstimate.estimateNumber} Builder` : 'Good / Better / Best Estimates',
+    pricebook: 'HVAC Pricebook',
+    podium: 'Podium / Integrations',
     overview: 'Cape Cod Install Overview & Live Map',
     installs: 'Dispatch — Multi-Day Crew Schedule',
-    estimates: 'Install Schedule & Deposits',
+    install_schedule: 'Install Schedule & Deposits',
     sales: 'Sales CRM — Leads & Unsold Estimates',
     plumbing: 'Plumbing — Podium Intake & Jobs',
     mass_save: 'Mass Save Discounts & Rebates',
@@ -861,7 +923,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#E8F6FC]">
+    <div className="h-full min-h-0 flex bg-[#E8F6FC]">
       {/* Desktop Fixed Sidebar — Expands to Full Menu or Collapses to Compact Icon Rail */}
       <aside
         className={`hidden md:flex md:flex-col bg-gradient-to-b from-blue-900 via-blue-900 to-blue-950 text-blue-50 border-r border-blue-950/60 shrink-0 transition-[width] duration-200 ${
@@ -907,71 +969,80 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           )}
         </div>
 
-        <nav className={`flex-1 ${sidebarCollapsed ? 'p-2 space-y-1.5' : 'p-3 space-y-1'}`}>
-          {navItems.map((item) => {
-            const active = activeNav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveNav(item.id)}
-                title={
-                  sidebarCollapsed
-                    ? item.count !== undefined
-                      ? `${item.label} (${item.count})`
-                      : item.label
-                    : undefined
-                }
-                aria-label={item.label}
-                className={`w-full flex items-center rounded-md transition-colors cursor-pointer relative ${
-                  sidebarCollapsed
-                    ? 'justify-center p-2.5'
-                    : 'justify-between px-3 py-2 text-xs font-semibold'
-                } ${
-                  active
-                    ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
-                    : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
-                }`}
-              >
-                {sidebarCollapsed ? (
-                  <>
-                    <span className={active ? 'text-blue-100' : 'text-blue-200/90'}>
-                      {item.icon}
-                    </span>
-                    {item.count !== undefined && item.count > 0 && (
-                      <span
-                        className={`absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-[15px] text-center ${
-                          active
-                            ? 'bg-white text-blue-900'
-                            : 'bg-blue-800 text-blue-200 ring-1 ring-blue-700'
-                        }`}
-                      >
-                        {item.count > 99 ? '99+' : item.count}
-                      </span>
+        <nav className={`flex-1 overflow-y-auto ${sidebarCollapsed ? 'p-2 space-y-1.5' : 'p-3 space-y-3'}`}>
+          {navGroups.map((group) => (
+            <div key={group.label} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
+              {!sidebarCollapsed && (
+                <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
+                  {group.label}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => openNav(item.id)}
+                    title={
+                      sidebarCollapsed
+                        ? item.count !== undefined
+                          ? `${item.label} (${item.count})`
+                          : item.label
+                        : undefined
+                    }
+                    aria-label={item.label}
+                    className={`w-full flex items-center rounded-md transition-colors cursor-pointer relative ${
+                      sidebarCollapsed
+                        ? 'justify-center p-2.5'
+                        : 'justify-between px-3 py-2 text-xs font-semibold'
+                    } ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
+                        : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
+                    }`}
+                  >
+                    {sidebarCollapsed ? (
+                      <>
+                        <span className={active ? 'text-blue-100' : 'text-blue-200/90'}>
+                          {item.icon}
+                        </span>
+                        {item.count !== undefined && item.count > 0 && (
+                          <span
+                            className={`absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-[15px] text-center ${
+                              active
+                                ? 'bg-white text-blue-900'
+                                : 'bg-blue-800 text-blue-200 ring-1 ring-blue-700'
+                            }`}
+                          >
+                            {item.count > 99 ? '99+' : item.count}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="flex items-center gap-2.5 whitespace-nowrap">
+                          <span className={active ? 'text-blue-200' : 'text-blue-300/85'}>
+                            {item.icon}
+                          </span>
+                          <span>{item.label}</span>
+                        </span>
+                        {item.count !== undefined && (
+                          <span
+                            className={`font-mono tabular-nums text-[11px] ${
+                              active ? 'text-blue-100 font-semibold' : 'text-blue-300/80'
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </>
                     )}
-                  </>
-                ) : (
-                  <>
-                    <span className="flex items-center gap-2.5 whitespace-nowrap">
-                      <span className={active ? 'text-blue-200' : 'text-blue-300/85'}>
-                        {item.icon}
-                      </span>
-                      <span>{item.label}</span>
-                    </span>
-                    {item.count !== undefined && (
-                      <span
-                        className={`font-mono tabular-nums text-[11px] ${
-                          active ? 'text-blue-100 font-semibold' : 'text-blue-300/80'
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
-                  </>
-                )}
-              </button>
-            );
-          })}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         {/* Crew Summary & Account Footer */}
@@ -1041,40 +1112,36 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setPodiumPanelOpen(true);
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer text-blue-100/85 hover:bg-blue-800/75 hover:text-white"
-              >
-                <Link2 className="w-4 h-4" />
-                <span>Podium</span>
-              </button>
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveNav(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer ${
-                    activeNav === item.id
-                      ? 'bg-blue-600 text-white'
-                      : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </span>
-                  {item.count !== undefined && (
-                    <span className="font-mono text-xs text-blue-200/80">{item.count}</span>
-                  )}
-                </button>
+            <nav className="flex-1 overflow-y-auto p-3 space-y-3">
+              {navGroups.map((group) => (
+                <div key={group.label} className="space-y-1">
+                  <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
+                    {group.label}
+                  </div>
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        openNav(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer ${
+                        activeNav === item.id
+                          ? 'bg-blue-600 text-white'
+                          : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </span>
+                      {item.count !== undefined && (
+                        <span className="font-mono text-xs text-blue-200/80">{item.count}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               ))}
             </nav>
             <div className="p-4 border-t border-blue-800/80 space-y-2">
@@ -1090,7 +1157,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Clean Single-Row Top Header Bar with subtle dual-tone HVAC accent trim */}
         <div className="h-[3px] w-full flex shrink-0" aria-hidden="true">
           <div className="w-1/2 bg-blue-500" />
@@ -1172,7 +1239,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         </header>
 
         {/* Active View Canvas */}
-        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main className="flex-1 overflow-y-auto p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           {workspaceError && (
             <div
               role="alert"
@@ -1188,7 +1255,30 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               </button>
             </div>
           )}
-          {initializing ? (
+          {isEstimatesSection ? (
+            <>
+              {activeNav === 'estimates' && !activeEstimate ? (
+                <EstimatesListView
+                  onOpen={setActiveEstimate}
+                  onToast={showToast}
+                  onOpenIntegrations={() => openNav('podium')}
+                />
+              ) : null}
+              {activeNav === 'estimates' && activeEstimate ? (
+                <EstimateBuilder
+                  estimate={activeEstimate}
+                  onBack={() => setActiveEstimate(null)}
+                  onSaved={setActiveEstimate}
+                  onToast={showToast}
+                  onOpenIntegrations={() => openNav('podium')}
+                />
+              ) : null}
+              {activeNav === 'pricebook' ? <PricebookView onToast={showToast} /> : null}
+              {activeNav === 'podium' ? (
+                <PodiumIntegrationPanel open variant="page" onClose={() => undefined} onToast={showToast} />
+              ) : null}
+            </>
+          ) : initializing ? (
             <div className="h-64 flex items-center justify-center gap-2.5 text-sm text-slate-500">
               <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
               <span>Loading crew roster and install schedules...</span>
@@ -1206,7 +1296,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   onDateChange={setSelectedDate}
                   onPopulateSampleJobs={handlePopulateSampleJobs}
                   populatingSamples={populatingSamples}
-                  onOpenSoldEstimates={() => setActiveNav('estimates')}
+                  onOpenSoldEstimates={() => setActiveNav('install_schedule')}
                   onOpenCrew={() => setActiveNav('settings')}
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onOpenStreetView={setStreetViewTarget}
@@ -1232,7 +1322,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   salesLeads={salesLeads}
                   plumbingLeads={plumbingLeads}
                   onOpenNewInstall={(defaultDate) => setDrawerMode({ defaultDate })}
-                  onOpenSoldEstimates={() => setActiveNav('estimates')}
+                  onOpenSoldEstimates={() => setActiveNav('install_schedule')}
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onQuickAssignInstall={async (job, startDate, assignedTechIds) => {
                     await updateInstallJob(SHARED_WORKSPACE_ID, job.id, {
@@ -1246,7 +1336,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 />
               )}
 
-              {activeNav === 'estimates' && (
+              {activeNav === 'install_schedule' && (
                 <SoldEstimatesView
                   technicians={technicians}
                   installJobs={installJobs}
@@ -1382,7 +1472,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   }}
                   onGoToSoldEstimates={() => {
                     setIntakeTargetJobId('');
-                    setActiveNav('estimates');
+                    setActiveNav('install_schedule');
                   }}
                   onEditInstall={(job) => setDrawerMode({ job })}
                 />
@@ -1575,15 +1665,39 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      <div className="h-screen flex flex-col overflow-hidden bg-[#E8F6FC]">
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      {!MAPS_API_KEY && (
+        <div className="bg-slate-50 border-b border-slate-200 text-slate-700 px-4 py-2 text-xs text-center">
+          Google Maps is not configured yet. Scheduling, CRM, and dispatch still work; map, Places, and Street View stay unavailable until a Maps key is added.
+        </div>
+      )}
+
       {!authReady ? (
-        <div className="min-h-screen flex items-center justify-center bg-[#E8F6FC]">
+        <div className="flex-1 min-h-0 flex items-center justify-center bg-[#E8F6FC]">
           <div className="flex items-center gap-2.5 text-sm text-blue-900">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             <span>Connecting to Monomoy Mechanical...</span>
           </div>
         </div>
       ) : !user ? (
-        <div className="min-h-screen bg-[#E8F6FC] flex flex-col justify-center px-6 py-12">
+        <div className="flex-1 min-h-0 bg-[#E8F6FC] flex flex-col justify-center px-6 py-12">
           <div className="max-w-lg w-full mx-auto bg-white border border-blue-200 rounded-lg overflow-hidden shadow-sm p-8 space-y-3">
             <h1 className="text-lg font-bold text-blue-950">Monomoy Mechanical</h1>
             <p className="text-sm text-slate-600">
@@ -1597,8 +1711,25 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <EstimateWorkspace key={user.uid} user={user} />
+        <div className="flex-1 min-h-0">
+          <APIProvider
+            apiKey={MAPS_API_KEY || 'maps-key-not-configured'}
+            libraries={['places', 'routes', 'marker', 'streetView']}
+            language="en"
+            region="US"
+          >
+            <DispatchWorkspace
+              key={user.uid}
+              user={user}
+              theme={theme}
+              onChangeTheme={setTheme}
+              onSignOut={handleSignOut}
+              onSwitchAccount={handleSwitchAccount}
+            />
+          </APIProvider>
+        </div>
       )}
+      </div>
     </ErrorBoundary>
   );
 }
