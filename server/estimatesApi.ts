@@ -3,7 +3,7 @@ import type { Express, Request, Response } from 'express';
 import {
   DEFAULT_TIER_COPY,
   ESTIMATE_STATUSES,
-  ESTIMATE_TIER_KEYS,
+  MAX_ESTIMATE_OPTIONS,
   type CustomerSearchHit,
   type EstimateLineItem,
   type EstimateLineKind,
@@ -14,7 +14,15 @@ import {
   type PricebookItem,
 } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
+import { persistedDiscountName } from '../src/utils/estimateDiscounts.ts';
 import { recommendedTierOf, roundMoney } from '../src/utils/estimateMath.ts';
+import {
+  defaultEstimateTiers,
+  isDefaultEstimateTierKey,
+  recommendedTierOfTiers,
+  sanitizeEstimateTierKey,
+  uniqueEstimateTierKey,
+} from '../src/utils/estimateTiers.ts';
 import { publicEstimateUrl } from '../src/utils/estimateUrls.ts';
 import {
   contactTextMatchesQuery,
@@ -126,8 +134,23 @@ function clampStatus(value: unknown): EstimateStatus {
 }
 
 function clampTierKey(value: unknown, fallback: EstimateTierKey = 'better'): EstimateTierKey {
-  const raw = asString(value);
-  return (ESTIMATE_TIER_KEYS as readonly string[]).includes(raw) ? (raw as EstimateTierKey) : fallback;
+  return sanitizeEstimateTierKey(value, fallback) || fallback;
+}
+
+function resolveTierKey(
+  value: unknown,
+  tiers: Array<Pick<EstimateTier, 'key'>>,
+  fallback: EstimateTierKey
+): EstimateTierKey {
+  const raw = clampTierKey(value, '');
+  if (raw && tiers.some((tier) => tier.key === raw)) return raw;
+  if (fallback && tiers.some((tier) => tier.key === fallback)) return fallback;
+  return tiers[0]?.key || fallback || 'better';
+}
+
+function fallbackTierTitle(key: EstimateTierKey, index: number): string {
+  if (isDefaultEstimateTierKey(key)) return DEFAULT_TIER_COPY[key].title;
+  return `Option ${index + 1}`;
 }
 
 function clampKind(value: unknown): EstimateLineKind {
@@ -179,12 +202,12 @@ function sanitizeLine(raw: unknown): EstimateLineItem | null {
   const item = asRecord(raw);
   const name = clampStr(asString(item.name), 160);
   const description = clampStr(asString(item.description), 800);
-  if (!name && !description && !asString(item.pricebookItemId)) return null;
   const kind = clampKind(item.kind);
+  if (!name && !description && !asString(item.pricebookItemId) && kind !== 'discount') return null;
   return {
     id: clampStr(asString(item.id), 64) || makeDocId('line'),
     pricebookItemId: clampStr(asString(item.pricebookItemId), 80),
-    name: name || 'Line item',
+    name: persistedDiscountName(name, kind),
     description,
     quantity: clampQty(item.quantity ?? 1),
     unitPrice: clampMoney(item.unitPrice, kind === 'discount'),
@@ -194,35 +217,28 @@ function sanitizeLine(raw: unknown): EstimateLineItem | null {
   };
 }
 
-function defaultTier(key: EstimateTierKey, recommended: boolean): EstimateTier {
-  const copy = DEFAULT_TIER_COPY[key];
-  return {
-    key,
-    title: copy.title,
-    subtitle: copy.subtitle,
-    summary: copy.summary,
-    recommended,
-    lineItems: [],
-  };
-}
-
 function sanitizeTiers(raw: unknown, recommendedTier: EstimateTierKey): EstimateTier[] {
   const incoming = Array.isArray(raw) ? raw.map(asRecord) : [];
-  return ESTIMATE_TIER_KEYS.map((key) => {
-    const found = incoming.find((tier) => asString(tier.key) === key) || {};
-    const copy = DEFAULT_TIER_COPY[key];
+  if (incoming.length === 0) {
+    return defaultEstimateTiers(isDefaultEstimateTierKey(recommendedTier) ? recommendedTier : 'better');
+  }
+  const used = new Set<string>();
+  const tiers = incoming.slice(0, MAX_ESTIMATE_OPTIONS).map((found, index) => {
+    const key = uniqueEstimateTierKey(asString(found.key), used, index);
     const lines = Array.isArray(found.lineItems)
       ? found.lineItems.map(sanitizeLine).filter((item): item is EstimateLineItem => Boolean(item)).slice(0, 40)
       : [];
     return {
       key,
-      title: clampStr(asString(found.title) || copy.title, 80) || copy.title,
+      title: clampStr(asString(found.title), 80) || fallbackTierTitle(key, index),
       subtitle: clampStr(asString(found.subtitle), 160),
       summary: clampStr(asString(found.summary), 4000),
-      recommended: key === recommendedTier,
+      recommended: false,
       lineItems: lines,
     };
   });
+  const recommended = recommendedTierOfTiers(tiers, recommendedTier);
+  return tiers.map((tier) => ({ ...tier, recommended: tier.key === recommended }));
 }
 
 function searchTextFor(estimate: HvacEstimate): string {
@@ -242,7 +258,9 @@ function searchTextFor(estimate: HvacEstimate): string {
 
 function hydrateEstimate(row: EstimateRow): HvacEstimate {
   const data = row.data;
-  const recommendedTier = clampTierKey(data.recommendedTier, 'better');
+  const tiers = sanitizeTiers(data.tiers, clampTierKey(data.recommendedTier, 'better'));
+  const recommendedTier = recommendedTierOfTiers(tiers, clampTierKey(data.recommendedTier, 'better'));
+  const acceptedTierRaw = data.acceptedTier ? clampTierKey(data.acceptedTier, '') : '';
   const estimate: HvacEstimate = {
     id: row.id,
     shareToken: row.shareToken,
@@ -268,8 +286,8 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     ),
     expirationDate: clampDateStr(asString(data.expirationDate)),
     recommendedTier,
-    tiers: sanitizeTiers(data.tiers, recommendedTier),
-    acceptedTier: data.acceptedTier ? clampTierKey(data.acceptedTier, 'better') : '',
+    tiers,
+    acceptedTier: acceptedTierRaw && tiers.some((tier) => tier.key === acceptedTierRaw) ? acceptedTierRaw : '',
     acceptedAt: asString(data.acceptedAt),
     acceptedNote: clampStr(asString(data.acceptedNote), 1000),
     sentAt: asString(data.sentAt),
@@ -294,9 +312,6 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
-  if (estimate.acceptedTier && !(ESTIMATE_TIER_KEYS as readonly string[]).includes(estimate.acceptedTier)) {
-    estimate.acceptedTier = '';
-  }
   return estimate;
 }
 
@@ -388,10 +403,17 @@ async function syncPersistedEstimate(
 }
 
 function persistEstimate(estimate: HvacEstimate): HvacEstimate {
+  const sanitizedTiers = sanitizeTiers(estimate.tiers, estimate.recommendedTier);
+  const recommendedTier = recommendedTierOf({ ...estimate, tiers: sanitizedTiers });
+  const tiers = sanitizedTiers.map((tier) => ({ ...tier, recommended: tier.key === recommendedTier }));
   const next: HvacEstimate = {
     ...estimate,
-    recommendedTier: recommendedTierOf(estimate),
-    tiers: sanitizeTiers(estimate.tiers, recommendedTierOf(estimate)),
+    recommendedTier,
+    tiers,
+    acceptedTier:
+      estimate.acceptedTier && tiers.some((tier) => tier.key === estimate.acceptedTier)
+        ? estimate.acceptedTier
+        : '',
     emailedAt: estimate.emailedAt || '',
     emailedTo: estimate.emailedTo || '',
     emailSendCount: Number(estimate.emailSendCount || 0) || 0,
@@ -458,9 +480,9 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     systemSummary: clampStr(asString(input.systemSummary), 4000),
     expirationDate: clampDateStr(asString(input.expirationDate)) || defaultExpiration(),
     recommendedTier,
-    tiers: sanitizeTiers(input.tiers, recommendedTier).map((tier) =>
-      tier.lineItems.length === 0 && !input.tiers ? defaultTier(tier.key, tier.key === recommendedTier) : tier
-    ),
+    tiers: Array.isArray(input.tiers)
+      ? sanitizeTiers(input.tiers, recommendedTier)
+      : defaultEstimateTiers(isDefaultEstimateTierKey(recommendedTier) ? recommendedTier : 'better'),
     acceptedTier: '',
     acceptedAt: '',
     acceptedNote: '',
@@ -472,9 +494,6 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     createdAt: ts,
     updatedAt: ts,
   };
-  if (!Array.isArray(input.tiers)) {
-    estimate.tiers = ESTIMATE_TIER_KEYS.map((key) => defaultTier(key, key === recommendedTier));
-  }
   return persistEstimate(estimate);
 }
 
@@ -1424,7 +1443,7 @@ export function registerEstimateRoutes(app: Express): void {
       return;
     }
     const body = asRecord(req.body);
-    const tier = clampTierKey(body.tier, estimate.recommendedTier);
+    const tier = resolveTierKey(body.tier, estimate.tiers, estimate.recommendedTier);
     const next = persistEstimate({
       ...estimate,
       status: 'Accepted',

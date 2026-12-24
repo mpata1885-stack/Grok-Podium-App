@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Loader2, Mail, Phone, Printer, X } from 'lucide-react';
 import { approvePublicEstimate, fetchPublicEstimate } from '../dataClient';
-import type { EstimateLineItem, EstimateTier, EstimateTierKey } from '../types/estimates';
+import type { EstimateLineItem, EstimateTier } from '../types/estimates';
+import { estimateLineDisplayName } from '../utils/estimateDiscounts';
 import {
   formatMoney,
   isLineIncluded,
@@ -10,6 +11,7 @@ import {
   tierSubtotal,
   tierTotal,
 } from '../utils/estimateMath';
+import { estimateOptionGridClass } from '../utils/estimateTiers';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../utils/financing';
 import { AppLogo } from './AppLogo';
 const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
@@ -85,12 +87,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   const declined = estimate.status === 'Declined';
   const financingApplyUrl = resolveFinancingApplyUrl(estimate.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
   const optionCount = estimate.tiers.length;
-  const gridClass =
-    optionCount <= 1
-      ? 'grid-cols-1'
-      : optionCount === 2
-        ? 'grid-cols-1 md:grid-cols-2'
-        : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3';
+  const gridClass = estimateOptionGridClass(optionCount);
 
   const submitApproval = () => {
     if (!signTier) return;
@@ -171,7 +168,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
             {accepted ? (
               <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-                Approved {estimate.acceptedTier ? optionLabel(estimate.acceptedTier) : ''} option
+                Approved {acceptedOptionTitle(estimate)} option
                 {estimate.acceptedAt ? ` on ${new Date(estimate.acceptedAt).toLocaleString()}` : ''}.
               </div>
             ) : null}
@@ -299,7 +296,6 @@ const OptionCard: React.FC<{
     description.split(/\n/).length > DESCRIPTION_PREVIEW_LINES ||
     included.some((item) => Boolean(item.description?.trim())) ||
     included.length > 3;
-  const visibleItems = expanded ? included : included.slice(0, 3);
 
   useEffect(() => {
     setExpanded(initiallyExpanded);
@@ -358,10 +354,20 @@ const OptionCard: React.FC<{
           ) : null}
           <div className="mt-2 text-xs font-semibold text-slate-700">We propose the following:</div>
           <ul className="mt-2 space-y-1.5">
-            {visibleItems.map((item) => (
-              <li key={item.id} className="text-xs text-slate-700">
-                <span className="font-semibold">{item.name}</span>
-                {item.description && expanded ? <div className="text-slate-500">{item.description}</div> : null}
+            {included.map((item, index) => (
+              <li
+                key={item.id}
+                className={`text-xs text-slate-700 ${
+                  !expanded && index >= 3 ? 'hidden print:list-item' : ''
+                }`}
+              >
+                <span className="font-semibold">{estimateLineDisplayName(item)}</span>
+                {item.kind === 'discount' ? (
+                  <span className="ml-1 font-semibold text-emerald-700">{formatMoney(lineItemAmount(item))}</span>
+                ) : null}
+                {item.description && (expanded || item.kind === 'discount') ? (
+                  <div className="text-slate-500">{item.description}</div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -446,7 +452,7 @@ const BreakdownModal: React.FC<{ tier: EstimateTier; onClose: () => void }> = ({
 const BreakdownRow: React.FC<{ item: EstimateLineItem }> = ({ item }) => (
   <tr className="border-b border-slate-100 align-top">
     <td className="py-2 pr-2">
-      <div className="font-semibold text-slate-800">{item.name}</div>
+      <div className="font-semibold text-slate-800">{estimateLineDisplayName(item)}</div>
       {item.description ? <div className="text-slate-500 mt-0.5">{item.description}</div> : null}
     </td>
     <td className="py-2 px-2 text-right tabular-nums">{item.quantity}</td>
@@ -563,8 +569,9 @@ function optionMatchesExpand(tier: EstimateTier, expandId: string): boolean {
   return [tier.key, `option-${tier.key}`, tier.title].some((value) => value.trim().toLowerCase() === needle);
 }
 
-function optionLabel(key: EstimateTierKey): string {
-  return key.toUpperCase();
+function acceptedOptionTitle(estimate: PublicEstimate): string {
+  const accepted = estimate.tiers.find((tier) => tier.key === estimate.acceptedTier);
+  return (accepted?.title || estimate.acceptedTier || '').trim();
 }
 
 function formatLongDate(value: string): string {

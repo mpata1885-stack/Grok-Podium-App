@@ -108,7 +108,10 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
       ) : (
         <div className="grid gap-3">
           {estimates.map((estimate) => {
-            const better = estimate.tiers.find((tier) => tier.key === 'better');
+            const featured =
+              estimate.tiers.find((tier) => tier.key === estimate.recommendedTier) ||
+              estimate.tiers.find((tier) => tier.key === 'better') ||
+              estimate.tiers[0];
             return (
               <div
                 key={estimate.id}
@@ -139,7 +142,7 @@ export const EstimatesListView: React.FC<EstimatesListViewProps> = ({ onOpen, on
                 </button>
                 <div className="text-xs text-slate-600 md:text-right">
                   <div className="font-semibold text-slate-900">
-                    Better {better ? formatMoney(tierTotal(better)) : '—'}
+                    {featured ? `${featured.title} ${formatMoney(tierTotal(featured))}` : '—'}
                   </div>
                   <div>{estimate.salesRep || 'Unassigned'} · {estimate.expirationDate || 'No expiration'}</div>
                 </div>
