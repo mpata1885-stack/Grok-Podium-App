@@ -4,6 +4,7 @@ import {
   BadgeDollarSign,
   BookOpen,
   CalendarRange,
+  ChevronDown,
   ClipboardList,
   Droplets,
   Inbox,
@@ -113,6 +114,11 @@ type NavSection =
   | 'settings';
 
 type NavItem = { id: NavSection; label: string; icon: React.ReactNode; count?: number };
+type NavGroup = { id: string; label?: string; collapsible?: boolean; items: NavItem[] };
+
+const ESTIMATES_NAV_IDS: NavSection[] = ['estimates', 'pricebook', 'jasons_sales', 'sales'];
+const INSTALLS_NAV_IDS: NavSection[] = ['overview', 'installs', 'install_schedule'];
+const MORE_NAV_IDS: NavSection[] = ['mass_save', 'settings', 'podium'];
 
 const AppLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
   if (size === 'sm') {
@@ -155,6 +161,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       return false;
     }
   });
+  const [estimatesNavOpen, setEstimatesNavOpen] = useState(true);
+  const [installsNavOpen, setInstallsNavOpen] = useState(true);
+  const [moreNavOpen, setMoreNavOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(toDateString(new Date()));
   const [mapConsentMode, setMapConsentMode] = useState<MapConsentMode>(() => readMapConsentMode());
 
@@ -816,9 +825,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     [installJobs, salesLeads, showToast]
   );
 
-  const navGroups: { label: string; items: NavItem[] }[] = [
+  const navGroups: NavGroup[] = [
     {
+      id: 'estimates',
       label: 'Estimates',
+      collapsible: true,
       items: [
         {
           id: 'estimates',
@@ -831,14 +842,23 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           icon: <BookOpen className="w-4 h-4" />,
         },
         {
-          id: 'podium',
-          label: 'Podium / Integrations',
-          icon: <Link2 className="w-4 h-4" />,
+          id: 'jasons_sales',
+          label: "Jason's Sales",
+          icon: <BadgeDollarSign className="w-4 h-4" />,
+          count: installJobs.filter(isJasonsCompletedSale).length,
+        },
+        {
+          id: 'sales',
+          label: 'Sales CRM',
+          icon: <TrendingUp className="w-4 h-4" />,
+          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
         },
       ],
     },
     {
-      label: 'Dispatch',
+      id: 'installs',
+      label: 'Installs',
+      collapsible: true,
       items: [
         {
           id: 'overview',
@@ -862,12 +882,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           icon: <ClipboardList className="w-4 h-4" />,
           count: installJobs.filter((j) => j.status !== 'cancelled').length,
         },
-        {
-          id: 'sales',
-          label: 'Sales CRM',
-          icon: <TrendingUp className="w-4 h-4" />,
-          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
-        },
+      ],
+    },
+    {
+      id: 'workspace',
+      items: [
         {
           id: 'plumbing',
           label: 'Plumbing',
@@ -875,31 +894,80 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           count: plumbingLeads.filter((l) => l.status !== 'completed').length,
         },
         {
+          id: 'chat',
+          label: 'Mary Jane',
+          icon: <MessageSquare className="w-4 h-4" />,
+        },
+      ],
+    },
+    {
+      id: 'more',
+      label: 'More',
+      collapsible: true,
+      items: [
+        {
           id: 'mass_save',
           label: 'Mass Save',
           icon: <Leaf className="w-4 h-4" />,
           count: massSaveCount,
         },
         {
-          id: 'jasons_sales',
-          label: "Jason's Sales",
-          icon: <BadgeDollarSign className="w-4 h-4" />,
-          count: installJobs.filter(isJasonsCompletedSale).length,
-        },
-        {
-          id: 'chat',
-          label: 'Dispatch Assistant',
-          icon: <MessageSquare className="w-4 h-4" />,
-        },
-        {
           id: 'settings',
           label: 'Settings',
           icon: <Settings className="w-4 h-4" />,
+        },
+        {
+          id: 'podium',
+          label: 'Podium / Integrations',
+          icon: <Link2 className="w-4 h-4" />,
         },
       ],
     },
   ];
   const isEstimatesSection = activeNav === 'estimates' || activeNav === 'pricebook' || activeNav === 'podium';
+  const estimatesSectionActive = ESTIMATES_NAV_IDS.includes(activeNav);
+  const installsSectionActive = INSTALLS_NAV_IDS.includes(activeNav);
+  const moreSectionActive = MORE_NAV_IDS.includes(activeNav);
+  const estimatesGroupOpen = estimatesNavOpen || estimatesSectionActive;
+  const installsGroupOpen = installsNavOpen || installsSectionActive;
+  const moreGroupOpen = moreNavOpen || moreSectionActive;
+
+  useEffect(() => {
+    if (estimatesSectionActive) setEstimatesNavOpen(true);
+  }, [estimatesSectionActive]);
+
+  useEffect(() => {
+    if (installsSectionActive) setInstallsNavOpen(true);
+  }, [installsSectionActive]);
+
+  useEffect(() => {
+    if (moreSectionActive) setMoreNavOpen(true);
+  }, [moreSectionActive]);
+
+  const isNavGroupOpen = (group: NavGroup) => {
+    if (!group.collapsible) return true;
+    if (group.id === 'estimates') return estimatesGroupOpen;
+    if (group.id === 'installs') return installsGroupOpen;
+    if (group.id === 'more') return moreGroupOpen;
+    return true;
+  };
+
+  const toggleNavGroup = (group: NavGroup) => {
+    if (group.id === 'estimates') {
+      if (estimatesSectionActive) return;
+      setEstimatesNavOpen((open) => !open);
+      return;
+    }
+    if (group.id === 'installs') {
+      if (installsSectionActive) return;
+      setInstallsNavOpen((open) => !open);
+      return;
+    }
+    if (group.id === 'more') {
+      if (moreSectionActive) return;
+      setMoreNavOpen((open) => !open);
+    }
+  };
 
   const openNav = (id: NavSection) => {
     setActiveNav(id);
@@ -918,7 +986,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     mass_save: 'Mass Save Discounts & Rebates',
     jasons_sales: "Jason's Sales",
     intake: 'Podium Sold-Estimate Intake',
-    chat: 'HVAC Dispatch Assistant Chat',
+    chat: 'Mary Jane',
     settings: 'Settings, Theme & Crew Roster',
   };
 
@@ -970,79 +1038,112 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         </div>
 
         <nav className={`flex-1 overflow-y-auto ${sidebarCollapsed ? 'p-2 space-y-1.5' : 'p-3 space-y-3'}`}>
-          {navGroups.map((group) => (
-            <div key={group.label} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
-              {!sidebarCollapsed && (
-                <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
-                  {group.label}
+          {navGroups.map((group) => {
+            const groupOpen = sidebarCollapsed || isNavGroupOpen(group);
+            return (
+              <div key={group.id} className={sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
+                {!sidebarCollapsed && group.label && (
+                  group.collapsible ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleNavGroup(group)}
+                      aria-expanded={groupOpen}
+                      aria-controls={`sidebar-${group.id}-nav`}
+                      className="w-full flex items-center justify-between px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70 hover:text-blue-100 cursor-pointer"
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ${groupOpen ? '' : '-rotate-90'}`}
+                      />
+                    </button>
+                  ) : (
+                    <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
+                      {group.label}
+                    </div>
+                  )
+                )}
+                <div
+                  id={group.collapsible ? `sidebar-${group.id}-nav` : undefined}
+                  inert={group.collapsible && !sidebarCollapsed && !groupOpen ? true : undefined}
+                  aria-hidden={group.collapsible && !sidebarCollapsed && !groupOpen ? true : undefined}
+                  className={
+                    group.collapsible && !sidebarCollapsed
+                      ? `grid transition-[grid-template-rows] duration-200 ease-out ${
+                          groupOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+                        }`
+                      : undefined
+                  }
+                >
+                  <div className={group.collapsible && !sidebarCollapsed ? 'overflow-hidden space-y-1' : sidebarCollapsed ? 'space-y-1.5' : 'space-y-1'}>
+                    {group.items.map((item) => {
+                      const active = activeNav === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => openNav(item.id)}
+                          title={
+                            sidebarCollapsed
+                              ? item.count !== undefined
+                                ? `${item.label} (${item.count})`
+                                : item.label
+                              : undefined
+                          }
+                          aria-label={item.label}
+                          className={`w-full flex items-center rounded-md transition-colors cursor-pointer relative ${
+                            sidebarCollapsed
+                              ? 'justify-center p-2.5'
+                              : 'justify-between px-3 py-2 text-xs font-semibold'
+                          } ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
+                              : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
+                          }`}
+                        >
+                          {sidebarCollapsed ? (
+                            <>
+                              <span className={active ? 'text-blue-100' : 'text-blue-200/90'}>
+                                {item.icon}
+                              </span>
+                              {item.count !== undefined && item.count > 0 && (
+                                <span
+                                  className={`absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-[15px] text-center ${
+                                    active
+                                      ? 'bg-white text-blue-900'
+                                      : 'bg-blue-800 text-blue-200 ring-1 ring-blue-700'
+                                  }`}
+                                >
+                                  {item.count > 99 ? '99+' : item.count}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="flex items-center gap-2.5 whitespace-nowrap">
+                                <span className={active ? 'text-blue-200' : 'text-blue-300/85'}>
+                                  {item.icon}
+                                </span>
+                                <span>{item.label}</span>
+                              </span>
+                              {item.count !== undefined && (
+                                <span
+                                  className={`font-mono tabular-nums text-[11px] ${
+                                    active ? 'text-blue-100 font-semibold' : 'text-blue-300/80'
+                                  }`}
+                                >
+                                  {item.count}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
-              {group.items.map((item) => {
-                const active = activeNav === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => openNav(item.id)}
-                    title={
-                      sidebarCollapsed
-                        ? item.count !== undefined
-                          ? `${item.label} (${item.count})`
-                          : item.label
-                        : undefined
-                    }
-                    aria-label={item.label}
-                    className={`w-full flex items-center rounded-md transition-colors cursor-pointer relative ${
-                      sidebarCollapsed
-                        ? 'justify-center p-2.5'
-                        : 'justify-between px-3 py-2 text-xs font-semibold'
-                    } ${
-                      active
-                        ? 'bg-blue-600 text-white shadow-xs ring-1 ring-inset ring-blue-300/35'
-                        : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
-                    }`}
-                  >
-                    {sidebarCollapsed ? (
-                      <>
-                        <span className={active ? 'text-blue-100' : 'text-blue-200/90'}>
-                          {item.icon}
-                        </span>
-                        {item.count !== undefined && item.count > 0 && (
-                          <span
-                            className={`absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-[15px] text-center ${
-                              active
-                                ? 'bg-white text-blue-900'
-                                : 'bg-blue-800 text-blue-200 ring-1 ring-blue-700'
-                            }`}
-                          >
-                            {item.count > 99 ? '99+' : item.count}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span className="flex items-center gap-2.5 whitespace-nowrap">
-                          <span className={active ? 'text-blue-200' : 'text-blue-300/85'}>
-                            {item.icon}
-                          </span>
-                          <span>{item.label}</span>
-                        </span>
-                        {item.count !== undefined && (
-                          <span
-                            className={`font-mono tabular-nums text-[11px] ${
-                              active ? 'text-blue-100 font-semibold' : 'text-blue-300/80'
-                            }`}
-                          >
-                            {item.count}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Crew Summary & Account Footer */}
@@ -1113,36 +1214,71 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-3">
-              {navGroups.map((group) => (
-                <div key={group.label} className="space-y-1">
-                  <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
-                    {group.label}
-                  </div>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        openNav(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer ${
-                        activeNav === item.id
-                          ? 'bg-blue-600 text-white'
-                          : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
-                      }`}
+              {navGroups.map((group) => {
+                const groupOpen = isNavGroupOpen(group);
+                return (
+                  <div key={group.id} className="space-y-1">
+                    {group.label ? (
+                      group.collapsible ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleNavGroup(group)}
+                          aria-expanded={groupOpen}
+                          aria-controls={`mobile-${group.id}-nav`}
+                          className="w-full flex items-center justify-between px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70 hover:text-blue-100 cursor-pointer"
+                        >
+                          <span>{group.label}</span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform duration-200 ${groupOpen ? '' : '-rotate-90'}`}
+                          />
+                        </button>
+                      ) : (
+                        <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-300/70">
+                          {group.label}
+                        </div>
+                      )
+                    ) : null}
+                    <div
+                      id={group.collapsible ? `mobile-${group.id}-nav` : undefined}
+                      inert={group.collapsible && !groupOpen ? true : undefined}
+                      aria-hidden={group.collapsible && !groupOpen ? true : undefined}
+                      className={
+                        group.collapsible
+                          ? `grid transition-[grid-template-rows] duration-200 ease-out ${
+                              groupOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+                            }`
+                          : undefined
+                      }
                     >
-                      <span className="flex items-center gap-2.5">
-                        {item.icon}
-                        <span>{item.label}</span>
-                      </span>
-                      {item.count !== undefined && (
-                        <span className="font-mono text-xs text-blue-200/80">{item.count}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              ))}
+                      <div className={group.collapsible ? 'overflow-hidden space-y-1' : 'space-y-1'}>
+                        {group.items.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              openNav(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-2.5 text-sm font-semibold rounded-md cursor-pointer ${
+                              activeNav === item.id
+                                ? 'bg-blue-600 text-white'
+                                : 'text-blue-100/85 hover:bg-blue-800/75 hover:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              {item.icon}
+                              <span>{item.label}</span>
+                            </span>
+                            {item.count !== undefined && (
+                              <span className="font-mono text-xs text-blue-200/80">{item.count}</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </nav>
             <div className="p-4 border-t border-blue-800/80 space-y-2">
               {user.email && (
@@ -1205,7 +1341,10 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setPodiumPanelOpen(true)}
+              onClick={() => {
+                setMoreNavOpen(true);
+                setPodiumPanelOpen(true);
+              }}
               aria-label="Podium"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-blue-800 bg-white hover:bg-blue-50 border border-blue-200 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >

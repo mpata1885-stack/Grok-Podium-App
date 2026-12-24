@@ -323,7 +323,7 @@ export const DispatchChatView: React.FC<DispatchChatViewProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-blue-950 truncate">
-              Cape Cod HVAC Dispatch Assistant
+              Mary Jane
             </h2>
             <p className="text-[11px] text-blue-800/80 font-mono tabular-nums truncate">
               Live context: {dispatchContext.counts.totalActiveInstalls} active jobs ·{' '}
@@ -435,7 +435,7 @@ export const DispatchChatView: React.FC<DispatchChatViewProps> = ({
                     }`}
                   >
                     <span className="font-semibold">
-                      {isUser ? 'Dispatcher' : 'Dispatch Assistant'}
+                      {isUser ? 'Dispatcher' : 'Mary Jane'}
                     </span>
                     <span className="font-mono tabular-nums">
                       {formatTimeLabel(msg.timestamp)}
