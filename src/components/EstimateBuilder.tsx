@@ -45,6 +45,7 @@ import {
   sanitizePhoneDisplay,
   type PodiumSendChannel,
 } from '../utils/phone';
+import { publicEstimateUrl } from '../utils/estimateUrls';
 import { podiumContactUrl } from '../utils/podium';
 import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
 import { SortableEstimateLineItems } from './SortableEstimateLineItems';
@@ -55,10 +56,6 @@ interface EstimateBuilderProps {
   onSaved: (estimate: HvacEstimate) => void;
   onToast: (message: string) => void;
   onOpenIntegrations?: () => void;
-}
-
-function shareUrl(token: string): string {
-  return `${window.location.origin}/estimate/${token}`;
 }
 
 function podiumSyncLabel(estimate: HvacEstimate): string {
@@ -211,7 +208,10 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     return () => window.clearTimeout(handle);
   }, [pickerTier, pricebookQuery, pricebookOffset]);
 
-  const publicLink = useMemo(() => shareUrl(draft.shareToken), [draft.shareToken]);
+  const publicLink = useMemo(
+    () => publicEstimateUrl(window.location.origin, draft.shareToken),
+    [draft.shareToken]
+  );
 
   const patchTier = (key: EstimateTierKey, updates: Partial<EstimateTier>) => {
     setDraft((prev) => ({

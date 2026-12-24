@@ -28,6 +28,7 @@ import {
   createTechnician,
   DEFAULT_COMPANY_NAME,
   ensureWorkspaceAndRoster,
+  fetchEstimate,
   fetchSessionUser,
   fetchWorkspaceSnapshot,
   WORKSPACE_REFRESH_EVENT,
@@ -89,6 +90,13 @@ import { PublicEstimatePage } from './components/PublicEstimatePage';
 import { AppLogo } from './components/AppLogo';
 import type { HvacEstimate } from './types/estimates';
 import {
+  inAppEstimateListPath,
+  inAppEstimatePath,
+  isInAppEstimatesPath,
+  readInAppEstimateId,
+  readPublicEstimateToken,
+} from './utils/estimateUrls';
+import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
   JASON_PAST_SALES_IMPORT_ROWS,
@@ -147,6 +155,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
   const [activeNav, setActiveNav] = useState<NavSection>('estimates');
   const [activeEstimate, setActiveEstimate] = useState<HvacEstimate | null>(null);
+  const [openingEstimate, setOpeningEstimate] = useState(() =>
+    Boolean(typeof window !== 'undefined' && readInAppEstimateId(window.location.pathname))
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -238,6 +249,76 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', next);
   }, [showToast]);
+
+  const writeEstimateLocation = useCallback((estimateId: string, mode: 'push' | 'replace' = 'push') => {
+    const nextPath = estimateId ? inAppEstimatePath(estimateId) : inAppEstimateListPath();
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const next = `${nextPath}${window.location.search}${window.location.hash}`;
+    if (current === next) return;
+    if (mode === 'replace') {
+      window.history.replaceState({}, '', next);
+      return;
+    }
+    window.history.pushState({}, '', next);
+  }, []);
+
+  const openEstimate = useCallback(
+    (estimate: HvacEstimate) => {
+      setActiveNav('estimates');
+      setActiveEstimate(estimate);
+      setOpeningEstimate(false);
+      writeEstimateLocation(estimate.id);
+    },
+    [writeEstimateLocation]
+  );
+
+  const closeEstimate = useCallback(() => {
+    setActiveEstimate(null);
+    setOpeningEstimate(false);
+    if (isInAppEstimatesPath(window.location.pathname) || readInAppEstimateId(window.location.pathname)) {
+      writeEstimateLocation('');
+    }
+  }, [writeEstimateLocation]);
+
+  const syncEstimateFromLocation = useCallback(async () => {
+    const pathname = window.location.pathname;
+    if (!isInAppEstimatesPath(pathname)) {
+      setOpeningEstimate(false);
+      setActiveEstimate(null);
+      return;
+    }
+    const estimateId = readInAppEstimateId(pathname);
+    setActiveNav('estimates');
+    if (!estimateId) {
+      setActiveEstimate(null);
+      setOpeningEstimate(false);
+      return;
+    }
+    setOpeningEstimate(true);
+    try {
+      const estimate = await fetchEstimate(estimateId);
+      setActiveEstimate(estimate);
+    } catch {
+      setActiveEstimate(null);
+      showToast('That estimate could not be found.');
+      writeEstimateLocation('', 'replace');
+    } finally {
+      setOpeningEstimate(false);
+    }
+  }, [showToast, writeEstimateLocation]);
+
+  useEffect(() => {
+    if (!isInAppEstimatesPath(window.location.pathname)) return;
+    void syncEstimateFromLocation();
+  }, [syncEstimateFromLocation]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      void syncEstimateFromLocation();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [syncEstimateFromLocation]);
 
   // Bootstrap shared Monomoy Mechanical workspace from the independent server store
   useEffect(() => {
@@ -903,7 +984,22 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
   const openNav = (id: NavSection) => {
     setActiveNav(id);
-    if (id !== 'estimates') setActiveEstimate(null);
+    if (id !== 'estimates') {
+      setActiveEstimate(null);
+      setOpeningEstimate(false);
+      if (isInAppEstimatesPath(window.location.pathname)) {
+        window.history.pushState({}, '', `/${window.location.search}${window.location.hash}`);
+      }
+      return;
+    }
+    if (activeEstimate) {
+      writeEstimateLocation(activeEstimate.id);
+      return;
+    }
+    setOpeningEstimate(false);
+    if (window.location.pathname !== '/' && window.location.pathname !== inAppEstimateListPath()) {
+      writeEstimateLocation('');
+    }
   };
 
   const sectionHeading: Record<NavSection, string> = {
@@ -1257,17 +1353,23 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           )}
           {isEstimatesSection ? (
             <>
-              {activeNav === 'estimates' && !activeEstimate ? (
+              {activeNav === 'estimates' && openingEstimate ? (
+                <div className="h-40 flex items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
+                  Opening estimate...
+                </div>
+              ) : null}
+              {activeNav === 'estimates' && !openingEstimate && !activeEstimate ? (
                 <EstimatesListView
-                  onOpen={setActiveEstimate}
+                  onOpen={openEstimate}
                   onToast={showToast}
                   onOpenIntegrations={() => openNav('podium')}
                 />
               ) : null}
-              {activeNav === 'estimates' && activeEstimate ? (
+              {activeNav === 'estimates' && !openingEstimate && activeEstimate ? (
                 <EstimateBuilder
                   estimate={activeEstimate}
-                  onBack={() => setActiveEstimate(null)}
+                  onBack={closeEstimate}
                   onSaved={setActiveEstimate}
                   onToast={showToast}
                   onOpenIntegrations={() => openNav('podium')}
@@ -1588,13 +1690,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   );
 };
 
-function readPublicEstimateToken(): string {
-  const match = window.location.pathname.match(/^\/estimate\/([^/]+)\/?$/);
-  return match ? decodeURIComponent(match[1]) : '';
-}
-
 export default function App() {
-  const publicEstimateToken = readPublicEstimateToken();
+  const publicEstimateToken = readPublicEstimateToken(window.location.pathname);
   const [user, setUser] = useState<AppUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
