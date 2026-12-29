@@ -507,6 +507,7 @@ export const ImportSalesLeadModal: React.FC<ImportSalesLeadModalProps> = ({
         estimatePageUrl: safePageUrl,
         estimates: cleanEstimates,
         status: 'open',
+        source: 'Podium',
         leadTag: cleanEstimates.length === 0 ? 'no_estimate' : 'no_reply',
         salesRep: salesRep.trim(),
         hasMassSaveRebate,

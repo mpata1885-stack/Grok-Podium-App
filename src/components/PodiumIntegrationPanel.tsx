@@ -14,6 +14,7 @@ import {
   fetchPodiumStatus,
   registerPodiumWebhook,
   requestWorkspaceRefresh,
+  setPodiumLeadIntake,
   switchPodiumLocation,
   syncPodiumNow,
   syncPodiumProducts,
@@ -101,7 +102,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
   const [locationName, setLocationName] = useState('');
   const [blockedCurrentLocation, setBlockedCurrentLocation] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | 'location' | null>(null);
+  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | 'location' | 'intake' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -198,6 +199,43 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
               {error}
             </div>
           ) : null}
+
+          <label className="flex items-start gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={status?.bringPodiumLeadsIntoSalesCrm === true}
+              disabled={busy !== null || !status}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                setBusy('intake');
+                void setPodiumLeadIntake(enabled)
+                  .then(() => {
+                    onToast(
+                      enabled
+                        ? 'Podium leads will be brought into Sales CRM.'
+                        : 'Podium lead import is paused.'
+                    );
+                    requestWorkspaceRefresh();
+                    return loadStatus();
+                  })
+                  .catch((err) => {
+                    onToast(err instanceof Error ? err.message : 'Unable to update Podium lead intake.');
+                  })
+                  .finally(() => setBusy(null));
+              }}
+            />
+            <span>
+              <span className="block text-xs font-semibold text-slate-900">
+                Bring Podium leads into Sales CRM
+              </span>
+              <span className="block text-[11px] text-slate-600">
+                {status?.bringPodiumLeadsIntoSalesCrm
+                  ? 'On: Podium contacts, conversations, and webhooks can create or update Sales CRM leads.'
+                  : 'Off: Podium lead import is paused. Contact search for Estimate Builder stays read-only.'}
+              </span>
+            </span>
+          </label>
 
           {status?.connected &&
           (blockedCurrentLocation ||
