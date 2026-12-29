@@ -277,6 +277,14 @@ export interface SalesLead {
   angiLeadType?: string;
   angiUrl?: string;
   receivedAt?: string;
+  crmBoard?: 'third_party' | 'sales_crm';
+  scorpionDedupeKey?: string;
+  scorpionLeadType?: string;
+  scorpionUrl?: string;
+  scorpionCommId?: string;
+  scorpionFormId?: string;
+  scorpionCampaign?: string;
+  requestedAppointment?: string;
   podiumContactUid?: string;
   serviceTitanCustomerId?: string;
   serviceTitanJobId?: string;

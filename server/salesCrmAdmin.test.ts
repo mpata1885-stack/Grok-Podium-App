@@ -27,6 +27,7 @@ putDoc('salesLeads', 'lead-angi', {
   status: 'open',
   source: 'Angi',
   angiJobNumber: '9001',
+  crmBoard: 'third_party',
   estimates: [],
 });
 putDoc('salesLeads', 'lead-scorpion', {
@@ -35,6 +36,7 @@ putDoc('salesLeads', 'lead-scorpion', {
   status: 'open',
   source: 'Scorpion',
   scorpionDedupeKey: 'scorpion-1',
+  crmBoard: 'third_party',
   estimates: [],
 });
 putEstimate({

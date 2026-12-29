@@ -40,6 +40,7 @@ import {
   deleteDoc,
   getDoc,
   listDocs,
+  migrateAngiLeadsToThirdParty,
   patchDoc,
   putDoc,
   SHARED_WORKSPACE_ID,
@@ -241,6 +242,14 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     angiLeadType: d.angiLeadType ? String(d.angiLeadType) : undefined,
     angiUrl: d.angiUrl ? String(d.angiUrl) : undefined,
     receivedAt: d.receivedAt ? String(d.receivedAt) : undefined,
+    crmBoard: d.crmBoard === 'sales_crm' || d.crmBoard === 'third_party' ? d.crmBoard : undefined,
+    scorpionDedupeKey: d.scorpionDedupeKey ? String(d.scorpionDedupeKey) : undefined,
+    scorpionLeadType: d.scorpionLeadType ? String(d.scorpionLeadType) : undefined,
+    scorpionUrl: d.scorpionUrl ? String(d.scorpionUrl) : undefined,
+    scorpionCommId: d.scorpionCommId ? String(d.scorpionCommId) : undefined,
+    scorpionFormId: d.scorpionFormId ? String(d.scorpionFormId) : undefined,
+    scorpionCampaign: d.scorpionCampaign ? String(d.scorpionCampaign) : undefined,
+    requestedAppointment: d.requestedAppointment ? String(d.requestedAppointment) : undefined,
     podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
     serviceTitanCustomerId: d.serviceTitanCustomerId ? String(d.serviceTitanCustomerId) : undefined,
     serviceTitanJobId: d.serviceTitanJobId ? String(d.serviceTitanJobId) : undefined,
@@ -458,7 +467,10 @@ function snapshot(actor: AppActor) {
     workspace: mapWorkspace(SHARED_WORKSPACE_ID, ws, actor.uid),
     technicians,
     installJobs: listDocs('installJobs').map((row) => mapInstallJob(row.id, row.data, actor.uid)),
-    salesLeads: listDocs('salesLeads').map((row) => mapSalesLead(row.id, row.data, actor.uid)),
+    salesLeads: (() => {
+      migrateAngiLeadsToThirdParty();
+      return listDocs('salesLeads').map((row) => mapSalesLead(row.id, row.data, actor.uid));
+    })(),
     plumbingLeads: listDocs('plumbingLeads').map((row) => mapPlumbingLead(row.id, row.data, actor.uid)),
   };
 }
@@ -926,6 +938,9 @@ export function registerWorkspaceRoutes(app: Express): void {
     }
     if (updates.soldEstimateIds !== undefined) {
       payload.soldEstimateIds = sanitizeSoldEstimateIds(updates.soldEstimateIds as string[]);
+    }
+    if (updates.crmBoard === 'sales_crm' || updates.crmBoard === 'third_party') {
+      payload.crmBoard = updates.crmBoard;
     }
     const next = patchDoc('salesLeads', req.params.id, payload);
     if (!next) {

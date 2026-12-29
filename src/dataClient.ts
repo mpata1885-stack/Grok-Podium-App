@@ -760,6 +760,20 @@ export interface AngiLeadImportStatus {
   checking: boolean;
 }
 
+export interface ThirdPartySourceImportStatus {
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  importedCount: number;
+  lastError: string | null;
+}
+
+export interface ThirdPartyLeadImportStatus extends AngiLeadImportStatus {
+  sources: {
+    angi: ThirdPartySourceImportStatus;
+    scorpion: ThirdPartySourceImportStatus;
+  };
+}
+
 export async function fetchMicrosoft365Status(): Promise<Microsoft365Status> {
   return api<Microsoft365Status>('/api/microsoft/status');
 }
@@ -774,6 +788,18 @@ export async function fetchAngiLeadImportStatus(): Promise<AngiLeadImportStatus>
 
 export async function checkAngiLeadsNow(): Promise<AngiLeadImportStatus> {
   const result = await api<{ status: AngiLeadImportStatus }>('/api/angi-leads/check', {
+    method: 'POST',
+    body: '{}',
+  });
+  return result.status;
+}
+
+export async function fetchThirdPartyLeadImportStatus(): Promise<ThirdPartyLeadImportStatus> {
+  return api<ThirdPartyLeadImportStatus>('/api/third-party-leads/status');
+}
+
+export async function checkThirdPartyLeadsNow(): Promise<ThirdPartyLeadImportStatus> {
+  const result = await api<{ status: ThirdPartyLeadImportStatus }>('/api/third-party-leads/check', {
     method: 'POST',
     body: '{}',
   });

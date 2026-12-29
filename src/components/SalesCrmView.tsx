@@ -31,6 +31,7 @@ import {
 } from '../types/hvac';
 import { formatShortDate } from '../utils/scheduling';
 import { leadHasMassSaveDiscount } from '../utils/massSave';
+import { isSalesCrmLead } from '../utils/thirdPartyLeads';
 import { resolvePodiumUrl } from '../utils/podium';
 import {
   buildCustomerDirectory,
@@ -396,7 +397,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   // Active (unsold) metrics for the header strip
   const pipelineMetrics = useMemo(() => {
     const activeLeads = salesLeads.filter(
-      (l) => l.status === 'open' || l.status === 'follow_up'
+      (l) => isSalesCrmLead(l) && (l.status === 'open' || l.status === 'follow_up')
     );
     const totalEstimates = activeLeads.reduce((sum, l) => sum + l.estimates.length, 0);
     const pipelineValue = activeLeads.reduce((sum, l) => {
@@ -468,6 +469,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = salesLeads.filter((lead) => {
+      if (!isSalesCrmLead(lead)) return false;
       if (statusFilter === 'active') {
         if (lead.status !== 'open' && lead.status !== 'follow_up') return false;
       } else if (statusFilter !== 'all' && lead.status !== statusFilter) {
