@@ -45,6 +45,7 @@ import {
   putDoc,
   SHARED_WORKSPACE_ID,
 } from './store.ts';
+import { isPodiumLeadIntakePaused } from './podiumLeadIntake.ts';
 
 function readStoredUrl(d: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
@@ -182,6 +183,8 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
           serviceTitanUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
           podiumUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
           estimateNumber: item.estimateNumber ? String(item.estimateNumber) : undefined,
+          createdDate: item.createdDate ? String(item.createdDate) : undefined,
+          status: item.status ? String(item.status) : undefined,
         }))
     : [];
   const rawStatus = String(d.status || 'open');
@@ -248,6 +251,16 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     scorpionCampaign: d.scorpionCampaign ? String(d.scorpionCampaign) : undefined,
     requestedAppointment: d.requestedAppointment ? String(d.requestedAppointment) : undefined,
     podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
+    serviceTitanCustomerId: d.serviceTitanCustomerId ? String(d.serviceTitanCustomerId) : undefined,
+    serviceTitanJobId: d.serviceTitanJobId ? String(d.serviceTitanJobId) : undefined,
+    serviceTitanEstimateId: d.serviceTitanEstimateId ? String(d.serviceTitanEstimateId) : undefined,
+    serviceTitanEstimateNumber: d.serviceTitanEstimateNumber ? String(d.serviceTitanEstimateNumber) : undefined,
+    serviceTitanEstimateTotal:
+      typeof d.serviceTitanEstimateTotal === 'number' ? d.serviceTitanEstimateTotal : undefined,
+    serviceTitanEstimateCreatedDate: d.serviceTitanEstimateCreatedDate
+      ? String(d.serviceTitanEstimateCreatedDate)
+      : undefined,
+    serviceTitanEstimateStatus: d.serviceTitanEstimateStatus ? String(d.serviceTitanEstimateStatus) : undefined,
   };
 }
 
@@ -793,6 +806,14 @@ export function registerWorkspaceRoutes(app: Express): void {
   app.post('/api/sales-leads', (req, res) => {
     const actor = actorFrom(req);
     const input = asRecord(req.body);
+    const source = typeof input.source === 'string' ? input.source.trim() : '';
+    if (
+      isPodiumLeadIntakePaused() &&
+      (source.toLowerCase() === 'podium' || String(input.podiumContactUid || '').trim())
+    ) {
+      sendError(res, 409, 'Podium lead import is paused.');
+      return;
+    }
     const id = makeDocId('lead');
     const ts = nowIso();
     const sanitizedEstimates = sanitizeSalesEstimates(input.estimates);

@@ -779,7 +779,7 @@ export async function searchCustomers(
           note: 'Discovered via live Podium identifier lookup.',
           podiumRecencyMs: podiumRecordRecencyMs(live),
         });
-        const liveHit = hydrated || mappedLiveContactToHit(live, upserted.leadId);
+        const liveHit = hydrated || mappedLiveContactToHit(live, upserted.leadId || mapped.uid || mappedUid);
         if (liveHit) {
           const alreadyPresent = results.some(
             (hit) =>

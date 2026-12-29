@@ -23,6 +23,8 @@ const { loadCurrentPodiumContactUids, rememberCurrentPodiumContactUid } = await 
 );
 
 openStore();
+const { setPodiumLeadIntakePaused } = await import('./podiumLeadIntake.ts');
+setPodiumLeadIntakePaused(false);
 
 const DELETED_V4_UID = '1d79aa02-81f6-4739-b117-1dd20271e676';
 const DELETED_V7_UID = '01a29f03-9ee4-7aec-baa8-4d06540d2338';

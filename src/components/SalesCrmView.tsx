@@ -45,6 +45,7 @@ import { PhotoModalTarget } from './LeadPhotosModal';
 import { CopyNameButton } from './CopyNameButton';
 import { CustomerNameLookup } from './CustomerNameLookup';
 import { CustomerLookupPanel, CustomerLookupSavePayload } from './CustomerLookupPanel';
+import { fetchPodiumLeadIntake } from '../dataClient';
 
 interface SalesCrmViewProps {
   workspace: Workspace | null;
@@ -107,6 +108,33 @@ function formatLeadDate(dateStr: string): string {
 
 function isAngiLead(lead: SalesLead): boolean {
   return String(lead.source || '').toLowerCase() === 'angi' || Boolean(lead.angiJobNumber);
+}
+
+function isServiceTitanLead(lead: SalesLead): boolean {
+  return (
+    String(lead.source || '').toLowerCase() === 'servicetitan' ||
+    Boolean(lead.serviceTitanCustomerId || lead.serviceTitanJobId || lead.serviceTitanEstimateId)
+  );
+}
+
+function serviceTitanEstimateSummary(lead: SalesLead): string {
+  const estimate = lead.estimates[0];
+  const number = lead.serviceTitanEstimateNumber || estimate?.estimateNumber || '';
+  const total =
+    typeof lead.serviceTitanEstimateTotal === 'number'
+      ? lead.serviceTitanEstimateTotal
+      : estimate?.amount;
+  const created = lead.serviceTitanEstimateCreatedDate || estimate?.createdDate || '';
+  const status = lead.serviceTitanEstimateStatus || estimate?.status || '';
+  const parts = [
+    number ? `Est #${number}` : '',
+    typeof total === 'number' && total > 0
+      ? total.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+      : '',
+    status,
+    created,
+  ].filter(Boolean);
+  return parts.join(' · ');
 }
 
 function formatReceivedAt(value: string | undefined): string {
@@ -277,6 +305,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
 
+  const [podiumLeadIntakePaused, setPodiumLeadIntakePaused] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [creatingNewLead, setCreatingNewLead] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -301,6 +330,20 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
       setPendingFollowUpFocusId(null);
     }
   }, [pendingFollowUpFocusId, salesLeads]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPodiumLeadIntake()
+      .then((status) => {
+        if (!cancelled) setPodiumLeadIntakePaused(status.podiumLeadIntakePaused);
+      })
+      .catch(() => {
+        if (!cancelled) setPodiumLeadIntakePaused(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleMarkLeadSold = async (lead: SalesLead) => {
     if (markingSoldId === lead.id) return;
@@ -479,6 +522,14 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
 
   return (
     <div className="space-y-3">
+      {podiumLeadIntakePaused ? (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950"
+        >
+          Podium lead import is paused
+        </div>
+      ) : null}
       {/* Compact Top Toolbar: Search, Filter Tabs, and Primary CRM Actions */}
       <div className="bg-white border border-blue-200/80 rounded-lg px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
@@ -524,12 +575,22 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setImportModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            disabled={podiumLeadIntakePaused}
+            title={podiumLeadIntakePaused ? 'Podium lead import is paused' : undefined}
+            onClick={() => {
+              if (podiumLeadIntakePaused) return;
+              setImportModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:bg-slate-400 disabled:hover:bg-slate-400 disabled:cursor-not-allowed"
           >
             <Inbox className="w-3.5 h-3.5" />
             <span>Import Lead</span>
           </button>
+          {podiumLeadIntakePaused ? (
+            <span className="text-[11px] font-semibold text-amber-900 whitespace-nowrap">
+              Podium lead import is paused
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -594,12 +655,20 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
             <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => setImportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
+                disabled={podiumLeadIntakePaused}
+                title={podiumLeadIntakePaused ? 'Podium lead import is paused' : undefined}
+                onClick={() => {
+                  if (podiumLeadIntakePaused) return;
+                  setImportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer disabled:bg-slate-400 disabled:hover:bg-slate-400 disabled:cursor-not-allowed"
               >
                 <Inbox className="w-3.5 h-3.5" />
                 <span>Import Lead from Podium</span>
               </button>
+              {podiumLeadIntakePaused ? (
+                <p className="w-full text-[11px] font-semibold text-amber-900">Podium lead import is paused</p>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
@@ -703,6 +772,19 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                         <>
                           <span className="text-slate-300" aria-hidden="true">·</span>
                           <span className="text-[11px] text-slate-600">{lead.salesRep}</span>
+                        </>
+                      )}
+
+                      {isServiceTitanLead(lead) && (
+                        <>
+                          <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-900 border border-emerald-200">
+                            ServiceTitan
+                          </span>
+                          {serviceTitanEstimateSummary(lead) ? (
+                            <span className="text-[11px] font-mono tabular-nums text-slate-600">
+                              {serviceTitanEstimateSummary(lead)}
+                            </span>
+                          ) : null}
                         </>
                       )}
 
@@ -978,7 +1060,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
 
       {/* Import Sales Lead Modal */}
       <ImportSalesLeadModal
-        open={importModalOpen}
+        open={importModalOpen && !podiumLeadIntakePaused}
         workspace={workspace}
         getIdToken={getIdToken}
         onClose={() => setImportModalOpen(false)}
