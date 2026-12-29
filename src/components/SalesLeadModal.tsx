@@ -810,6 +810,47 @@ export const SalesLeadModal: React.FC<SalesLeadModalProps> = ({
               </div>
             )}
 
+            {lead && (lead.source === 'Angi' || lead.angiJobNumber) ? (
+              <div className="p-3 bg-orange-50 border border-orange-200 rounded-md space-y-1.5 text-xs text-orange-950">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-white text-orange-900 border border-orange-200">
+                    Angi
+                  </span>
+                  {lead.angiJobNumber ? <span className="font-mono">Job #{lead.angiJobNumber}</span> : null}
+                  {lead.angiLeadType ? <span>{lead.angiLeadType}</span> : null}
+                  {lead.angiUrl ? (
+                    <a
+                      href={lead.angiUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-orange-800 hover:underline"
+                    >
+                      Open in Angi
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : null}
+                </div>
+                {(lead.serviceDescription || lead.jobType) && (
+                  <div>
+                    <span className="font-semibold">Service: </span>
+                    {lead.serviceDescription || lead.jobType}
+                  </div>
+                )}
+                {lead.receivedAt ? (
+                  <div>
+                    <span className="font-semibold">Received: </span>
+                    {new Date(lead.receivedAt).toLocaleString('en-US', { timeZone: 'America/New_York' })}
+                  </div>
+                ) : null}
+                {(lead.comments || lead.notes) && (
+                  <div>
+                    <span className="font-semibold">Comments: </span>
+                    {lead.comments || lead.notes}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
             {soldBanner && (
               <div
                 role="status"

@@ -21,6 +21,7 @@ import {
   type PodiumStatus,
 } from '../dataClient';
 import { Microsoft365Card } from './Microsoft365Card';
+import { AngiLeadsCard } from './AngiLeadsCard';
 
 interface PodiumIntegrationPanelProps {
   open: boolean;
@@ -529,6 +530,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
       <div className="space-y-4">
         {panel}
         <Microsoft365Card onToast={onToast} />
+        <AngiLeadsCard onToast={onToast} />
       </div>
     );
   }

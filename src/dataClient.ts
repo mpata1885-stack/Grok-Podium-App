@@ -722,7 +722,22 @@ export interface Microsoft365Status {
   tenantId: string;
   missingEnvVars: string[];
   scopes: string[];
+  grantedScopes?: string[];
+  mailReadGranted?: boolean;
+  needsReconnectForMailRead?: boolean;
   connectedAt: string | null;
+}
+
+export interface AngiLeadImportStatus {
+  connected: boolean;
+  configured: boolean;
+  mailReadGranted: boolean;
+  needsReconnect: boolean;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  importedCount: number;
+  lastError: string | null;
+  checking: boolean;
 }
 
 export async function fetchMicrosoft365Status(): Promise<Microsoft365Status> {
@@ -731,6 +746,18 @@ export async function fetchMicrosoft365Status(): Promise<Microsoft365Status> {
 
 export async function disconnectMicrosoft365(): Promise<void> {
   await api('/api/microsoft/disconnect', { method: 'POST', body: '{}' });
+}
+
+export async function fetchAngiLeadImportStatus(): Promise<AngiLeadImportStatus> {
+  return api<AngiLeadImportStatus>('/api/angi-leads/status');
+}
+
+export async function checkAngiLeadsNow(): Promise<AngiLeadImportStatus> {
+  const result = await api<{ status: AngiLeadImportStatus }>('/api/angi-leads/check', {
+    method: 'POST',
+    body: '{}',
+  });
+  return result.status;
 }
 
 export interface CompanyEmailRecipient {
