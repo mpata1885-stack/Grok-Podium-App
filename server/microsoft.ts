@@ -9,7 +9,9 @@ import {
   type MicrosoftTokenRow,
 } from './store.ts';
 
-export const MICROSOFT_OAUTH_SCOPES = ['offline_access', 'User.Read', 'Mail.Send'] as const;
+export const MICROSOFT_OAUTH_SCOPES = ['offline_access', 'User.Read', 'Mail.Send', 'Mail.Read'] as const;
+export const MICROSOFT_SEND_SCOPES = ['offline_access', 'User.Read', 'Mail.Send'] as const;
+export const MICROSOFT_MAIL_READ_SCOPE = 'Mail.Read';
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -187,6 +189,35 @@ export function isMicrosoftConnected(): boolean {
   return Boolean(tokens?.accessToken || tokens?.refreshToken);
 }
 
+export function parseMicrosoftScopeList(raw: string | null | undefined): string[] {
+  return String(raw || '')
+    .split(/[\s,]+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean)
+    .map((scope) => scope.replace(/^https:\/\/graph\.microsoft\.com\//i, ''));
+}
+
+export function microsoftScopesIncludeMailRead(raw: string | null | undefined): boolean {
+  return parseMicrosoftScopeList(raw).some((scope) => scope.toLowerCase() === 'mail.read');
+}
+
+export function microsoftTokenHasMailRead(tokens: MicrosoftTokenRow | null = getMicrosoftTokens()): boolean {
+  if (!tokens) return false;
+  if (microsoftScopesIncludeMailRead(tokens.scopes)) return true;
+  return false;
+}
+
+export function microsoftRefreshScopes(tokens: MicrosoftTokenRow | null = getMicrosoftTokens()): string {
+  const granted = parseMicrosoftScopeList(tokens?.scopes);
+  if (granted.length) {
+    const withOffline = granted.some((scope) => scope.toLowerCase() === 'offline_access')
+      ? granted
+      : ['offline_access', ...granted];
+    return withOffline.join(' ');
+  }
+  return MICROSOFT_SEND_SCOPES.join(' ');
+}
+
 export async function getValidMicrosoftAccessToken(): Promise<string> {
   const tokens = getMicrosoftTokens();
   if (!tokens?.accessToken && !tokens?.refreshToken) {
@@ -207,7 +238,7 @@ export async function getValidMicrosoftAccessToken(): Promise<string> {
     client_secret: getMicrosoftClientSecret(),
     grant_type: 'refresh_token',
     refresh_token: tokens.refreshToken,
-    scope: MICROSOFT_OAUTH_SCOPES.join(' '),
+    scope: microsoftRefreshScopes(tokens),
   });
   const accessToken = firstString(refreshed.access_token);
   if (!accessToken) {
@@ -221,6 +252,15 @@ export async function getValidMicrosoftAccessToken(): Promise<string> {
     updatedAt: Date.now(),
   });
   return accessToken;
+}
+
+export async function microsoftGraphGet(url: string): Promise<{
+  ok: boolean;
+  status: number;
+  json: JsonRecord;
+  text: string;
+}> {
+  return graphFetch(url, { method: 'GET' });
 }
 
 async function graphFetch(
@@ -380,6 +420,9 @@ export function buildMicrosoftStatus(req: Request) {
     tenantId: getMicrosoftTenantId(),
     missingEnvVars,
     scopes: [...MICROSOFT_OAUTH_SCOPES],
+    grantedScopes: parseMicrosoftScopeList(tokens?.scopes),
+    mailReadGranted: connected ? microsoftTokenHasMailRead(tokens) : false,
+    needsReconnectForMailRead: connected && !microsoftTokenHasMailRead(tokens),
     connectedAt: isoOrNull(tokens?.connectedAt || 0),
   };
 }
@@ -420,7 +463,7 @@ export function registerMicrosoftRoutes(app: Express): void {
     authorize.searchParams.set('response_mode', 'query');
     authorize.searchParams.set('scope', MICROSOFT_OAUTH_SCOPES.join(' '));
     authorize.searchParams.set('state', state);
-    authorize.searchParams.set('prompt', 'select_account');
+    authorize.searchParams.set('prompt', isMicrosoftConnected() ? 'consent' : 'select_account');
     res.redirect(authorize.toString());
   });
 

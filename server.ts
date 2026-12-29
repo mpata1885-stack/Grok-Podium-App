@@ -13,6 +13,7 @@ import {
   type PodiumRequest,
 } from './server/podium.ts';
 import { isPublicMicrosoftPath, registerMicrosoftRoutes } from './server/microsoft.ts';
+import { registerAngiLeadRoutes, startAngiLeadPoller } from './server/angiLeadImport.ts';
 import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 
@@ -1262,6 +1263,7 @@ async function startServer() {
   registerWorkspaceRoutes(app);
   registerPodiumRoutes(app);
   registerMicrosoftRoutes(app);
+  registerAngiLeadRoutes(app);
   registerEstimateRoutes(app);
 
   // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
@@ -1514,6 +1516,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Monomoy Mechanical server listening on http://0.0.0.0:${PORT}`);
+    startAngiLeadPoller();
   });
 }
 

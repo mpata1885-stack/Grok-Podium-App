@@ -226,6 +226,18 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
       ? d.soldEstimateIds.filter((v): v is string => typeof v === 'string')
       : [],
     source: d.source ? String(d.source) : undefined,
+    jobType: d.jobType ? String(d.jobType) : d.serviceDescription ? String(d.serviceDescription) : undefined,
+    serviceDescription: d.serviceDescription ? String(d.serviceDescription) : d.jobType ? String(d.jobType) : undefined,
+    comments: d.comments ? String(d.comments) : undefined,
+    street: d.street ? String(d.street) : undefined,
+    city: d.city ? String(d.city) : undefined,
+    state: d.state ? String(d.state) : undefined,
+    zip: d.zip ? String(d.zip) : undefined,
+    angiJobNumber: d.angiJobNumber ? String(d.angiJobNumber) : undefined,
+    angiLeadId: d.angiLeadId ? String(d.angiLeadId) : undefined,
+    angiLeadType: d.angiLeadType ? String(d.angiLeadType) : undefined,
+    angiUrl: d.angiUrl ? String(d.angiUrl) : undefined,
+    receivedAt: d.receivedAt ? String(d.receivedAt) : undefined,
     podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
   };
 }

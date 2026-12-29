@@ -20,6 +20,8 @@ import {
   MapConsentMode,
 } from '../hooks/useMapsServices';
 import { CrewManagerView } from './CrewManagerView';
+import { AngiLeadsCard } from './AngiLeadsCard';
+import { Microsoft365Card } from './Microsoft365Card';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -98,6 +100,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <Microsoft365Card onToast={() => undefined} />
+      <AngiLeadsCard />
+
       {/* Appearance & Dark Mode */}
       <section className="bg-white border border-blue-200 rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -9,6 +9,8 @@ import {
   Inbox,
   Leaf,
   Loader2,
+  Mail,
+  Phone,
   Plus,
   RotateCcw,
   Search,
@@ -100,6 +102,38 @@ function formatLeadDate(dateStr: string): string {
   const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return dateStr;
   return `${formatShortDate(dateStr)}, ${match[1]}`;
+}
+
+function isAngiLead(lead: SalesLead): boolean {
+  return String(lead.source || '').toLowerCase() === 'angi' || Boolean(lead.angiJobNumber);
+}
+
+function formatReceivedAt(value: string | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function formatPhoneDisplay(phone: string): string {
+  const digits = phone.replace(/\D+/g, '');
+  const national = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (national.length === 10) {
+    return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
+  }
+  return phone;
+}
+
+function angiTelHref(phone: string): string {
+  const digits = phone.replace(/[^\d+]/g, '');
+  return digits ? `tel:${digits}` : '';
 }
 
 function getLeadEstimateSummary(estimates: SalesLeadEstimate[]): {
@@ -404,6 +438,10 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
       const inNotes = lead.notes.toLowerCase().includes(q);
       const inAddress = lead.address.toLowerCase().includes(q);
       const inPhone = lead.customerPhone.toLowerCase().includes(q);
+      const inEmail = (lead.customerEmail || '').toLowerCase().includes(q);
+      const inSource = (lead.source || '').toLowerCase().includes(q);
+      const inJob = (lead.angiJobNumber || '').toLowerCase().includes(q);
+      const inService = (lead.serviceDescription || lead.jobType || '').toLowerCase().includes(q);
       const inRep = (lead.salesRep || '').toLowerCase().includes(q);
       const inTag = tagLabel.toLowerCase().includes(q);
       const inHot = lead.isHot && 'hot'.includes(q);
@@ -415,6 +453,10 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
         inNotes ||
         inAddress ||
         inPhone ||
+        inEmail ||
+        inSource ||
+        inJob ||
+        inService ||
         inRep ||
         inTag ||
         inHot ||
@@ -661,22 +703,53 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                           <span className="text-[11px] text-slate-600">{lead.salesRep}</span>
                         </>
                       )}
+
+                      {isAngiLead(lead) && (
+                        <>
+                          <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-orange-50 text-orange-900 border border-orange-200">
+                            Angi
+                          </span>
+                          {lead.angiJobNumber ? (
+                            <span className="text-[11px] font-mono tabular-nums text-slate-600">
+                              Job #{lead.angiJobNumber}
+                            </span>
+                          ) : null}
+                          {lead.angiLeadType ? (
+                            <span className="text-[11px] text-slate-600">{lead.angiLeadType}</span>
+                          ) : null}
+                        </>
+                      )}
                     </div>
 
                     {/* Right Compact Action Controls */}
                     <div className="flex flex-wrap items-center gap-1 shrink-0">
-                      <a
-                        href={safePageUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                        title={`Open ${lead.customerName} in Podium`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap transition-colors"
-                      >
-                        <span>Open Podium</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      {isAngiLead(lead) && lead.angiUrl ? (
+                        <a
+                          href={lead.angiUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title={`Open ${lead.customerName} in Angi`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded whitespace-nowrap transition-colors"
+                        >
+                          <span>Open in Angi</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <a
+                          href={safePageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title={`Open ${lead.customerName} in Podium`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap transition-colors"
+                        >
+                          <span>Open Podium</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -749,6 +822,61 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
                       </select>
                     </div>
                   </div>
+
+                  {isAngiLead(lead) && (
+                    <div
+                      className="grid gap-1.5 text-[11px] text-slate-700 sm:grid-cols-2"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      {(lead.serviceDescription || lead.jobType) && (
+                        <div>
+                          <span className="font-semibold text-slate-500">Service: </span>
+                          {lead.serviceDescription || lead.jobType}
+                        </div>
+                      )}
+                      {lead.receivedAt && (
+                        <div>
+                          <span className="font-semibold text-slate-500">Received: </span>
+                          {formatReceivedAt(lead.receivedAt)}
+                        </div>
+                      )}
+                      {lead.customerPhone && (
+                        <div className="inline-flex items-center gap-1">
+                          <Phone className="w-3 h-3 text-blue-700" />
+                          <a
+                            href={angiTelHref(lead.customerPhone)}
+                            className="font-mono tabular-nums text-blue-700 hover:underline"
+                          >
+                            {formatPhoneDisplay(lead.customerPhone)}
+                          </a>
+                        </div>
+                      )}
+                      {lead.customerEmail && (
+                        <div className="inline-flex items-center gap-1 min-w-0">
+                          <Mail className="w-3 h-3 text-blue-700 shrink-0" />
+                          <a
+                            href={`mailto:${lead.customerEmail}`}
+                            className="truncate text-blue-700 hover:underline"
+                          >
+                            {lead.customerEmail}
+                          </a>
+                        </div>
+                      )}
+                      {lead.address && (
+                        <div className="sm:col-span-2">
+                          <span className="font-semibold text-slate-500">Address: </span>
+                          {lead.address}
+                        </div>
+                      )}
+                      {(lead.comments || lead.notes) && (
+                        <div className="sm:col-span-2">
+                          <span className="font-semibold text-slate-500">Comments: </span>
+                          {lead.comments || lead.notes}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Compact Row 2: Outreach Checkboxes + Follow-Up Date (when Follow-Up) + Wide Inline Notes */}
                   <div className="flex flex-col lg:flex-row lg:items-start gap-2.5 pt-1.5 border-t border-slate-200/70">

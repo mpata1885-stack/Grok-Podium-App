@@ -263,6 +263,18 @@ export interface SalesLead {
   estimates: SalesLeadEstimate[];
   status: SalesLeadStatus;
   source?: string;
+  jobType?: string;
+  serviceDescription?: string;
+  comments?: string;
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  angiJobNumber?: string;
+  angiLeadId?: string;
+  angiLeadType?: string;
+  angiUrl?: string;
+  receivedAt?: string;
   podiumContactUid?: string;
   salesRep?: string;
   called?: boolean;

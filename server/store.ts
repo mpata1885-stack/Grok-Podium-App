@@ -120,6 +120,15 @@ export function openStore(): DatabaseSync {
       state TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS angi_processed_messages (
+      graph_message_id TEXT PRIMARY KEY,
+      job_number TEXT,
+      lead_id TEXT,
+      outcome TEXT NOT NULL,
+      processed_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_job
+      ON angi_processed_messages (job_number);
   `);
   try {
     db.exec(`
@@ -793,4 +802,50 @@ export function consumeMicrosoftOauthState(state: string): boolean {
   openStore().prepare('DELETE FROM microsoft_oauth_states WHERE state = ?').run(state);
   if (!row) return false;
   return Date.now() - Number(row.created_at || 0) <= 15 * 60 * 1000;
+}
+
+export interface AngiProcessedMessageRow {
+  graphMessageId: string;
+  jobNumber: string;
+  leadId: string;
+  outcome: string;
+  processedAt: number;
+}
+
+export function getAngiProcessedMessage(graphMessageId: string): AngiProcessedMessageRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, job_number, lead_id, outcome, processed_at
+       FROM angi_processed_messages WHERE graph_message_id = ?`
+    )
+    .get(graphMessageId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    graphMessageId: asString(row.graph_message_id),
+    jobNumber: asString(row.job_number),
+    leadId: asString(row.lead_id),
+    outcome: asString(row.outcome),
+    processedAt: asNumber(row.processed_at),
+  };
+}
+
+export function saveAngiProcessedMessage(row: AngiProcessedMessageRow): void {
+  openStore()
+    .prepare(
+      `INSERT INTO angi_processed_messages (graph_message_id, job_number, lead_id, outcome, processed_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(graph_message_id) DO UPDATE SET
+         job_number = excluded.job_number,
+         lead_id = excluded.lead_id,
+         outcome = excluded.outcome,
+         processed_at = excluded.processed_at`
+    )
+    .run(row.graphMessageId, row.jobNumber, row.leadId, row.outcome, row.processedAt);
+}
+
+export function countImportedAngiLeads(): number {
+  const row = openStore()
+    .prepare(`SELECT COUNT(*) AS count FROM angi_processed_messages WHERE outcome = 'imported'`)
+    .get() as { count: number };
+  return Number(row?.count || 0);
 }
