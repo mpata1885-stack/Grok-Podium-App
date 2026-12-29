@@ -907,17 +907,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       collapsible: true,
       items: [
         {
-          id: 'estimates',
-          label: 'Estimates',
-          icon: <ClipboardList className="w-4 h-4" />,
-        },
-        {
-          id: 'jasons_sales',
-          label: "Jason's Sales",
-          icon: <BadgeDollarSign className="w-4 h-4" />,
-          count: installJobs.filter(isJasonsCompletedSale).length,
-        },
-        {
           id: 'sales',
           label: 'Sales CRM',
           icon: <TrendingUp className="w-4 h-4" />,
@@ -928,6 +917,12 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           label: '3rd Party',
           icon: <Inbox className="w-4 h-4" />,
           count: countOpenThirdPartyLeads(salesLeads),
+        },
+        {
+          id: 'jasons_sales',
+          label: "Jason's Sales",
+          icon: <BadgeDollarSign className="w-4 h-4" />,
+          count: installJobs.filter(isJasonsCompletedSale).length,
         },
       ],
     },
@@ -981,6 +976,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       label: 'More',
       collapsible: true,
       items: [
+        {
+          id: 'estimates',
+          label: 'Estimates',
+          icon: <ClipboardList className="w-4 h-4" />,
+        },
         {
           id: 'pricebook',
           label: 'Pricebook',
