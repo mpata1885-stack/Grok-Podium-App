@@ -453,6 +453,26 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 ) : null}
               </div>
 
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Estimate contact fields
+                </div>
+                <ul className="space-y-1">
+                  {(status.estimateContactFields && status.estimateContactFields.length > 0
+                    ? status.estimateContactFields
+                    : ['Estimate Link']
+                  ).map((label) => (
+                    <li key={label} className="text-sm font-semibold text-slate-900">
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-slate-600">
+                  DispatchFlow writes these Podium contact custom fields on estimate events. Internal conversation
+                  notes on send, accept, and unsell stay in place.
+                </p>
+              </div>
+
               <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
                 <CopyField label="Redirect URI" value={status.redirectUri} />
                 <CopyField label="Webhook URL" value={status.webhookUrl} />

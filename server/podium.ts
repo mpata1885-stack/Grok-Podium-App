@@ -2569,6 +2569,58 @@ const PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES: Record<PodiumWritableEstimateAtt
   approvedEstimatePrice: 'FLOAT',
 };
 
+const DEFAULT_ENABLED_PODIUM_ESTIMATE_FIELDS: readonly PodiumEstimateAttributeKey[] = ['estimateLink'];
+const ALL_PODIUM_ESTIMATE_FIELD_KEYS = Object.keys(
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS
+) as PodiumEstimateAttributeKey[];
+
+export const PODIUM_DISABLED_ESTIMATE_FIELD_LABELS = [
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber,
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus,
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice,
+] as const;
+
+export const PODIUM_REMOVE_DISABLED_FIELDS_CONFIRM = 'DELETE_PODIUM_ESTIMATE_FIELDS';
+
+function parseEnabledPodiumEstimateFieldToken(token: string): PodiumEstimateAttributeKey | null {
+  const normalized = token.trim().toLowerCase();
+  if (!normalized) return null;
+  for (const key of ALL_PODIUM_ESTIMATE_FIELD_KEYS) {
+    if (key.toLowerCase() === normalized) return key;
+    if (PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key].toLowerCase() === normalized) return key;
+  }
+  return null;
+}
+
+export function enabledPodiumEstimateAttributeKeys(): PodiumEstimateAttributeKey[] {
+  const raw = envTrim('PODIUM_ESTIMATE_FIELDS_ENABLED');
+  const enabled = new Set<PodiumEstimateAttributeKey>(['estimateLink']);
+  if (!raw) {
+    for (const key of DEFAULT_ENABLED_PODIUM_ESTIMATE_FIELDS) enabled.add(key);
+    return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+  }
+  const lowered = raw.toLowerCase();
+  if (lowered === 'true' || lowered === '1' || lowered === 'all' || lowered === '*') {
+    return [...ALL_PODIUM_ESTIMATE_FIELD_KEYS];
+  }
+  if (lowered === 'false' || lowered === '0' || lowered === 'none') {
+    return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+  }
+  for (const token of raw.split(',')) {
+    const key = parseEnabledPodiumEstimateFieldToken(token);
+    if (key) enabled.add(key);
+  }
+  return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+}
+
+export function enabledPodiumEstimateFieldLabels(): string[] {
+  return enabledPodiumEstimateAttributeKeys().map((key) => PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key]);
+}
+
+export function isPodiumEstimateAttributeEnabled(key: PodiumEstimateAttributeKey): boolean {
+  return enabledPodiumEstimateAttributeKeys().includes(key);
+}
+
 export interface PodiumEstimateContactAttributes {
   latestEstimateNumber: string;
   estimateStatus: string;
@@ -2621,13 +2673,20 @@ function labelsMatch(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
+function cachedEstimateAttributesAreComplete(attributes: PodiumEstimateContactAttributes): boolean {
+  if (!attributes.estimateLink) return false;
+  for (const key of enabledPodiumEstimateAttributeKeys()) {
+    if (key === 'approvedEstimatePrice') continue;
+    if (!attributes[key]) return false;
+  }
+  return true;
+}
+
 function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContactAttributes | null {
   if (
     cachedEstimateContactAttributes &&
     cachedEstimateContactAttributes.locationUid === locationUid &&
-    cachedEstimateContactAttributes.attributes.latestEstimateNumber &&
-    cachedEstimateContactAttributes.attributes.estimateStatus &&
-    cachedEstimateContactAttributes.attributes.estimateLink
+    cachedEstimateAttributesAreComplete(cachedEstimateContactAttributes.attributes)
   ) {
     return cachedEstimateContactAttributes.attributes;
   }
@@ -2642,7 +2701,7 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
       estimateLink: firstString(parsed.estimateLink),
       approvedEstimatePrice: firstString(parsed.approvedEstimatePrice),
     };
-    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.estimateLink) {
+    if (!cachedEstimateAttributesAreComplete(attributes)) {
       return null;
     }
     cachedEstimateContactAttributes = { locationUid, attributes };
@@ -2721,19 +2780,25 @@ function overlayEstimateAttributesFromContact(
 ): PodiumEstimateContactAttributes {
   if (contactAttributes.length === 0) return attributes;
   const next = { ...attributes };
-  const latestEstimateNumber = findAttributeByLabel(
-    contactAttributes,
-    PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber
-  );
-  const estimateStatus = findAttributeByLabel(contactAttributes, PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus);
-  const approvedEstimatePrice = findAttributeByLabel(
-    contactAttributes,
-    PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice
-  );
+  if (isPodiumEstimateAttributeEnabled('latestEstimateNumber')) {
+    const latestEstimateNumber = findAttributeByLabel(
+      contactAttributes,
+      PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber
+    );
+    if (latestEstimateNumber) next.latestEstimateNumber = latestEstimateNumber.uid;
+  }
+  if (isPodiumEstimateAttributeEnabled('estimateStatus')) {
+    const estimateStatus = findAttributeByLabel(contactAttributes, PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus);
+    if (estimateStatus) next.estimateStatus = estimateStatus.uid;
+  }
+  if (isPodiumEstimateAttributeEnabled('approvedEstimatePrice')) {
+    const approvedEstimatePrice = findAttributeByLabel(
+      contactAttributes,
+      PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice
+    );
+    if (approvedEstimatePrice) next.approvedEstimatePrice = approvedEstimatePrice.uid;
+  }
   const estimateLink = findEstimateLinkAttribute(contactAttributes);
-  if (latestEstimateNumber) next.latestEstimateNumber = latestEstimateNumber.uid;
-  if (estimateStatus) next.estimateStatus = estimateStatus.uid;
-  if (approvedEstimatePrice) next.approvedEstimatePrice = approvedEstimatePrice.uid;
   if (estimateLink) next.estimateLink = estimateLink.uid;
   return next;
 }
@@ -2840,9 +2905,12 @@ export async function ensurePodiumEstimateContactAttributes(
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
   const contactAttributes = options.contactAttributes || [];
+  const priceEnabled = isPodiumEstimateAttributeEnabled('approvedEstimatePrice');
   if (!options.forceRefresh) {
     const cached = readCachedEstimateAttributes(locationUid);
-    if (cached?.approvedEstimatePrice) return overlayEstimateAttributesFromContact(cached, contactAttributes);
+    if (cached && (!priceEnabled || cached.approvedEstimatePrice)) {
+      return overlayEstimateAttributesFromContact(cached, contactAttributes);
+    }
     if (cached) {
       try {
         const listed = mergeContactAttributes(
@@ -2881,19 +2949,22 @@ export async function ensurePodiumEstimateContactAttributes(
     approvedEstimatePrice: '',
   };
   for (const key of ['latestEstimateNumber', 'estimateStatus'] as PodiumWritableEstimateAttributeKey[]) {
+    if (!isPodiumEstimateAttributeEnabled(key)) continue;
     const resolved = await resolveOrCreateWritableEstimateAttribute(listed, key);
     listed = resolved.listed;
     attributes[key] = resolved.uid;
   }
-  try {
-    const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
-    listed = resolvedPrice.listed;
-    attributes.approvedEstimatePrice = resolvedPrice.uid;
-  } catch (err) {
-    console.warn(
-      'Podium Approved Estimate Price field lookup skipped:',
-      err instanceof Error ? err.message : err
-    );
+  if (priceEnabled) {
+    try {
+      const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
+      listed = resolvedPrice.listed;
+      attributes.approvedEstimatePrice = resolvedPrice.uid;
+    } catch (err) {
+      console.warn(
+        'Podium Approved Estimate Price field lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
   }
 
   const estimateLink = await resolveEstimateLinkAttribute(listed, identifiers);
@@ -3070,8 +3141,16 @@ export async function updatePodiumContactEstimateAttributes(input: {
   }
 
   const writeAll = async (attributes: PodiumEstimateContactAttributes) => {
-    await setPodiumContactAttributeValue(targets.identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
-    await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateStatus, input.estimateStatus);
+    if (isPodiumEstimateAttributeEnabled('latestEstimateNumber') && attributes.latestEstimateNumber) {
+      await setPodiumContactAttributeValue(
+        targets.identifiers,
+        attributes.latestEstimateNumber,
+        input.latestEstimateNumber
+      );
+    }
+    if (isPodiumEstimateAttributeEnabled('estimateStatus') && attributes.estimateStatus) {
+      await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateStatus, input.estimateStatus);
+    }
     if (!attributes.estimateLink) {
       throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
     }
@@ -3081,11 +3160,13 @@ export async function updatePodiumContactEstimateAttributes(input: {
       const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
       throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
     }
-    await syncApprovedEstimatePriceBestEffort(
-      targets.identifiers,
-      attributes.approvedEstimatePrice,
-      input.approvedEstimatePrice
-    );
+    if (isPodiumEstimateAttributeEnabled('approvedEstimatePrice')) {
+      await syncApprovedEstimatePriceBestEffort(
+        targets.identifiers,
+        attributes.approvedEstimatePrice,
+        input.approvedEstimatePrice
+      );
+    }
   };
 
   try {
@@ -3110,6 +3191,57 @@ export async function updatePodiumContactEstimateAttributes(input: {
       })
     );
   }
+}
+
+function isExactDisabledEstimateFieldLabel(label: string): boolean {
+  return (PODIUM_DISABLED_ESTIMATE_FIELD_LABELS as readonly string[]).includes(label);
+}
+
+export async function listPodiumContactAttributeDefinitions(): Promise<PodiumContactAttributeDefinition[]> {
+  return mergeContactAttributes(
+    await listPodiumContactAttributes(),
+    await listOrganizationPodiumContactAttributes()
+  );
+}
+
+export interface PodiumDisabledEstimateFieldRemoval {
+  dryRun: boolean;
+  locationUid: string;
+  matched: Array<{ uid: string; label: string; dataType: string }>;
+  deleted: Array<{ uid: string; label: string }>;
+}
+
+export async function removeDisabledPodiumEstimateFieldDefinitions(
+  options: { dryRun?: boolean } = {}
+): Promise<PodiumDisabledEstimateFieldRemoval> {
+  podiumWriteGuard();
+  const locationUid = await resolvePodiumLocationUid();
+  assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
+  if (locationUid !== PREFERRED_PODIUM_LOCATION_UID) {
+    throw new Error(
+      'Disabled estimate field deletion is only allowed for the Monomoy Mechanical Podium location.'
+    );
+  }
+  const listed = await listPodiumContactAttributeDefinitions();
+  const matched = listed
+    .filter((item) => isExactDisabledEstimateFieldLabel(item.label))
+    .map((item) => ({ uid: item.uid, label: item.label, dataType: item.dataType }));
+  if (options.dryRun) {
+    return { dryRun: true, locationUid, matched, deleted: [] };
+  }
+  const deleted: Array<{ uid: string; label: string }> = [];
+  for (const item of matched) {
+    const path = `/contact_attributes/${encodeURIComponent(item.uid)}`;
+    const result = await podiumApi(path, { method: 'DELETE' });
+    if (!result.ok && result.status !== 404) {
+      throw new Error(podiumApiErrorMessage(result, path));
+    }
+    deleted.push({ uid: item.uid, label: item.label });
+  }
+  if (deleted.length > 0) {
+    clearPodiumEstimateAttributeCache();
+  }
+  return { dryRun: false, locationUid, matched, deleted };
 }
 
 export interface PodiumContactSnapshot {
@@ -3313,6 +3445,7 @@ export function buildPodiumStatus(req: Request) {
     pricebookCount: countPricebookItems(false),
     pricebookLastSyncAt: getMeta('pricebook_last_sync_at') || null,
     pricebookLastSyncError: getMeta('pricebook_last_sync_error') || null,
+    estimateContactFields: enabledPodiumEstimateFieldLabels(),
     ...getPodiumSyncProgress(),
     ...podiumLeadIntakeStatus(),
     recentEvents,
@@ -3368,6 +3501,23 @@ export function registerPodiumRoutes(app: Express): void {
     }
     setPodiumLeadIntakePaused(paused);
     res.json({ ok: true, ...podiumLeadIntakeStatus() });
+  });
+
+  app.post('/api/podium/custom-fields/remove-disabled', async (req, res) => {
+    const body = asRecord(req.body);
+    if (firstString(body.confirm) !== PODIUM_REMOVE_DISABLED_FIELDS_CONFIRM) {
+      sendError(res, 400, 'Provide confirm: "DELETE_PODIUM_ESTIMATE_FIELDS".');
+      return;
+    }
+    const dryRun = body.dryRun === true;
+    try {
+      const result = await removeDisabledPodiumEstimateFieldDefinitions({ dryRun });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to remove disabled Podium estimate fields.';
+      const status = message === BLOCKED_PODIUM_RECONNECT_ERROR ? 409 : 502;
+      sendError(res, status, message);
+    }
   });
 
   app.get('/api/podium/status', async (req, res) => {

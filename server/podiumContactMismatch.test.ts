@@ -272,7 +272,15 @@ try {
   const attributeWrites = calls.filter(
     (call) => call.url.includes('/attributes/') && (call.method === 'POST' || call.method === 'PATCH')
   );
-  assert.equal(attributeWrites.length >= 3, true);
+  assert.equal(attributeWrites.length >= 1, true);
+  assert.equal(
+    attributeWrites.every((call) => call.url.includes(`/attributes/${ATTR_LINK}`)),
+    true
+  );
+  assert.equal(
+    calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`) || call.url.includes(`/attributes/${ATTR_STATUS}`) || call.url.includes(`/attributes/${ATTR_PRICE}`)),
+    false
+  );
   assert.equal(
     attributeWrites.every(
       (call) =>

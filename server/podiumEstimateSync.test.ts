@@ -420,26 +420,23 @@ await runScenario({
     assert.equal(createdBody.estimate.podiumNotePostedAt, '');
     assert.equal(
       calls.some((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
       true
     );
     assert.equal(
-      calls.filter((call) => call.url.includes('/attributes/') && (call.method === 'POST' || call.method === 'PATCH'))
-        .length >= 3,
-      true
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
+      false
     );
     assert.equal(
-      calls.some(
-        (call) =>
-          call.method === 'POST' &&
-          call.url.endsWith('/v4/contact_attributes') &&
-          call.body.label === 'Approved Estimate Price' &&
-          call.body.dataType === 'FLOAT'
-      ),
-      true
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      false
     );
     assert.equal(
-      calls.some((call) => call.method === 'DELETE' && call.url.includes(`/attributes/${ATTR_PRICE}`)),
-      true
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes('/notes')),
@@ -448,8 +445,8 @@ await runScenario({
     const attributeBodies = calls
       .filter((call) => call.url.includes('/attributes/'))
       .map((call) => String(call.body.value || ''));
-    assert.equal(attributeBodies.includes(String(createdBody.estimate.estimateNumber)), true);
-    assert.equal(attributeBodies.includes('Draft'), true);
+    assert.equal(attributeBodies.includes(String(createdBody.estimate.estimateNumber)), false);
+    assert.equal(attributeBodies.includes('Draft'), false);
     assert.equal(
       attributeBodies.some(
         (value) => value === `https://dispatchflow-hvac-production.up.railway.app/estimates/${createdBody.estimate.id}`
@@ -471,7 +468,7 @@ await runScenario({
     assert.equal(savedBody.estimate.podiumSyncStatus, 'synced');
     assert.equal(
       calls.filter((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')).length,
-      3
+      0
     );
     assert.equal(
       calls.some(
@@ -578,17 +575,17 @@ await runScenario({
       String(acceptedNote?.body.body || ''),
       new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
     );
-    const statusWrites = calls
-      .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
-      .map((call) => String(call.body.value || ''));
-    assert.equal(statusWrites.includes('Accepted'), true);
-    const priceWrites = calls.filter(
-      (call) =>
-        call.url.includes(`/attributes/${ATTR_PRICE}`) && (call.method === 'POST' || call.method === 'PATCH')
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      false
     );
     assert.equal(
-      priceWrites.some((call) => call.body.value === '14500.00' && typeof call.body.value === 'string'),
-      true
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
+      false
     );
     const estimateLinkWrites = calls
       .filter((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`))
@@ -630,14 +627,14 @@ await runScenario({
       String(unsoldNote?.body.body || ''),
       new RegExp(`View estimate: https://dispatchflow-hvac-production\\.up\\.railway\\.app/estimates/${createdBody.estimate.id}`)
     );
-    const statusWritesAfterUnsell = calls
-      .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
-      .map((call) => String(call.body.value || ''));
-    assert.equal(statusWritesAfterUnsell.at(-1), 'Sent');
-    const lastPriceCallAfterUnsell = [...calls]
-      .reverse()
-      .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
-    assert.equal(lastPriceCallAfterUnsell?.method, 'DELETE');
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
+    );
     assert.equal(
       calls.some((call) => call.url.includes('/v4/messages') && call.method === 'POST'),
       true
@@ -660,11 +657,10 @@ await runScenario({
     assert.equal(reapprovedStored?.status, 'Accepted');
     assert.equal(String(reapprovedStored?.data.acceptedTier || ''), 'better');
     assert.equal(String(reapprovedStored?.data.acceptedNote || ''), 'Signed by: Jane Doe');
-    const priceWritesAfterReaccept = calls.filter(
-      (call) =>
-        call.url.includes(`/attributes/${ATTR_PRICE}`) && (call.method === 'POST' || call.method === 'PATCH')
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
     );
-    assert.equal(priceWritesAfterReaccept.at(-1)?.body.value, '11200.00');
     assert.equal(
       calls.filter((call) => call.url.includes('/v4/messages') && call.method === 'POST').length,
       messagesBeforeUnsell
@@ -680,10 +676,14 @@ await runScenario({
     assert.equal(dropdownBody.estimate.status, 'Sent');
     assert.equal(dropdownBody.estimate.acceptedTier, '');
     assert.equal(dropdownBody.estimate.acceptedNote, '');
-    const lastPriceCallAfterDropdown = [...calls]
-      .reverse()
-      .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
-    assert.equal(lastPriceCallAfterDropdown?.method, 'DELETE');
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+      true
+    );
   },
 });
 
@@ -707,12 +707,16 @@ await runScenario({
     const createdBody = (await created.json()) as { estimate: Record<string, unknown> };
     assert.equal(createdBody.estimate.podiumSyncStatus, 'synced');
     assert.equal(
+      calls.some((call) => call.method === 'POST' && call.url.endsWith('/v4/contact_attributes')),
+      false
+    );
+    assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
-      true
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
-      true
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
@@ -752,19 +756,17 @@ await runScenario({
     assert.equal(stored?.status, 'Accepted');
     assert.equal(String(stored?.data.podiumSyncStatus || ''), 'synced');
     assert.equal(
-      calls.some(
-        (call) =>
-          call.url.includes(`/attributes/${ATTR_STATUS}`) && String(call.body.value || '') === 'Accepted'
-      ),
-      true
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
       true
     );
-    const linkIndex = calls.findIndex((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`));
-    const priceIndex = calls.findIndex((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
-    assert.equal(linkIndex >= 0 && priceIndex > linkIndex, true);
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+      false
+    );
   },
 });
 
@@ -881,11 +883,11 @@ await runScenario({
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_NUMBER}`)),
-      true
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
-      true
+      false
     );
     assert.equal(
       calls.some((call) => call.url.includes(`/attributes/${ATTR_OLD_LINK}`)),
@@ -1138,17 +1140,17 @@ await runScenario({
     const stored = getEstimate(createdBody.estimate.id);
     assert.equal(stored?.status, 'Accepted');
     assert.equal(String(stored?.data.podiumSyncStatus || ''), 'synced');
-    const statusWrites = calls
-      .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
-      .map((call) => String(call.body.value || ''));
-    assert.equal(statusWrites.includes('Accepted'), true);
     assert.equal(
-      calls.some((call) => call.url.includes('/attributes/stale-estimate-status-uid')),
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
       true
     );
     assert.equal(
-      calls.some((call) => call.method === 'GET' && call.url.includes('/v4/contact_attributes')),
-      true
+      calls.some((call) => call.url.includes('/attributes/stale-estimate-status-uid')),
+      false
+    );
+    assert.equal(
+      calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+      false
     );
     assert.equal(
       calls.some(
@@ -1340,14 +1342,18 @@ await runScenario({
       assert.equal(publicBody.estimate.status, 'Sent');
       assert.equal(publicBody.estimate.acceptedTier, '');
       assert.equal(publicBody.estimate.customerAddress, '10 Pequot Way, Canton, MA, 02021');
-      const statusWritesAfterEmail = calls
-        .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
-        .map((call) => String(call.body.value || ''));
-      assert.equal(statusWritesAfterEmail.at(-1), 'Sent');
-      const lastPriceCallAfterEmail = [...calls]
-        .reverse()
-        .find((call) => call.url.includes(`/attributes/${ATTR_PRICE}`));
-      assert.equal(lastPriceCallAfterEmail?.method, 'DELETE');
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+        false
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_PRICE}`)),
+        false
+      );
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_ESTIMATE_LINK}`)),
+        true
+      );
 
       const reapproved = await fetch(`${baseUrl}/api/public/estimates/${createdBody.estimate.shareToken}/approve`, {
         method: 'POST',
@@ -1521,10 +1527,10 @@ await runScenario({
       assert.equal(accepted?.status, 'Accepted');
       assert.equal(String(accepted?.data.acceptedTier || ''), 'better');
       assert.equal(String(accepted?.data.podiumSyncStatus || ''), 'synced');
-      const statusWrites = calls
-        .filter((call) => call.url.includes(`/attributes/${ATTR_STATUS}`))
-        .map((call) => String(call.body.value || ''));
-      assert.equal(statusWrites.includes('Accepted'), true);
+      assert.equal(
+        calls.some((call) => call.url.includes(`/attributes/${ATTR_STATUS}`)),
+        false
+      );
       assert.equal(
         calls.some((call) => call.url.includes(`/v4/contacts/${mattUid}/attributes/`)),
         false
@@ -1532,8 +1538,8 @@ await runScenario({
       assert.equal(
         calls.some(
           (call) =>
-            call.url.includes(`/v4/contacts/${conversationUid}/attributes/${ATTR_STATUS}`) &&
-            String(call.body.value || '') === 'Accepted'
+            call.url.includes(`/v4/contacts/${conversationUid}/attributes/${ATTR_ESTIMATE_LINK}`) &&
+            String(call.body.value || '').includes(`/estimates/${createdBody.estimate.id}`)
         ),
         true
       );
