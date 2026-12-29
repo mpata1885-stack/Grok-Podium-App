@@ -102,6 +102,8 @@ export interface PodiumStatus {
   syncConversationsProcessed?: number;
   syncLeadsCreated?: number;
   syncLeadsUpdated?: number;
+  podiumLeadIntakePaused?: boolean;
+  bringPodiumLeadsIntoSalesCrm?: boolean;
   syncMessage?: string | null;
   syncError?: string | null;
   syncStartedAt?: string | null;
@@ -126,6 +128,24 @@ export interface PodiumStatus {
 
 export async function fetchPodiumStatus(): Promise<PodiumStatus> {
   return api<PodiumStatus>('/api/podium/status');
+}
+
+export async function fetchPodiumLeadIntake(): Promise<{
+  podiumLeadIntakePaused: boolean;
+  bringPodiumLeadsIntoSalesCrm: boolean;
+}> {
+  return api('/api/podium/lead-intake');
+}
+
+export async function setPodiumLeadIntake(bringPodiumLeadsIntoSalesCrm: boolean): Promise<{
+  ok: boolean;
+  podiumLeadIntakePaused: boolean;
+  bringPodiumLeadsIntoSalesCrm: boolean;
+}> {
+  return api('/api/podium/lead-intake', {
+    method: 'POST',
+    body: JSON.stringify({ bringPodiumLeadsIntoSalesCrm }),
+  });
 }
 
 export async function syncPodiumNow(): Promise<{

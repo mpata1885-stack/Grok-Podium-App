@@ -16,6 +16,8 @@ const {
 const { findCustomerHitById, searchCustomers } = await import('./estimatesApi.ts');
 
 openStore();
+const { setPodiumLeadIntakePaused } = await import('./podiumLeadIntake.ts');
+setPodiumLeadIntakePaused(false);
 
 function leadDoc(input: {
   id: string;

@@ -48,6 +48,11 @@ import {
   shouldSkipDeletedPodiumUpsert,
 } from './podiumContactReconcile.ts';
 import {
+  isPodiumLeadIntakePaused,
+  podiumLeadIntakeStatus,
+  setPodiumLeadIntakePaused,
+} from './podiumLeadIntake.ts';
+import {
   addressFromProperties,
   formatPodiumAddress,
   indexPropertiesByContactUid,
@@ -1148,6 +1153,7 @@ export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boole
     updates.address = clampStr(details.address, VALIDATION_LIMITS.addressMax);
   }
   if (Object.keys(updates).length === 0) return false;
+  if (collection === 'salesLeads' && isPodiumLeadIntakePaused()) return false;
   patchDoc(collection, leadId, updates);
   return true;
 }
@@ -1460,7 +1466,7 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
       note: 'Discovered via live Podium contact search.',
       podiumRecencyMs: mergePodiumRecencyMs(podiumIdTimestampMs(contact.uid)),
     });
-    const hit = mappedContactToHit(contact, upserted.leadId, 'Podium live');
+    const hit = mappedContactToHit(contact, upserted.leadId || contact.uid, 'Podium live');
     if (hit) podiumHits.push(hit);
   }
 
@@ -1541,10 +1547,10 @@ export async function hydratePodiumContactByUid(
     properties: details.properties,
     note: 'Hydrated from Podium contact details.',
   });
-  const stored = getDoc(upserted.collection, upserted.leadId);
+  const stored = upserted.leadId ? getDoc(upserted.collection, upserted.leadId) : null;
   const hit = stored
     ? leadRowToHit(upserted.leadId, stored, 'Podium live')
-    : mappedContactToHit(details, upserted.leadId, 'Podium live');
+    : mappedContactToHit(details, upserted.leadId || details.uid || contactUid, 'Podium live');
   if (!hit) return null;
   return mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit;
 }
@@ -1714,7 +1720,9 @@ export function shouldOverwriteCustomerName(existingName: string, incomingName: 
 
 export function repairPlaceholderPodiumLeadNames(): number {
   let repaired = 0;
-  const collections: Array<'salesLeads' | 'plumbingLeads'> = ['salesLeads', 'plumbingLeads'];
+  const collections: Array<'salesLeads' | 'plumbingLeads'> = isPodiumLeadIntakePaused()
+    ? ['plumbingLeads']
+    : ['salesLeads', 'plumbingLeads'];
   for (const collection of collections) {
     for (const row of listDocs(collection)) {
       const currentName = String(row.data.customerName || '').trim();
@@ -1772,6 +1780,14 @@ export function upsertLeadFromPodium(input: {
   podiumRecencyMs?: number;
 }): { leadId: string; collection: 'salesLeads' | 'plumbingLeads'; created: boolean } {
   ensureSharedWorkspace();
+  if (isPodiumLeadIntakePaused()) {
+    const existingPaused = findExistingLead(input);
+    return {
+      leadId: existingPaused?.id || '',
+      collection: existingPaused?.collection || 'salesLeads',
+      created: false,
+    };
+  }
   if (shouldSkipDeletedPodiumUpsert(input.contactUid)) {
     const existingDeleted = findExistingLead(input);
     return {
@@ -2113,7 +2129,9 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       .map((contact) => contactFromUnknown(contact).uid)
       .filter(Boolean)
   );
-  if (currentContactUids.size > 0) saveCurrentPodiumContactUids(currentContactUids);
+  if (currentContactUids.size > 0 && !isPodiumLeadIntakePaused()) {
+    saveCurrentPodiumContactUids(currentContactUids);
+  }
 
   type SyncCandidate = {
     kind: 'contact' | 'conversation';
@@ -2163,20 +2181,22 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     );
     if (mapped.uid) recentUids.add(mapped.uid);
     if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
-    const result = upsertLeadFromPodium({
-      contactUid: mapped.uid,
-      name: mapped.name,
-      phone: mapped.phone,
-      email: mapped.email,
-      address: mapped.address,
-      properties: mapped.properties,
-      note: 'Synced from Podium contacts.',
-      podiumRecencyMs: mergePodiumRecencyMs(candidate.recencyMs, podiumIdTimestampMs(mapped.uid)),
-    });
-    if (result.created) leadsCreated += 1;
-    else leadsUpdated += 1;
-    podiumSyncProgress.syncLeadsCreated = leadsCreated;
-    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    if (!isPodiumLeadIntakePaused()) {
+      const result = upsertLeadFromPodium({
+        contactUid: mapped.uid,
+        name: mapped.name,
+        phone: mapped.phone,
+        email: mapped.email,
+        address: mapped.address,
+        properties: mapped.properties,
+        note: 'Synced from Podium contacts.',
+        podiumRecencyMs: mergePodiumRecencyMs(candidate.recencyMs, podiumIdTimestampMs(mapped.uid)),
+      });
+      if (result.created) leadsCreated += 1;
+      else leadsUpdated += 1;
+      podiumSyncProgress.syncLeadsCreated = leadsCreated;
+      podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    }
   }
 
   for (const conversation of conversations) {
@@ -2218,26 +2238,29 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       podiumRecordRecencyMs(lastItem),
       podiumIdTimestampMs(contact.uid)
     );
-    const result = upsertLeadFromPodium({
-      contactUid: contact.uid,
-      name: contact.name,
-      phone: contact.phone,
-      email: contact.email,
-      address: contact.address,
-      properties: contact.properties,
-      note: body
-        ? `Synced Podium conversation: ${body}`
-        : `Synced Podium conversation ${contact.conversationUid}.`,
-      podiumRecencyMs: conversationRecencyMs,
-    });
-    if (result.created) leadsCreated += 1;
-    else leadsUpdated += 1;
+    if (!isPodiumLeadIntakePaused()) {
+      const result = upsertLeadFromPodium({
+        contactUid: contact.uid,
+        name: contact.name,
+        phone: contact.phone,
+        email: contact.email,
+        address: contact.address,
+        properties: contact.properties,
+        note: body
+          ? `Synced Podium conversation: ${body}`
+          : `Synced Podium conversation ${contact.conversationUid}.`,
+        podiumRecencyMs: conversationRecencyMs,
+      });
+      if (result.created) leadsCreated += 1;
+      else leadsUpdated += 1;
+      podiumSyncProgress.syncLeadsCreated = leadsCreated;
+      podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    }
     podiumSyncProgress.syncConversationsProcessed += 1;
-    podiumSyncProgress.syncLeadsCreated = leadsCreated;
-    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
 
     const conversationUid = contact.conversationUid;
     if (!conversationUid) continue;
+    if (isPodiumLeadIntakePaused()) continue;
     try {
       const messages = sortPodiumRecordsNewestFirst(
         await paginatePodium(podiumConversationMessagesPath(conversationUid), 3)
@@ -2265,16 +2288,20 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     }
   }
 
-  repairPlaceholderPodiumLeadNames();
-  if (currentContactUids.size > 0) {
-    const reconciled = reconcileDeletedPodiumContacts(currentContactUids);
-    if (reconciled.removed || reconciled.hidden) {
-      console.log(
-        `Removed ${reconciled.removed} and hid ${reconciled.hidden} Podium contacts that no longer exist.`
-      );
+  if (!isPodiumLeadIntakePaused()) {
+    repairPlaceholderPodiumLeadNames();
+    if (currentContactUids.size > 0) {
+      const reconciled = reconcileDeletedPodiumContacts(currentContactUids);
+      if (reconciled.removed || reconciled.hidden) {
+        console.log(
+          `Removed ${reconciled.removed} and hid ${reconciled.hidden} Podium contacts that no longer exist.`
+        );
+      }
     }
   }
-  const message = formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
+  const message = isPodiumLeadIntakePaused()
+    ? `${formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned)} Podium lead import is paused.`
+    : formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
   setMeta('podium_last_contact_sync_scanned', String(contactsScanned));
   setMeta('podium_last_contact_sync_kept', String(selectedContacts.length));
@@ -3287,6 +3314,7 @@ export function buildPodiumStatus(req: Request) {
     pricebookLastSyncAt: getMeta('pricebook_last_sync_at') || null,
     pricebookLastSyncError: getMeta('pricebook_last_sync_error') || null,
     ...getPodiumSyncProgress(),
+    ...podiumLeadIntakeStatus(),
     recentEvents,
     syncedLeads,
   };
@@ -3321,6 +3349,27 @@ function sendError(res: Response, status: number, message: string): void {
 }
 
 export function registerPodiumRoutes(app: Express): void {
+  app.get('/api/podium/lead-intake', (_req, res) => {
+    res.json(podiumLeadIntakeStatus());
+  });
+
+  app.post('/api/podium/lead-intake', (req, res) => {
+    const body = asRecord(req.body);
+    let paused: boolean | null = null;
+    if (typeof body.paused === 'boolean') paused = body.paused;
+    else if (typeof body.bringPodiumLeadsIntoSalesCrm === 'boolean') {
+      paused = !body.bringPodiumLeadsIntoSalesCrm;
+    } else if (typeof body.podiumLeadIntakePaused === 'boolean') {
+      paused = body.podiumLeadIntakePaused;
+    }
+    if (paused === null) {
+      sendError(res, 400, 'Provide paused or bringPodiumLeadsIntoSalesCrm as a boolean.');
+      return;
+    }
+    setPodiumLeadIntakePaused(paused);
+    res.json({ ok: true, ...podiumLeadIntakeStatus() });
+  });
+
   app.get('/api/podium/status', async (req, res) => {
     try {
       if (getPodiumConnection()?.refreshToken || getPodiumConnection()?.accessToken) {
@@ -3698,28 +3747,45 @@ export function registerPodiumRoutes(app: Express): void {
         const deletedUid = contactUidFromDeletedEvent(payload) || extracted.contactUid;
         const survivingUid =
           eventType === 'contact.merged' ? firstString(asRecord(asRecord(payload.data).after).uid) : '';
-        if (deletedUid && deletedUid !== survivingUid) {
-          removeDeletedPodiumContact(deletedUid);
-        }
-        if (survivingUid) {
-          rememberCurrentPodiumContactUid(survivingUid);
-          const after = contactFromUnknown(asRecord(payload.data).after || payload.data);
-          upsertLeadFromPodium({
-            contactUid: survivingUid,
-            name: after.name,
-            phone: after.phone,
-            email: after.email,
-            address: after.address,
-            properties: after.properties,
-            note: `Podium ${eventType}${after.name ? ` for ${after.name}` : ''}.`,
-            podiumRecencyMs: extracted.podiumRecencyMs,
-          });
+        if (!isPodiumLeadIntakePaused()) {
+          if (deletedUid && deletedUid !== survivingUid) {
+            removeDeletedPodiumContact(deletedUid);
+          }
+          if (survivingUid) {
+            rememberCurrentPodiumContactUid(survivingUid);
+            const after = contactFromUnknown(asRecord(payload.data).after || payload.data);
+            upsertLeadFromPodium({
+              contactUid: survivingUid,
+              name: after.name,
+              phone: after.phone,
+              email: after.email,
+              address: after.address,
+              properties: after.properties,
+              note: `Podium ${eventType}${after.name ? ` for ${after.name}` : ''}.`,
+              podiumRecencyMs: extracted.podiumRecencyMs,
+            });
+          }
         }
         markPodiumWebhookEventProcessed(eventId, '', '');
         res.json({
           ok: true,
           duplicate: false,
-          skipped: false,
+          skipped: isPodiumLeadIntakePaused(),
+          paused: isPodiumLeadIntakePaused(),
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
+      if (isPodiumLeadIntakePaused()) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          paused: true,
           eventId,
           eventType,
           leadId: null,

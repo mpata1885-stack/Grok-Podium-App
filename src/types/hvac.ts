@@ -242,6 +242,8 @@ export interface SalesLeadEstimate {
   serviceTitanUrl: string;
   podiumUrl?: string;
   estimateNumber?: string;
+  createdDate?: string;
+  status?: string;
 }
 
 /** @deprecated Use PodiumEstimateDraft. Kept so older imports continue to type-check. */
@@ -276,6 +278,13 @@ export interface SalesLead {
   angiUrl?: string;
   receivedAt?: string;
   podiumContactUid?: string;
+  serviceTitanCustomerId?: string;
+  serviceTitanJobId?: string;
+  serviceTitanEstimateId?: string;
+  serviceTitanEstimateNumber?: string;
+  serviceTitanEstimateTotal?: number;
+  serviceTitanEstimateCreatedDate?: string;
+  serviceTitanEstimateStatus?: string;
   salesRep?: string;
   called?: boolean;
   texted?: boolean;
