@@ -95,6 +95,7 @@ export interface PodiumStatus {
   pricebookCount?: number;
   pricebookLastSyncAt?: string | null;
   pricebookLastSyncError?: string | null;
+  estimateContactFields?: string[];
   syncInProgress?: boolean;
   syncContactsProcessed?: number;
   syncContactsScanned?: number;
