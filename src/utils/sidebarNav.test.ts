@@ -23,12 +23,12 @@ const moreGroup = appSource.slice(
   appSource.indexOf('const isEstimatesSection')
 );
 
-assert.match(estimatesGroup, /id: 'estimates'[\s\S]*id: 'jasons_sales'[\s\S]*id: 'sales'/);
+assert.match(estimatesGroup, /id: 'estimates'[\s\S]*id: 'jasons_sales'[\s\S]*id: 'sales'[\s\S]*id: 'third_party'/);
 assert.equal(estimatesGroup.includes("id: 'pricebook'"), false);
 assert.match(moreGroup, /id: 'pricebook'[\s\S]*id: 'mass_save'[\s\S]*id: 'settings'[\s\S]*id: 'podium'/);
 
-assert.deepEqual([...ESTIMATES_NAV_IDS], ['estimates', 'jasons_sales', 'sales']);
-assert.deepEqual([...SIDEBAR_GROUP_ITEMS.estimates], ['estimates', 'jasons_sales', 'sales']);
+assert.deepEqual([...ESTIMATES_NAV_IDS], ['estimates', 'jasons_sales', 'sales', 'third_party']);
+assert.deepEqual([...SIDEBAR_GROUP_ITEMS.estimates], ['estimates', 'jasons_sales', 'sales', 'third_party']);
 assert.equal(SIDEBAR_GROUP_ITEMS.estimates.includes('pricebook'), false);
 
 assert.deepEqual([...MORE_NAV_IDS], ['pricebook', 'mass_save', 'settings', 'podium']);
@@ -42,6 +42,7 @@ assert.equal(isEstimatesNavActive('pricebook'), false);
 assert.equal(isEstimatesNavActive('estimates'), true);
 assert.equal(isEstimatesNavActive('jasons_sales'), true);
 assert.equal(isEstimatesNavActive('sales'), true);
+assert.equal(isEstimatesNavActive('third_party'), true);
 
 assert.equal(isMoreNavActive('pricebook'), true);
 assert.equal(isMoreNavActive('mass_save'), true);

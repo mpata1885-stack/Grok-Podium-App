@@ -74,6 +74,7 @@ import { OverviewDashboard } from './components/OverviewDashboard';
 import { InstallBoardView } from './components/InstallBoardView';
 import { SoldEstimatesView } from './components/SoldEstimatesView';
 import { SalesCrmView } from './components/SalesCrmView';
+import { ThirdPartyLeadsView } from './components/ThirdPartyLeadsView';
 import { PlumbingView } from './components/PlumbingView';
 import { MassSaveView } from './components/MassSaveView';
 import { isJasonsCompletedSale, JasonsSalesView } from './components/JasonsSalesView';
@@ -106,6 +107,7 @@ import {
   isMoreGroupOpen,
   type SidebarNavSection,
 } from './utils/sidebarNav';
+import { countOpenSalesCrmLeads, countOpenThirdPartyLeads } from './utils/thirdPartyLeads';
 import {
   buildInstallJobFromJasonImport,
   JASON_PAST_SALES_IMPORT_KEY,
@@ -919,7 +921,13 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'sales',
           label: 'Sales CRM',
           icon: <TrendingUp className="w-4 h-4" />,
-          count: salesLeads.filter((l) => l.status === 'open' || l.status === 'follow_up').length,
+          count: countOpenSalesCrmLeads(salesLeads),
+        },
+        {
+          id: 'third_party',
+          label: '3rd Party',
+          icon: <Inbox className="w-4 h-4" />,
+          count: countOpenThirdPartyLeads(salesLeads),
         },
       ],
     },
@@ -1070,6 +1078,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     installs: 'Dispatch — Multi-Day Crew Schedule',
     install_schedule: 'Install Schedule & Deposits',
     sales: 'Sales CRM — Leads & Unsold Estimates',
+    third_party: '3rd Party — Angi & Scorpion Leads',
     plumbing: 'Plumbing — Podium Intake & Jobs',
     mass_save: 'Mass Save Discounts & Rebates',
     jasons_sales: "Jason's Sales",
@@ -1609,6 +1618,14 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                     }
                   }}
                   onOpenStreetView={setStreetViewTarget}
+                />
+              )}
+
+              {activeNav === 'third_party' && (
+                <ThirdPartyLeadsView
+                  salesLeads={salesLeads}
+                  onUpdateLead={handleUpdateLead}
+                  onToast={showToast}
                 />
               )}
 
