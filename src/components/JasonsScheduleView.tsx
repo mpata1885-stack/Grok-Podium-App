@@ -27,7 +27,7 @@ export const JasonsScheduleView: React.FC = () => {
   }, [weekMonday]);
 
   return (
-    <div className="bg-white border border-blue-200/80 rounded-lg overflow-hidden flex flex-col min-h-[calc(100vh-8.5rem)]">
+    <div className="bg-white border border-blue-200/80 rounded-lg overflow-hidden flex flex-col flex-1 min-h-0 h-full">
       <div className="relative flex items-center justify-between gap-3 px-3 sm:px-4 py-3 border-b border-slate-200">
         <div className="flex items-center gap-1.5 z-10">
           <div className="inline-flex rounded-md overflow-hidden border border-slate-300">

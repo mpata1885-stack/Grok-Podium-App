@@ -1483,7 +1483,13 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         </header>
 
         {/* Active View Canvas */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main
+          className={`flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto ${
+            activeNav === 'jasons_schedule'
+              ? 'overflow-hidden flex flex-col min-h-0'
+              : 'overflow-y-auto'
+          }`}
+        >
           {workspaceError && (
             <div
               role="alert"
