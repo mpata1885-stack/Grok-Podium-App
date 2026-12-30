@@ -187,7 +187,7 @@ export const JasonsScheduleView: React.FC = () => {
                   onClick={() => setSelected(event)}
                   className="w-full text-left px-1 py-0.5 rounded-sm bg-emerald-600 text-white leading-tight cursor-pointer overflow-hidden"
                 >
-                  <span className="text-[16px] font-bold break-words">{event.customerName}</span>
+                  <span className="text-[14px] font-bold break-words">{event.customerName}</span>
                   {event.address ? <span className="text-[10px] font-normal"> · {event.address}</span> : null}
                 </button>
               ))}
@@ -243,7 +243,7 @@ export const JasonsScheduleView: React.FC = () => {
                     <div className="text-[14px] font-semibold leading-none break-words">
                       {formatJasonScheduleEventTime(event.start)} – {formatJasonScheduleEventTime(event.end)}
                     </div>
-                    <div className="text-[16px] font-bold leading-tight break-words">{event.customerName}</div>
+                    <div className="text-[14px] font-bold leading-tight break-words">{event.customerName}</div>
                     {event.phone ? <div className="text-[10px] leading-tight truncate opacity-90">{event.phone}</div> : null}
                     {event.address ? <div className="text-[10px] leading-tight truncate opacity-90">{event.address}</div> : null}
                     <div className="text-[10px] leading-tight truncate opacity-90">{event.jobType || event.title}</div>
