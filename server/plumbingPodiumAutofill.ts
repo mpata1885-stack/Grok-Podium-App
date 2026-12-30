@@ -8,8 +8,11 @@ import {
 } from '../src/utils/podiumLink.ts';
 import { podiumContactUrl } from '../src/utils/podium.ts';
 import {
+  PODIUM_JOB_LINK_UNAVAILABLE_ERROR,
   PodiumReadError,
+  readPodiumJobForPlumbing,
   readPodiumPlumbingSource,
+  type PodiumJobReadResult,
   type PodiumPlumbingReadResult,
 } from './podium.ts';
 import { clampDateStr, clampStr } from './sanitize.ts';
@@ -298,14 +301,129 @@ export function mapPodiumDataToPlumbingFields(
   };
 }
 
-export async function autofillPlumbingFromPodiumLink(link: string): Promise<PlumbingPodiumAutofillResult> {
-  const parsed = parsePodiumLink(link);
-  if (!parsedPodiumLinkHasUid(parsed)) {
-    throw new PodiumReadError(
-      400,
-      'Paste a Podium inbox, conversation, or contact link, or a Podium uid.'
+function summarizeDraft(draft: PlumbingPodiumAutofillDraft): PlumbingPodiumAutofillResult {
+  const filledFields: PlumbingAutofillField[] = [];
+  const missingFields: PlumbingAutofillField[] = [];
+  const consider = (field: PlumbingAutofillField, value: string | boolean) => {
+    const present = typeof value === 'boolean' ? value : Boolean(String(value || '').trim());
+    if (present) filledFields.push(field);
+    else missingFields.push(field);
+  };
+  consider('customerName', draft.customerName);
+  consider('customerPhone', draft.customerPhone);
+  consider('customerEmail', draft.customerEmail);
+  consider('address', draft.address);
+  consider('serviceTitanUrl', draft.serviceTitanUrl);
+  consider('jobSummary', draft.jobSummary);
+  consider('notes', draft.notes);
+  consider('createdDate', draft.createdDate);
+  consider('neededByDate', draft.neededByDate);
+  consider('isUrgent', draft.isUrgent);
+  consider('podiumContactUid', draft.podiumContactUid);
+  consider('podiumConversationUid', draft.podiumConversationUid);
+  const filledLabels = filledFields.map((field) => PLUMBING_AUTOFILL_FIELD_LABELS[field]);
+  const missingLabels = missingFields
+    .filter((field) => field !== 'isUrgent' && field !== 'podiumContactUid' && field !== 'podiumConversationUid')
+    .map((field) => PLUMBING_AUTOFILL_FIELD_LABELS[field]);
+  return {
+    draft,
+    filledFields,
+    missingFields,
+    summary: [
+      filledLabels.length > 0 ? `Filled ${filledLabels.join(', ')}.` : 'No plumbing fields could be filled.',
+      missingLabels.length > 0 ? `Not found: ${missingLabels.join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}
+
+function overlayJobFields(
+  mapped: PlumbingPodiumAutofillResult,
+  job: PodiumJobReadResult,
+  sourceUrl: string
+): PlumbingPodiumAutofillResult {
+  const draft = { ...mapped.draft };
+  if (job.address) draft.address = clampStr(job.address, VALIDATION_LIMITS.addressMax);
+  const jobSummary = [job.title, job.description, job.jobType ? `Job type: ${job.jobType}` : '']
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+  if (jobSummary) {
+    draft.jobSummary = clampStr(
+      draft.jobSummary ? `${jobSummary}\n${draft.jobSummary}` : jobSummary,
+      VALIDATION_LIMITS.jobSummaryMax
     );
   }
+  if (job.notes) {
+    draft.notes = clampStr(
+      draft.notes ? `${job.notes}\n${draft.notes}` : job.notes,
+      VALIDATION_LIMITS.leadNotesMax
+    );
+  }
+  if (job.scheduledDate) draft.neededByDate = clampDateStr(job.scheduledDate);
+  if (job.createdAt && !draft.createdDate) {
+    draft.createdDate = clampDateStr(job.createdAt.slice(0, 10));
+  }
+  if (sourceUrl) {
+    draft.serviceTitanUrl = sourceUrl;
+    draft.podiumUrl = draft.podiumUrl || sourceUrl;
+  }
+  if (job.contactUid && !draft.podiumContactUid) {
+    draft.podiumContactUid = clampStr(job.contactUid, 80);
+  }
+  if (job.jobType && !draft.requestedServiceType) draft.requestedServiceType = job.jobType;
+  return summarizeDraft(draft);
+}
+
+export async function autofillPlumbingFromPodiumLink(link: string): Promise<PlumbingPodiumAutofillResult> {
+  const parsed = parsePodiumLink(link);
+  if (parsed.isJobLink && !parsed.jobUid) {
+    throw new PodiumReadError(
+      400,
+      'This Podium jobs page does not include a selected job. Open the job in Podium and paste that link instead.'
+    );
+  }
+  if (!parsedPodiumLinkHasUid(parsed) && !parsed.isJobLink) {
+    throw new PodiumReadError(
+      400,
+      'That link is not a recognized Podium conversation, contact, or job link. Paste a Podium inbox, contact, or job URL, or a Podium uid.'
+    );
+  }
+
+  if (parsed.jobUid) {
+    const job = await readPodiumJobForPlumbing(parsed.jobUid);
+    if (!job.contactUid && !job.address && !job.description && !job.title) {
+      throw new PodiumReadError(404, PODIUM_JOB_LINK_UNAVAILABLE_ERROR);
+    }
+    let mapped: PlumbingPodiumAutofillResult;
+    if (job.contactUid) {
+      const source = await readPodiumPlumbingSource({
+        contactUid: job.contactUid,
+        locationUid: parsed.locationUid || job.locationUid,
+      });
+      mapped = mapPodiumDataToPlumbingFields(source);
+    } else {
+      mapped = mapPodiumDataToPlumbingFields({
+        contactUid: '',
+        conversationUid: '',
+        locationUid: job.locationUid,
+        name: '',
+        phone: '',
+        email: '',
+        extraPhones: [],
+        extraEmails: [],
+        address: job.address,
+        properties: [],
+        customFields: [],
+        createdAt: job.createdAt,
+        messages: [],
+        podiumUrl: parsed.sourceUrl,
+      });
+    }
+    return overlayJobFields(mapped, job, parsed.sourceUrl);
+  }
+
   const source = await readPodiumPlumbingSource({
     conversationUid: parsed.conversationUid,
     contactUid: parsed.contactUid,

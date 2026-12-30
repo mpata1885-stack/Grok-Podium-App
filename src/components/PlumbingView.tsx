@@ -158,7 +158,14 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
 
   const [importOpen, setImportOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [focusPodiumLink, setFocusPodiumLink] = useState(false);
   const [editingLead, setEditingLead] = useState<PlumbingLead | null>(null);
+
+  const openNewJobFromPodium = () => {
+    setEditingLead(null);
+    setFocusPodiumLink(true);
+    setModalOpen(true);
+  };
 
   const todayStr = useMemo(() => toDateString(new Date()), []);
 
@@ -308,6 +315,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
               type="button"
               onClick={() => {
                 setEditingLead(null);
+                setFocusPodiumLink(false);
                 setModalOpen(true);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
@@ -317,7 +325,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setImportOpen(true)}
+              onClick={openNewJobFromPodium}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
             >
               <Inbox className="w-3.5 h-3.5" />
@@ -383,7 +391,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
           {plumbingLeads.length === 0 && (
             <button
               type="button"
-              onClick={() => setImportOpen(true)}
+              onClick={openNewJobFromPodium}
               className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
             >
               <Inbox className="w-3.5 h-3.5" />
@@ -605,9 +613,11 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
         open={modalOpen}
         lead={editingLead}
         getIdToken={getIdToken}
+        focusPodiumLink={focusPodiumLink}
         onClose={() => {
           setModalOpen(false);
           setEditingLead(null);
+          setFocusPodiumLink(false);
         }}
         onSave={handleModalSave}
         onDelete={onDeleteLead}

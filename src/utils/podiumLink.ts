@@ -24,25 +24,40 @@ const CONTACT_QUERY_KEYS = [
 
 const LOCATION_QUERY_KEYS = ['locationUid', 'locationuid', 'location_uid'];
 
-export type PodiumLinkKind = 'conversation' | 'contact' | 'unknown';
+const JOB_QUERY_KEYS = [
+  '_sid',
+  'sid',
+  'jobUid',
+  'jobuid',
+  'job_uid',
+  'jobId',
+  'jobid',
+  'job_id',
+];
+
+export type PodiumLinkKind = 'conversation' | 'contact' | 'job' | 'unknown';
 
 export interface ParsedPodiumLink {
   conversationUid: string;
   contactUid: string;
+  jobUid: string;
   locationUid: string;
   rawUid: string;
   kind: PodiumLinkKind;
   sourceUrl: string;
+  isJobLink: boolean;
 }
 
 function emptyParsed(): ParsedPodiumLink {
   return {
     conversationUid: '',
     contactUid: '',
+    jobUid: '',
     locationUid: '',
     rawUid: '',
     kind: 'unknown',
     sourceUrl: '',
+    isJobLink: false,
   };
 }
 
@@ -98,8 +113,18 @@ function hostLooksLikePodium(hostname: string): boolean {
   return host === 'app.podium.com' || host.endsWith('.podium.com') || host === 'podium.com';
 }
 
+function pathLooksLikeJobs(segments: string[]): boolean {
+  const lowered = segments.map((part) => part.toLowerCase());
+  if (lowered.includes('jobs') || lowered.includes('job')) return true;
+  const joined = `/${lowered.join('/')}`;
+  return joined.includes('/hvac/jobs') || joined.includes('/jobs');
+}
+
 function classifyFromPath(segments: string[]): PodiumLinkKind {
   const lowered = segments.map((part) => part.toLowerCase());
+  if (pathLooksLikeJobs(segments)) {
+    return 'job';
+  }
   if (
     lowered.includes('inbox') ||
     lowered.includes('conversation') ||
@@ -161,6 +186,7 @@ export function parsePodiumLink(raw: string | undefined | null): ParsedPodiumLin
   parsed.sourceUrl = safeUrl.slice(0, VALIDATION_LIMITS.podiumUrlMax);
   const segments = pathSegments(url.pathname);
   const pathKind = classifyFromPath(segments);
+  parsed.isJobLink = pathKind === 'job';
 
   parsed.conversationUid =
     firstQueryUid(url.searchParams, CONVERSATION_QUERY_KEYS) ||
@@ -169,14 +195,21 @@ export function parsePodiumLink(raw: string | undefined | null): ParsedPodiumLin
     firstQueryUid(url.searchParams, CONTACT_QUERY_KEYS) ||
     uidAfter(segments, ['contacts', 'contact']);
   parsed.locationUid = firstQueryUid(url.searchParams, LOCATION_QUERY_KEYS);
+  parsed.jobUid =
+    firstQueryUid(url.searchParams, JOB_QUERY_KEYS) || uidAfter(segments, ['jobs', 'job']);
 
-  if (!parsed.conversationUid && !parsed.contactUid && extractedUid) {
-    if (pathKind === 'contact') parsed.contactUid = extractedUid;
-    else if (pathKind === 'conversation') parsed.conversationUid = extractedUid;
-    else parsed.rawUid = extractedUid;
+  const leftoverUid =
+    extractedUid && extractedUid !== parsed.locationUid ? extractedUid : '';
+
+  if (!parsed.conversationUid && !parsed.contactUid && !parsed.jobUid && leftoverUid) {
+    if (pathKind === 'contact') parsed.contactUid = leftoverUid;
+    else if (pathKind === 'conversation') parsed.conversationUid = leftoverUid;
+    else if (pathKind === 'job') parsed.jobUid = leftoverUid;
+    else parsed.rawUid = leftoverUid;
   }
 
-  if (parsed.conversationUid) parsed.kind = 'conversation';
+  if (parsed.jobUid || parsed.isJobLink) parsed.kind = 'job';
+  else if (parsed.conversationUid) parsed.kind = 'conversation';
   else if (parsed.contactUid) parsed.kind = 'contact';
   else if (parsed.rawUid) parsed.kind = 'unknown';
   else parsed.kind = pathKind;
@@ -191,5 +224,10 @@ export function podiumConversationAppUrl(conversationUid: string | undefined | n
 }
 
 export function parsedPodiumLinkHasUid(parsed: ParsedPodiumLink): boolean {
-  return Boolean(parsed.conversationUid || parsed.contactUid || parsed.rawUid);
+  return Boolean(parsed.conversationUid || parsed.contactUid || parsed.jobUid || parsed.rawUid);
+}
+
+export function podiumPasteShouldFill(raw: string | undefined | null): boolean {
+  const parsed = parsePodiumLink(raw);
+  return parsedPodiumLinkHasUid(parsed) || parsed.isJobLink;
 }

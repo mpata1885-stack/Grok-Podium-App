@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   parsePodiumLink,
   parsedPodiumLinkHasUid,
   podiumConversationAppUrl,
+  podiumPasteShouldFill,
 } from './podiumLink.ts';
 
 const CONVERSATION_UID = '01a0f376-61e5-7646-b631-aaaaaaaaaaaa';
@@ -96,10 +100,59 @@ const LOCATION_UID = '01a0f376-61e5-7646-b631-fd52943ff46e';
   assert.equal(parsedPodiumLinkHasUid(parsed), false);
 }
 
+const OWNER_JOB_LINK =
+  'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&viewAllLocations=false&_s=hv_jb_e&_sid=01a2a848-d175-7200-96bc-b1c71468e37c';
+
+{
+  const parsed = parsePodiumLink(OWNER_JOB_LINK);
+  assert.equal(parsed.isJobLink, true);
+  assert.equal(parsed.kind, 'job');
+  assert.equal(parsed.jobUid, '01a2a848-d175-7200-96bc-b1c71468e37c');
+  assert.equal(parsed.locationUid, '01a0f376-61e5-7646-b631-fd52943ff46e');
+  assert.equal(parsed.rawUid, '');
+  assert.equal(parsedPodiumLinkHasUid(parsed), true);
+  assert.equal(podiumPasteShouldFill(OWNER_JOB_LINK), true);
+}
+
+{
+  const parsed = parsePodiumLink(
+    'https://app.podium.com/jobs/01a2a848-d175-7200-96bc-b1c71468e37c'
+  );
+  assert.equal(parsed.jobUid, '01a2a848-d175-7200-96bc-b1c71468e37c');
+  assert.equal(parsed.kind, 'job');
+}
+
+{
+  const parsed = parsePodiumLink(
+    'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e'
+  );
+  assert.equal(parsed.isJobLink, true);
+  assert.equal(parsed.jobUid, '');
+  assert.equal(podiumPasteShouldFill('https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e'), true);
+}
+
+assert.equal(podiumPasteShouldFill('not a podium link'), false);
+assert.equal(podiumPasteShouldFill('https://example.com/jobs/01a2a848-d175-7200-96bc-b1c71468e37c'), false);
+
 assert.equal(
   podiumConversationAppUrl(CONVERSATION_UID),
   `https://app.podium.com/inbox/redirect-messages/${CONVERSATION_UID}`
 );
 assert.equal(podiumConversationAppUrl('nope'), '');
+
+const modalSource = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '../components/PlumbingLeadModal.tsx'),
+  'utf8'
+);
+assert.equal(modalSource.includes('onPaste={handlePodiumLinkPaste}'), true);
+assert.equal(modalSource.includes('void handleFillFromPodium(text)'), true);
+assert.equal(modalSource.includes('{fillError && ('), true);
+
+const viewSource = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '../components/PlumbingView.tsx'),
+  'utf8'
+);
+assert.equal(viewSource.includes('onClick={openNewJobFromPodium}'), true);
+assert.equal(viewSource.includes('focusPodiumLink={focusPodiumLink}'), true);
 
 console.log('Podium link parsing tests passed.');
