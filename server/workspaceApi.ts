@@ -277,6 +277,8 @@ function mapPlumbingLead(id: string, d: Record<string, unknown>, fallbackOwner: 
     lng: typeof d.lng === 'number' ? d.lng : 0,
     serviceTitanUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl'),
     podiumUrl: readStoredUrl(d, 'podiumUrl', 'serviceTitanUrl'),
+    podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
+    podiumConversationUid: d.podiumConversationUid ? String(d.podiumConversationUid) : undefined,
     jobSummary: String(d.jobSummary || ''),
     notes: String(d.notes || ''),
     createdDate: String(d.createdDate || ''),
@@ -980,6 +982,8 @@ export function registerWorkspaceRoutes(app: Express): void {
         String(incomingUrl(input, 'podiumUrl', 'serviceTitanUrl') || ''),
         VALIDATION_LIMITS.podiumUrlMax
       ),
+      podiumContactUid: clampStr(String(input.podiumContactUid || ''), 80) || undefined,
+      podiumConversationUid: clampStr(String(input.podiumConversationUid || ''), 80) || undefined,
       jobSummary: clampStr(String(input.jobSummary || ''), VALIDATION_LIMITS.jobSummaryMax),
       notes: clampStr(String(input.notes || ''), VALIDATION_LIMITS.leadNotesMax),
       createdDate: clampDateStr(String(input.createdDate || '')) || defaultTodayStr(),
@@ -1021,6 +1025,12 @@ export function registerWorkspaceRoutes(app: Express): void {
     if (updates.neededByDate !== undefined) payload.neededByDate = clampDateStr(String(updates.neededByDate));
     if (updates.status !== undefined) payload.status = clampPlumbingLeadStatus(String(updates.status));
     if (updates.isUrgent !== undefined) payload.isUrgent = Boolean(updates.isUrgent);
+    if (updates.podiumContactUid !== undefined) {
+      payload.podiumContactUid = clampStr(String(updates.podiumContactUid || ''), 80);
+    }
+    if (updates.podiumConversationUid !== undefined) {
+      payload.podiumConversationUid = clampStr(String(updates.podiumConversationUid || ''), 80);
+    }
     const next = patchDoc('plumbingLeads', req.params.id, payload);
     if (!next) {
       sendError(res, 404, 'Plumbing lead not found.');

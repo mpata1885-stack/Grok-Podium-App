@@ -42,6 +42,12 @@ export function podiumContactUrl(contactUid: string | undefined | null): string 
   return `https://app.podium.com/inbox?locationUid=${encodeURIComponent(PODIUM_LOCATION_UID)}&contactUid=${encodeURIComponent(uid)}`;
 }
 
+export function podiumConversationUrl(conversationUid: string | undefined | null): string {
+  const uid = (conversationUid || '').trim();
+  if (!uid) return '';
+  return `https://app.podium.com/inbox/redirect-messages/${encodeURIComponent(uid)}`;
+}
+
 export function readStoredPodiumUrl(record: Record<string, unknown> | null | undefined): string {
   if (!record) return '';
   const preferred = [

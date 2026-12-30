@@ -164,7 +164,11 @@ export function webhookEventsForScopes(grantedScopes: string[]): string[] {
 
 const PODIUM_AUTHORIZE_URL = 'https://api.podium.com/oauth/authorize';
 const PODIUM_TOKEN_URL = 'https://api.podium.com/oauth/token';
-const PODIUM_API_BASE = 'https://api.podium.com/v4';
+const DEFAULT_PODIUM_API_BASE = 'https://api.podium.com/v4';
+
+function podiumApiBase(): string {
+  return envTrim('PODIUM_API_BASE') || DEFAULT_PODIUM_API_BASE;
+}
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 60 * 60 * 1000;
 const SYSTEM_OWNER_ID = 'podium';
@@ -389,7 +393,7 @@ async function podiumApi(
 
   const send = async (accessToken: string) => {
     headers.set('Authorization', `Bearer ${accessToken}`);
-    return podiumFetchJson(`${PODIUM_API_BASE}${path}`, { ...init, headers });
+    return podiumFetchJson(`${podiumApiBase()}${path}`, { ...init, headers });
   };
 
   let result = await send(token);
@@ -489,7 +493,7 @@ async function fetchPodiumLocationsWithAccessToken(accessToken: string): Promise
     const path = cursor
       ? `/locations?limit=100&cursor=${encodeURIComponent(cursor)}`
       : '/locations?limit=100';
-    const result = await podiumFetchJson(`${PODIUM_API_BASE}${path}`, {
+    const result = await podiumFetchJson(`${podiumApiBase()}${path}`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -1946,7 +1950,7 @@ function nextCursor(payload: JsonRecord): string {
   let fromLink = '';
   if (nextLink) {
     try {
-      fromLink = new URL(nextLink, PODIUM_API_BASE).searchParams.get('cursor') || '';
+      fromLink = new URL(nextLink, podiumApiBase()).searchParams.get('cursor') || '';
     } catch {
       fromLink = '';
     }
@@ -3338,6 +3342,323 @@ export async function resolvePodiumConversationUid(input: {
     console.warn('Podium conversation lookup skipped:', err instanceof Error ? err.message : err);
     return '';
   }
+}
+
+export class PodiumReadError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'PodiumReadError';
+    this.status = status;
+  }
+}
+
+export interface PodiumPlumbingMessage {
+  uid: string;
+  body: string;
+  createdAt: string;
+  inbound: boolean;
+}
+
+export interface PodiumPlumbingCustomField {
+  label: string;
+  value: string;
+}
+
+export interface PodiumPlumbingReadResult {
+  contactUid: string;
+  conversationUid: string;
+  locationUid: string;
+  name: string;
+  phone: string;
+  email: string;
+  extraPhones: string[];
+  extraEmails: string[];
+  address: string;
+  properties: PodiumContactProperty[];
+  customFields: PodiumPlumbingCustomField[];
+  createdAt: string;
+  messages: PodiumPlumbingMessage[];
+  podiumUrl: string;
+}
+
+function unwrapPodiumRecord(payload: JsonRecord): JsonRecord {
+  const data = asRecord(payload.data);
+  return Object.keys(data).length > 0 ? data : payload;
+}
+
+async function podiumGetRecord(path: string): Promise<JsonRecord | null> {
+  const result = await podiumApi(path);
+  if (result.status === 404) return null;
+  if (!result.ok) {
+    throw new PodiumReadError(result.status >= 400 ? result.status : 502, podiumApiErrorMessage(result, path));
+  }
+  const record = unwrapPodiumRecord(result.json);
+  return Object.keys(record).length > 0 ? record : null;
+}
+
+function locationUidFromRecord(record: JsonRecord | null | undefined): string {
+  if (!record) return '';
+  return firstString(record.locationUid, record.location_uid, asRecord(record.location).uid);
+}
+
+function assertPreferredPodiumReadLocation(locationUid: string, locationName = ''): void {
+  if (
+    isBlockedPodiumLocation({ uid: locationUid, name: locationName }) ||
+    isCurrentPodiumLocationBlocked()
+  ) {
+    throw new PodiumReadError(409, BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
+  if (locationUid && locationUid !== PREFERRED_PODIUM_LOCATION_UID) {
+    throw new PodiumReadError(
+      409,
+      'Podium plumbing autofill is only available for the Monomoy Mechanical location.'
+    );
+  }
+}
+
+function customFieldsFromUnknown(value: unknown): PodiumPlumbingCustomField[] {
+  const source = asRecord(value);
+  const nested = asRecord(source.data);
+  const record = Object.keys(nested).length > 0 ? nested : source;
+  const fields: PodiumPlumbingCustomField[] = [];
+  const seen = new Set<string>();
+  const collections = [
+    ...asArray(record.attributes),
+    ...asArray(record.customFields),
+    ...asArray(record.custom_fields),
+    ...asArray(source.attributes),
+  ];
+  for (const item of collections.map(asRecord)) {
+    const label = firstString(item.label, item.name, item.key);
+    const rawValue = item.value ?? item.values ?? item.text;
+    const value =
+      typeof rawValue === 'string' || typeof rawValue === 'number'
+        ? String(rawValue).trim()
+        : addressFromUnknown(rawValue);
+    if (!label || !value) continue;
+    const key = `${label.toLowerCase()}::${value.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fields.push({ label, value });
+  }
+  return fields;
+}
+
+function extraChannels(record: JsonRecord, mappedPhone: string, mappedEmail: string): {
+  extraPhones: string[];
+  extraEmails: string[];
+} {
+  const mapped = contactFromUnknown(record);
+  const phones = asArray(record.phoneNumbers).map(contactChannelValue).filter(Boolean);
+  const emails = asArray(record.emails).map(contactChannelValue).filter(Boolean);
+  if (mapped.phone && !phones.includes(mapped.phone)) phones.unshift(mapped.phone);
+  if (mapped.email && !emails.includes(mapped.email)) emails.unshift(mapped.email);
+  return {
+    extraPhones: phones.filter((phone) => phone && phone !== mappedPhone),
+    extraEmails: emails.filter((email) => email && email !== mappedEmail),
+  };
+}
+
+function messageBodyFromUnknown(message: JsonRecord): string {
+  const direct = firstString(message.body, message.text, message.content);
+  if (direct) return direct;
+  for (const item of asArray(message.items).map(asRecord)) {
+    const body = firstString(item.body, item.text, item.content);
+    if (body) return body;
+  }
+  return '';
+}
+
+function messageLooksInbound(message: JsonRecord): boolean {
+  const direction = firstString(message.direction, message.type, asRecord(message.sender).type).toLowerCase();
+  if (direction.includes('out') || direction === 'user' || direction === 'employee') return false;
+  if (direction.includes('in') || direction === 'contact' || direction === 'customer') return true;
+  const sender = asRecord(message.sender);
+  if (firstString(sender.userUid, sender.user_uid, message.userUid)) return false;
+  return true;
+}
+
+function mapPodiumMessages(rows: JsonRecord[]): PodiumPlumbingMessage[] {
+  return rows
+    .map((row) => ({
+      uid: firstString(row.uid, row.id),
+      body: messageBodyFromUnknown(row),
+      createdAt: firstString(row.createdAt, row.created_at, row.insertedAt),
+      inbound: messageLooksInbound(row),
+    }))
+    .filter((row) => row.body);
+}
+
+async function fetchConversationMessages(conversationUid: string): Promise<PodiumPlumbingMessage[]> {
+  const uid = conversationUid.trim();
+  if (!uid) return [];
+  try {
+    const rows = await paginatePodium(podiumConversationMessagesPath(uid), 3);
+    return mapPodiumMessages(rows).slice(0, 40);
+  } catch (err) {
+    console.warn(
+      'Podium conversation messages skipped:',
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  }
+}
+
+/**
+ * Read-only Podium lookup for plumbing autofill.
+ * Does not write to Podium, Sales CRM, or plumbing records.
+ */
+export async function readPodiumPlumbingSource(input: {
+  conversationUid?: string;
+  contactUid?: string;
+  rawUid?: string;
+  locationUid?: string;
+}): Promise<PodiumPlumbingReadResult> {
+  if (!isPodiumConnected()) {
+    throw new PodiumReadError(409, 'Podium is not connected.');
+  }
+  if (isCurrentPodiumLocationBlocked()) {
+    throw new PodiumReadError(409, BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
+
+  const connectedLocationUid = await resolvePodiumLocationUid();
+  assertPreferredPodiumReadLocation(connectedLocationUid);
+  if (input.locationUid) {
+    assertPreferredPodiumReadLocation(input.locationUid);
+  }
+
+  let conversationUid = String(input.conversationUid || '').trim();
+  let contactUid = String(input.contactUid || '').trim();
+  const rawUid = String(input.rawUid || '').trim();
+  let conversation: JsonRecord | null = null;
+  let contactRecord: JsonRecord | null = null;
+
+  const tryConversation = async (uid: string): Promise<JsonRecord | null> => {
+    if (!uid) return null;
+    return podiumGetRecord(`/conversations/${encodeURIComponent(uid)}`);
+  };
+  const tryContact = async (identifier: string): Promise<JsonRecord | null> => {
+    if (!identifier) return null;
+    return podiumGetRecord(`/contacts/${encodeURIComponent(identifier)}`);
+  };
+
+  if (conversationUid) {
+    conversation = await tryConversation(conversationUid);
+  }
+  if (!conversation && rawUid && !contactUid) {
+    conversation = await tryConversation(rawUid);
+    if (conversation) conversationUid = firstString(conversation.uid, rawUid);
+  }
+  if (conversation) {
+    conversationUid = firstString(conversation.uid, conversationUid);
+    contactUid =
+      contactUid ||
+      firstString(conversation.contactUid, asRecord(conversation.contact).uid);
+    const conversationLocation = locationUidFromRecord(conversation);
+    if (conversationLocation) assertPreferredPodiumReadLocation(conversationLocation);
+  }
+
+  if (contactUid) {
+    contactRecord = await tryContact(contactUid);
+  }
+  if (!contactRecord && conversationUid) {
+    contactRecord = await tryContact(conversationUid);
+  }
+  if (!contactRecord && rawUid) {
+    contactRecord = await tryContact(rawUid);
+    if (contactRecord && !contactUid) {
+      contactUid = firstString(contactRecord.uid, rawUid);
+    }
+  }
+  if (!conversation && contactUid) {
+    const snapshot = await fetchPodiumContactSnapshot({ contactUid });
+    if (snapshot?.conversationUid) {
+      conversationUid = snapshot.conversationUid;
+      conversation = await tryConversation(conversationUid);
+      const conversationLocation = locationUidFromRecord(conversation);
+      if (conversationLocation) assertPreferredPodiumReadLocation(conversationLocation);
+    }
+  }
+  if (!conversationUid) {
+    conversationUid = await resolvePodiumConversationUid({
+      contactUid,
+      conversationUid,
+    });
+    if (conversationUid && !conversation) {
+      conversation = await tryConversation(conversationUid);
+      const conversationLocation = locationUidFromRecord(conversation);
+      if (conversationLocation) assertPreferredPodiumReadLocation(conversationLocation);
+    }
+  }
+
+  const mappedFromConversation = conversation ? contactFromConversation(conversation) : null;
+  const mappedFromContact = contactRecord ? contactFromUnknown(contactRecord) : null;
+  contactUid =
+    contactUid ||
+    mappedFromContact?.uid ||
+    mappedFromConversation?.uid ||
+    '';
+
+  const details = await fetchPodiumContactDetails({
+    contactUid,
+    conversationUid,
+    phone: mappedFromContact?.phone || mappedFromConversation?.phone,
+    email: mappedFromContact?.email || mappedFromConversation?.email,
+  });
+
+  const name = firstString(details?.name, mappedFromContact?.name, mappedFromConversation?.name);
+  const phone = firstString(details?.phone, mappedFromContact?.phone, mappedFromConversation?.phone);
+  const email = firstString(details?.email, mappedFromContact?.email, mappedFromConversation?.email);
+  const properties = mergeContactProperties(
+    details?.properties || [],
+    mappedFromContact?.properties || [],
+    mappedFromConversation?.properties || []
+  );
+  const address = firstString(
+    details?.address,
+    addressFromProperties(properties, mappedFromContact?.address || mappedFromConversation?.address || '')
+  );
+  const extras = extraChannels(contactRecord || conversation || {}, phone, email);
+  const customFields = [
+    ...customFieldsFromUnknown(contactRecord || {}),
+    ...customFieldsFromUnknown(conversation || {}),
+  ].filter((field, index, all) => {
+    const key = `${field.label.toLowerCase()}::${field.value.toLowerCase()}`;
+    return all.findIndex((item) => `${item.label.toLowerCase()}::${item.value.toLowerCase()}` === key) === index;
+  });
+  const messages = await fetchConversationMessages(conversationUid);
+  const createdAt = firstString(conversation?.createdAt, conversation?.created_at, contactRecord?.createdAt);
+  const locationUid =
+    locationUidFromRecord(conversation) || connectedLocationUid || PREFERRED_PODIUM_LOCATION_UID;
+  assertPreferredPodiumReadLocation(locationUid);
+
+  if (!contactUid && !conversationUid && !name && !phone && !email) {
+    throw new PodiumReadError(404, 'Could not find that Podium conversation or contact.');
+  }
+
+  const podiumUrl = conversationUid
+    ? `https://app.podium.com/inbox/redirect-messages/${encodeURIComponent(conversationUid)}`
+    : contactUid
+      ? podiumContactUrl(contactUid)
+      : '';
+
+  return {
+    contactUid,
+    conversationUid,
+    locationUid,
+    name,
+    phone,
+    email,
+    extraPhones: extras.extraPhones,
+    extraEmails: extras.extraEmails,
+    address,
+    properties,
+    customFields,
+    createdAt,
+    messages,
+    podiumUrl,
+  };
 }
 
 export async function createPodiumConversationNote(

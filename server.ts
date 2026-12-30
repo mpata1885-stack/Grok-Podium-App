@@ -18,6 +18,7 @@ import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimates
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 import { isPodiumLeadIntakePaused } from './server/podiumLeadIntake.ts';
 import { registerSalesCrmAdminRoutes } from './server/salesCrmAdmin.ts';
+import { registerPlumbingPodiumAutofillRoutes } from './server/plumbingPodiumAutofill.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -1265,6 +1266,7 @@ async function startServer() {
   registerWorkspaceRoutes(app);
   registerSalesCrmAdminRoutes(app);
   registerPodiumRoutes(app);
+  registerPlumbingPodiumAutofillRoutes(app);
   registerMicrosoftRoutes(app);
   registerAngiLeadRoutes(app);
   registerEstimateRoutes(app);
