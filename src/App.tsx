@@ -99,6 +99,7 @@ import {
   readInAppEstimateId,
   readPublicEstimateToken,
 } from './utils/estimateUrls';
+import { navFromPath, pathForNav } from './utils/appRoutes';
 import {
   ESTIMATES_NAV_IDS,
   INSTALLS_NAV_IDS,
@@ -155,7 +156,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
   const placesLib = useMapsLibrary('places');
 
   const [activeNav, setActiveNav] = useState<NavSection>(() =>
-    typeof window !== 'undefined' && isInAppEstimatesPath(window.location.pathname) ? 'estimates' : 'overview'
+    typeof window !== 'undefined' ? navFromPath(window.location.pathname) : 'overview'
   );
   const [activeEstimate, setActiveEstimate] = useState<HvacEstimate | null>(null);
   const [openingEstimate, setOpeningEstimate] = useState(() =>
@@ -256,8 +257,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     window.history.replaceState({}, '', next);
   }, [showToast]);
 
-  const writeEstimateLocation = useCallback((estimateId: string, mode: 'push' | 'replace' = 'push') => {
-    const nextPath = estimateId ? inAppEstimatePath(estimateId) : inAppEstimateListPath();
+  const writeAppLocation = useCallback((nextPath: string, mode: 'push' | 'replace' = 'push') => {
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     const next = `${nextPath}${window.location.search}${window.location.hash}`;
     if (current === next) return;
@@ -267,6 +267,14 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     }
     window.history.pushState({}, '', next);
   }, []);
+
+  const writeEstimateLocation = useCallback((estimateId: string, mode: 'push' | 'replace' = 'push') => {
+    writeAppLocation(estimateId ? inAppEstimatePath(estimateId) : inAppEstimateListPath(), mode);
+  }, [writeAppLocation]);
+
+  const writeNavLocation = useCallback((id: NavSection, mode: 'push' | 'replace' = 'push') => {
+    writeAppLocation(pathForNav(id), mode);
+  }, [writeAppLocation]);
 
   const openEstimate = useCallback(
     (estimate: HvacEstimate) => {
@@ -313,6 +321,17 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     }
   }, [showToast, writeEstimateLocation]);
 
+  const syncNavFromLocation = useCallback(() => {
+    const nextNav = navFromPath(window.location.pathname);
+    setActiveNav(nextNav);
+    if (nextNav === 'estimates') {
+      void syncEstimateFromLocation();
+      return;
+    }
+    setOpeningEstimate(false);
+    setActiveEstimate(null);
+  }, [syncEstimateFromLocation]);
+
   useEffect(() => {
     if (!isInAppEstimatesPath(window.location.pathname)) return;
     void syncEstimateFromLocation();
@@ -320,11 +339,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
   useEffect(() => {
     const onPopState = () => {
-      void syncEstimateFromLocation();
+      syncNavFromLocation();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [syncEstimateFromLocation]);
+  }, [syncNavFromLocation]);
 
   // Bootstrap shared Monomoy Mechanical workspace from the independent server store
   useEffect(() => {
@@ -1059,9 +1078,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     if (id !== 'estimates') {
       setActiveEstimate(null);
       setOpeningEstimate(false);
-      if (isInAppEstimatesPath(window.location.pathname)) {
-        window.history.pushState({}, '', `/${window.location.search}${window.location.hash}`);
-      }
+      writeNavLocation(id);
       return;
     }
     if (activeEstimate) {
@@ -1069,9 +1086,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       return;
     }
     setOpeningEstimate(false);
-    if (window.location.pathname !== '/' && window.location.pathname !== inAppEstimateListPath()) {
-      writeEstimateLocation('');
-    }
+    writeEstimateLocation('');
   };
 
   const sectionHeading: Record<NavSection, string> = {
@@ -1476,7 +1491,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 type="button"
                 onClick={() => {
                   setIntakeTargetJobId('');
-                  setActiveNav('intake');
+                  openNav('intake');
                 }}
                 aria-label="Import Estimate"
                 className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer"
@@ -1567,8 +1582,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   onDateChange={setSelectedDate}
                   onPopulateSampleJobs={handlePopulateSampleJobs}
                   populatingSamples={populatingSamples}
-                  onOpenSoldEstimates={() => setActiveNav('install_schedule')}
-                  onOpenCrew={() => setActiveNav('settings')}
+                  onOpenSoldEstimates={() => openNav('install_schedule')}
+                  onOpenCrew={() => openNav('settings')}
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onOpenStreetView={setStreetViewTarget}
                   onOpenPhotos={setPhotoModalTarget}
@@ -1593,7 +1608,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   salesLeads={salesLeads}
                   plumbingLeads={plumbingLeads}
                   onOpenNewInstall={(defaultDate) => setDrawerMode({ defaultDate })}
-                  onOpenSoldEstimates={() => setActiveNav('install_schedule')}
+                  onOpenSoldEstimates={() => openNav('install_schedule')}
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onQuickAssignInstall={async (job, startDate, assignedTechIds) => {
                     await updateInstallJob(SHARED_WORKSPACE_ID, job.id, {
@@ -1618,7 +1633,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   onEditInstall={(job) => setDrawerMode({ job })}
                   onImportEstimateForJob={(job) => {
                     setIntakeTargetJobId(job.id);
-                    setActiveNav('intake');
+                    openNav('intake');
                   }}
                   onQuickAssignInstall={async (job, startDate, assignedTechIds) => {
                     await updateInstallJob(SHARED_WORKSPACE_ID, job.id, {
@@ -1749,11 +1764,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   }}
                   onGoToInstallBoard={() => {
                     setIntakeTargetJobId('');
-                    setActiveNav('installs');
+                    openNav('installs');
                   }}
                   onGoToSoldEstimates={() => {
                     setIntakeTargetJobId('');
-                    setActiveNav('install_schedule');
+                    openNav('install_schedule');
                   }}
                   onEditInstall={(job) => setDrawerMode({ job })}
                 />

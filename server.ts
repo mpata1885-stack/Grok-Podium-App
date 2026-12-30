@@ -1508,6 +1508,10 @@ async function startServer() {
     }
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
   // Vite dev middleware or production static assets
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1583,6 +1587,10 @@ async function startServer() {
       })
     );
     app.get('*', (req, res) => {
+      if (req.path === '/api' || req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
       if (
         req.path === '/sw.js' ||
         req.path === '/manifest.webmanifest' ||

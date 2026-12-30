@@ -53,7 +53,8 @@ assert.equal(installsGroup.includes("label: 'Install Overview'"), false);
 assert.equal(installsGroup.includes("id: 'installs'"), true);
 assert.equal(installsGroup.includes("id: 'install_schedule'"), true);
 assert.deepEqual([...SIDEBAR_GROUP_ITEMS.workspace], ['plumbing', 'chat']);
-assert.equal(appSource.includes("? 'estimates' : 'overview'"), true);
+assert.equal(appSource.includes("navFromPath(window.location.pathname)"), true);
+assert.equal(appSource.includes("typeof window !== 'undefined' ? navFromPath(window.location.pathname) : 'overview'"), true);
 assert.equal(appSource.includes('aria-label="Go to Install Overview"'), true);
 assert.equal(appSource.includes("onClick={() => openNav('overview')}"), true);
 
