@@ -11,7 +11,6 @@ import {
   Loader2,
   MapPin,
   Phone,
-  Plus,
   Search,
   X,
 } from 'lucide-react';
@@ -311,18 +310,6 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingLead(null);
-                setFocusPodiumLink(false);
-                setModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Manually
-            </button>
             <button
               type="button"
               onClick={openNewJobFromPodium}
