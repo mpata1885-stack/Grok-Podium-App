@@ -482,11 +482,15 @@ export async function refreshJasonSchedule(reason = 'manual'): Promise<JasonSche
     Date.now() - lastSyncStartedAt < JASON_SCHEDULE_PAGE_REFRESH_MIN_MS &&
     readStoredSnapshot()
   ) {
+    const { promoteDueJasonFutureLeads } = await import('./jasonFutureCrm.ts');
+    promoteDueJasonFutureLeads();
     return readStoredSnapshot() as JasonScheduleSnapshot;
   }
   lastSyncStartedAt = Date.now();
   podiumCallCount = 0;
   refreshInFlight = (async () => {
+    const { promoteDueJasonFutureLeads } = await import('./jasonFutureCrm.ts');
+    promoteDueJasonFutureLeads();
     const connected = isPodiumSessionConnected();
     if (!connected) {
       const snapshot = emptySnapshot('Podium is not connected.', false);
@@ -616,6 +620,8 @@ export async function refreshJasonSchedule(reason = 'manual'): Promise<JasonSche
         eventCount: events.length,
       });
       writeSnapshot(snapshot);
+      const { syncJasonFutureLeadsFromSchedule } = await import('./jasonFutureCrm.ts');
+      syncJasonFutureLeadsFromSchedule(snapshot.events);
       return snapshot;
     } catch (err) {
       const snapshot = emptySnapshot(err instanceof Error ? err.message : 'Unable to sync Jason schedule.', true);

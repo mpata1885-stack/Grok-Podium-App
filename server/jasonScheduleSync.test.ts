@@ -235,7 +235,11 @@ assert.equal(requested.filter((url) => url.includes(`/fsm/jobs/${JOB_UID}`)).len
 assert.equal(requested.filter((url) => url.includes(`/fsm/properties/${PROPERTY_UID}`)).length, 1);
 assert.equal(requested.some((url) => url.includes(BLOCKED_PODIUM_LOCATION_UID)), false);
 assert.equal(requested.every((url) => !url.includes('method=POST')), true);
-assert.equal(listDocs('salesLeads').length, 0);
+const futureLeads = listDocs('salesLeads').filter((row) => row.data.jasonFuture === true);
+assert.equal(futureLeads.length, 1);
+assert.equal(futureLeads[0].data.source, 'Podium (Jason job)');
+assert.equal(futureLeads[0].data.customerName, 'Pat Customer');
+assert.equal(futureLeads[0].data.podiumJobUid, JOB_UID);
 
 const filtered = readJasonSchedule(
   new Date(Date.now() - 60 * 60 * 1000).toISOString(),

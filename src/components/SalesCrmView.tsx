@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Calendar,
   Check,
+  ChevronDown,
   CheckCircle2,
   ExternalLink,
   Flame,
@@ -31,7 +32,7 @@ import {
 } from '../types/hvac';
 import { formatShortDate } from '../utils/scheduling';
 import { leadHasMassSaveDiscount } from '../utils/massSave';
-import { isSalesCrmLead } from '../utils/thirdPartyLeads';
+import { isJasonFutureLead, isSalesCrmLead } from '../utils/thirdPartyLeads';
 import { resolvePodiumUrl } from '../utils/podium';
 import {
   buildCustomerDirectory,
@@ -304,6 +305,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerDirectoryEntry | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+  const [futureOpen, setFutureOpen] = useState(true);
 
   const [podiumLeadIntakePaused, setPodiumLeadIntakePaused] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
@@ -397,7 +399,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   // Active (unsold) metrics for the header strip
   const pipelineMetrics = useMemo(() => {
     const activeLeads = salesLeads.filter(
-      (l) => isSalesCrmLead(l) && (l.status === 'open' || l.status === 'follow_up')
+      (l) => isSalesCrmLead(l) && !isJasonFutureLead(l) && (l.status === 'open' || l.status === 'follow_up')
     );
     const totalEstimates = activeLeads.reduce((sum, l) => sum + l.estimates.length, 0);
     const pipelineValue = activeLeads.reduce((sum, l) => {
@@ -469,7 +471,7 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = salesLeads.filter((lead) => {
-      if (!isSalesCrmLead(lead)) return false;
+      if (!isSalesCrmLead(lead) || isJasonFutureLead(lead)) return false;
       if (statusFilter === 'active') {
         if (lead.status !== 'open' && lead.status !== 'follow_up') return false;
       } else if (statusFilter !== 'all' && lead.status !== statusFilter) {
@@ -519,6 +521,16 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
 
     return list;
   }, [salesLeads, searchQuery, statusFilter, sortDir]);
+
+  const futureLeads = useMemo(() => {
+    return salesLeads
+      .filter((lead) => isSalesCrmLead(lead) && isJasonFutureLead(lead))
+      .sort((a, b) => {
+        const dateCmp = (a.jasonJobStart || a.jasonJobDate || '').localeCompare(b.jasonJobStart || b.jasonJobDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return a.customerName.localeCompare(b.customerName);
+      });
+  }, [salesLeads]);
 
   return (
     <div className="space-y-3">
@@ -612,6 +624,75 @@ export const SalesCrmView: React.FC<SalesCrmViewProps> = ({
           onSave={handleSaveCustomerLookup}
         />
       )}
+
+      <div className="bg-white border border-blue-200/80 rounded-lg overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setFutureOpen((open) => !open)}
+          aria-expanded={futureOpen}
+          className="w-full px-3.5 py-2 bg-blue-50/80 border-b border-blue-200 flex items-center justify-between gap-2 cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Calendar className="w-3.5 h-3.5 text-blue-700" />
+            <span className="text-xs font-bold text-blue-950">Future ({futureLeads.length})</span>
+          </span>
+          <ChevronDown className={`w-3.5 h-3.5 text-blue-700 transition-transform ${futureOpen ? '' : '-rotate-90'}`} />
+        </button>
+        {futureOpen ? (
+          futureLeads.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500">No upcoming Jason jobs from Podium.</div>
+          ) : (
+            <div className="p-2.5 space-y-1.5 bg-slate-50/50">
+              {futureLeads.map((lead) => {
+                const podiumUrl = resolvePodiumUrl(lead.podiumPageUrl, lead.estimatePageUrl);
+                const when = lead.jasonJobStart
+                  ? new Date(lead.jasonJobStart).toLocaleString('en-US', {
+                      timeZone: 'America/New_York',
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : lead.jasonJobDate || '';
+                return (
+                  <article
+                    key={lead.id}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-[13px] font-bold text-slate-900">{lead.customerName}</span>
+                      {lead.customerPhone ? (
+                        <span className="text-[11px] font-mono text-slate-600">{lead.customerPhone}</span>
+                      ) : null}
+                      {when ? <span className="text-[11px] text-slate-600">{when}</span> : null}
+                    </div>
+                    {lead.address ? <div className="text-[11px] text-slate-600">{lead.address}</div> : null}
+                    {lead.jobType || lead.serviceDescription ? (
+                      <div className="text-[11px] text-slate-700">{lead.jobType || lead.serviceDescription}</div>
+                    ) : null}
+                    {lead.notes ? <div className="text-[11px] text-slate-500 whitespace-pre-wrap">{lead.notes}</div> : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-semibold text-blue-800">Podium (Jason job)</span>
+                      {podiumUrl ? (
+                        <a
+                          href={podiumUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900"
+                        >
+                          Open in Podium
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        ) : null}
+      </div>
 
       {/* Condensed Master Leads Container */}
       <div className="bg-white border border-blue-200/80 rounded-lg overflow-hidden">

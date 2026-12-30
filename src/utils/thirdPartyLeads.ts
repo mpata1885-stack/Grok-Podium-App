@@ -19,6 +19,10 @@ export function isThirdPartyLead(
   return isAngiLead(lead) || isScorpionLead(lead);
 }
 
+export function isJasonFutureLead(lead: Pick<SalesLead, 'jasonFuture'>): boolean {
+  return lead.jasonFuture === true;
+}
+
 export function isSalesCrmLead(
   lead: Pick<SalesLead, 'source' | 'angiJobNumber' | 'scorpionDedupeKey' | 'crmBoard'>
 ): boolean {
@@ -43,6 +47,6 @@ export function countOpenThirdPartyLeads(leads: SalesLead[]): number {
 
 export function countOpenSalesCrmLeads(leads: SalesLead[]): number {
   return leads.filter(
-    (lead) => isSalesCrmLead(lead) && (lead.status === 'open' || lead.status === 'follow_up')
+    (lead) => isSalesCrmLead(lead) && !isJasonFutureLead(lead) && (lead.status === 'open' || lead.status === 'follow_up')
   ).length;
 }
