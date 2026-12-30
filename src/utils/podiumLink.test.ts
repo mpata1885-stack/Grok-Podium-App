@@ -174,5 +174,7 @@ const viewSource = readFileSync(
 );
 assert.equal(viewSource.includes('onClick={openNewJobFromPodium}'), true);
 assert.equal(viewSource.includes('focusPodiumLink={focusPodiumLink}'), true);
+assert.equal(viewSource.includes('Add Manually'), false);
+assert.equal(viewSource.includes('Import from Podium'), true);
 
 console.log('Podium link parsing tests passed.');
