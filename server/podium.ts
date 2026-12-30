@@ -4898,6 +4898,22 @@ export function registerPodiumRoutes(app: Express): void {
         });
         return;
       }
+      if (/(^|[._-])(job|visit|appointment)([._-]|$)/i.test(eventType.trim())) {
+        void import('./jasonScheduleSync.ts').then(({ refreshJasonScheduleFromWebhook }) => {
+          refreshJasonScheduleFromWebhook(eventType);
+        });
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: false,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
       const extracted = extractLeadFromEvent(eventType, payload);
       if (webhookEventIsBlankUnknown(eventType, extracted)) {
         markPodiumWebhookEventProcessed(eventId, '', '');
