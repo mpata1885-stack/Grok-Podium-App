@@ -51,7 +51,8 @@ const JOB_UID = '01a2a848-d175-7200-96bc-b1c71468e37c';
 const LIVE_JOB_UID = '01a2c81b-0de8-780a-97ee-4eea3a360c14';
 const LIVE_CONTACT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e417';
 const LIVE_ACCOUNT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e419';
-const LIVE_PROPERTY_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e420';
+const LIVE_PROPERTY_UID = '01a2c818-e9b0-7ec6-83a8-604a39ee1741';
+const LIVE_PHONE = '+14015550123';
 const LIVE_CONVERSATION_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e421';
 const LIVE_LINKED_CONTACT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e418';
 const LOCAL_JOB_UID = '01a2c81b-0de8-780a-97ee-4eea3a360c15';
@@ -214,7 +215,19 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return jsonResponse({ error: 'not found' }, 404);
   }
   if (url.includes(`/fsm/accounts/${LIVE_ACCOUNT_UID}`)) {
-    return jsonResponse({ error: 'not found' }, 404);
+    return jsonResponse({
+      data: {
+        uid: LIVE_ACCOUNT_UID,
+        name: 'West Warwick Household',
+        contacts: [
+          {
+            uid: LIVE_CONTACT_UID,
+            name: 'West Warwick Customer',
+            phoneNumber: LIVE_PHONE,
+          },
+        ],
+      },
+    });
   }
   if (url.includes(`/fsm/accounts?contactUid=${LIVE_CONTACT_UID}`)) {
     return jsonResponse({ data: [] });
@@ -222,9 +235,44 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes(`/fsm/properties/${LIVE_PROPERTY_UID}`)) {
     return jsonResponse({
       data: {
+        name: '20 Pike Street',
+        type: 'residential',
+        address: { line1: '20 Pike Street', city: 'West Warwick', state: 'RI', postalCode: '02893' },
+        description: '',
         uid: LIVE_PROPERTY_UID,
+        createdAt: '2026-12-30T12:00:00.000Z',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        updatedAt: '2026-12-30T12:00:00.000Z',
         accountUid: LIVE_ACCOUNT_UID,
-        address: { line1: '20 Pike Street' },
+        externalId: null,
+        deletedAt: null,
+        archivedAt: null,
+        contacts: [
+          {
+            uid: LIVE_CONTACT_UID,
+            firstName: 'West',
+            lastName: 'Warwick Customer',
+            name: 'West Warwick Customer',
+            phoneNumbers: [LIVE_PHONE],
+            channels: [{ type: 'email', identifier: 'west.warwick@example.com' }],
+          },
+        ],
+        coordinates: null,
+      },
+    });
+  }
+  if (
+    url.includes(`/contacts/${encodeURIComponent(LIVE_PHONE)}`) ||
+    url.includes(`/contacts/${LIVE_PHONE}`) ||
+    url.includes('/contacts/west.warwick@example.com')
+  ) {
+    return jsonResponse({
+      data: {
+        uid: LIVE_CONTACT_UID,
+        name: 'West Warwick Customer',
+        phoneNumbers: [LIVE_PHONE],
+        emails: ['west.warwick@example.com'],
+        conversations: [{ uid: LIVE_CONVERSATION_UID }],
       },
     });
   }
@@ -261,7 +309,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         status: 'unscheduled',
         uid: LIVE_JOB_UID,
         contactUid: LIVE_CONTACT_UID,
-        accountUid: LIVE_ACCOUNT_UID,
+        accountUid: null,
         propertyUid: LIVE_PROPERTY_UID,
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
         title: 'Fixture Repair',
@@ -283,8 +331,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       data: {
         uid: LOCAL_JOB_UID,
         contactUid: LOCAL_CONTACT_UID,
-        accountUid: LIVE_ACCOUNT_UID,
-        propertyUid: LIVE_PROPERTY_UID,
+        accountUid: null,
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
         title: 'Local contact job',
         address: {
@@ -334,19 +381,28 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return jsonResponse({ data: [liveConversation] });
   }
   if (url.includes('/contacts?')) {
-    if (url.includes('limit=')) {
+    if (url.includes('updated_at=')) {
       return jsonResponse({
         data: [
           {
             uid: LIVE_CONTACT_UID,
             name: 'West Warwick Customer',
-            phoneNumbers: ['+14015550123'],
+            phoneNumbers: [LIVE_PHONE],
             emails: ['west.warwick@example.com'],
             conversations: [{ uid: LIVE_CONVERSATION_UID }],
             updatedAt: '2026-12-30T12:00:00.000Z',
           },
         ],
         metadata: {},
+      });
+    }
+    if (url.includes('limit=')) {
+      return jsonResponse({
+        data: [
+          { uid: '01a113a9-0000-7000-8000-000000000001', name: 'Oldest Contact A' },
+          { uid: '01a113a9-0000-7000-8000-000000000099', name: 'Oldest Contact B' },
+        ],
+        metadata: { nextCursor: 'oldest-page-2' },
       });
     }
     if (url.includes(CONTACT_UID) || url.includes(CONVERSATION_UID)) {
@@ -448,6 +504,7 @@ try {
     assert.equal(jobPayload.draft?.neededByDate, '2026-12-31');
     assert.equal(String(jobPayload.draft?.notes || '').includes('morning visit'), true);
 
+    const liveGetsBefore = podiumGets.length;
     const liveJob = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -475,21 +532,29 @@ try {
     assert.equal(String(livePayload.draft?.notes || '').includes('Fix the thing'), true);
     assert.equal(livePayload.draft?.podiumContactUid, LIVE_CONTACT_UID);
     assert.equal(livePayload.draft?.podiumConversationUid, LIVE_CONVERSATION_UID);
+    const liveGets = podiumGets.slice(liveGetsBefore);
     assert.equal(
-      podiumGets.some((url) => url.includes(`/fsm/accounts/${LIVE_ACCOUNT_UID}`)),
+      liveGets.some((url) => url.includes(`/fsm/accounts/${LIVE_ACCOUNT_UID}`)),
       true
     );
     assert.equal(
-      podiumGets.some((url) => url.includes(`/fsm/accounts/${LIVE_CONTACT_UID}`)),
+      liveGets.some((url) => url.includes(`/fsm/accounts/${LIVE_CONTACT_UID}`)),
       false
     );
     assert.equal(
-      podiumGets.some((url) => url.includes(`/fsm/properties/${LIVE_PROPERTY_UID}`)),
+      liveGets.some((url) => url.includes(`/fsm/properties/${LIVE_PROPERTY_UID}`)),
       true
     );
     assert.equal(
-      podiumGets.some((url) => url.includes('/contacts?') && url.includes('limit=')),
+      liveGets.some(
+        (url) =>
+          url.includes(`/contacts/${encodeURIComponent(LIVE_PHONE)}`) || url.includes(`/contacts/${LIVE_PHONE}`)
+      ),
       true
+    );
+    assert.equal(
+      liveGets.some((url) => url.includes('/contacts?') && url.includes('limit=')),
+      false
     );
     assert.equal(listDocs('salesLeads').length, beforeSales);
     assert.equal(podiumWrites.length, 0);
