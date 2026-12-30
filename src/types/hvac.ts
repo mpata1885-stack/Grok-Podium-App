@@ -389,6 +389,8 @@ export interface PlumbingLead {
   lng: number;
   serviceTitanUrl: string;
   podiumUrl?: string;
+  podiumContactUid?: string;
+  podiumConversationUid?: string;
   jobSummary: string;
   notes: string;
   createdDate: string; // YYYY-MM-DD (Date Added)

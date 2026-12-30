@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import {
+  BLOCKED_PODIUM_LOCATION_UID,
+  PREFERRED_PODIUM_LOCATION_UID,
+} from './podiumLocationGuard.ts';
+import type { PodiumPlumbingReadResult } from './podium.ts';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plumbing-podium-autofill-'));
+process.env.DATA_DIR = dataDir;
+process.env.PODIUM_CLIENT_ID = 'test-client-id';
+process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
+process.env.APP_BASE_URL = 'http://127.0.0.1';
+
+const { openStore, putDoc, listDocs, savePodiumConnection } = await import('./store.ts');
+const { mapPodiumDataToPlumbingFields, registerPlumbingPodiumAutofillRoutes } = await import(
+  './plumbingPodiumAutofill.ts'
+);
+const { registerWorkspaceRoutes } = await import('./workspaceApi.ts');
+
+openStore();
+
+savePodiumConnection({
+  accessToken: 'test-token',
+  refreshToken: 'test-refresh',
+  expiresAt: Date.now() + 60 * 60 * 1000,
+  locationUid: PREFERRED_PODIUM_LOCATION_UID,
+});
+
+putDoc('salesLeads', 'lead-keep', {
+  ownerId: 'office',
+  customerName: 'Existing Sales Lead',
+  customerPhone: '5085550100',
+  customerEmail: '',
+  address: '',
+  notes: 'Do not touch',
+  estimates: [],
+  status: 'open',
+  createdDate: '2026-12-01',
+  createdAt: '2026-12-01T12:00:00.000Z',
+  updatedAt: '2026-12-01T12:00:00.000Z',
+});
+
+const CONTACT_UID = '01a0f376-61e5-7646-b631-bbbbbbbbbbbb';
+const CONVERSATION_UID = '01a0f376-61e5-7646-b631-aaaaaaaaaaaa';
+
+const sampleSource: PodiumPlumbingReadResult = {
+  contactUid: CONTACT_UID,
+  conversationUid: CONVERSATION_UID,
+  locationUid: PREFERRED_PODIUM_LOCATION_UID,
+  name: 'Pat Example',
+  phone: '+15085550199',
+  email: 'pat@example.com',
+  extraPhones: ['+15085550100'],
+  extraEmails: [],
+  address: '42 Main St, Chatham, MA 02633',
+  properties: [
+    { uid: 'prop-1', name: 'Home', address: '42 Main St, Chatham, MA 02633' },
+  ],
+  customFields: [{ label: 'Gate code', value: '1234' }],
+  createdAt: '2026-12-20T15:04:00.000Z',
+  messages: [
+    {
+      uid: 'msg-1',
+      body: 'Hi, the 50-gal water heater in the basement is leaking. Can someone come tomorrow morning? This is urgent.',
+      createdAt: '2026-12-21T12:00:00.000Z',
+      inbound: true,
+    },
+  ],
+  podiumUrl: `https://app.podium.com/inbox/redirect-messages/${CONVERSATION_UID}`,
+};
+
+{
+  const mapped = mapPodiumDataToPlumbingFields(sampleSource);
+  assert.equal(mapped.draft.customerName, 'Pat Example');
+  assert.equal(mapped.draft.customerPhone.includes('508'), true);
+  assert.equal(mapped.draft.customerEmail, 'pat@example.com');
+  assert.equal(mapped.draft.address, '42 Main St, Chatham, MA 02633');
+  assert.equal(mapped.draft.jobSummary.toLowerCase().includes('water heater'), true);
+  assert.equal(mapped.draft.notes.includes('Gate code: 1234'), true);
+  assert.equal(mapped.draft.notes.toLowerCase().includes('morning'), true);
+  assert.equal(mapped.draft.neededByDate.length, 10);
+  assert.equal(mapped.draft.isUrgent, true);
+  assert.equal(mapped.draft.createdDate, '2026-12-20');
+  assert.equal(mapped.draft.podiumContactUid, CONTACT_UID);
+  assert.equal(mapped.draft.podiumConversationUid, CONVERSATION_UID);
+  assert.equal(mapped.filledFields.includes('customerName'), true);
+  assert.equal(mapped.summary.includes('Filled'), true);
+}
+
+{
+  const mapped = mapPodiumDataToPlumbingFields({
+    ...sampleSource,
+    name: '',
+    phone: '',
+    email: '',
+    address: '',
+    extraPhones: [],
+    properties: [],
+    customFields: [],
+    createdAt: '',
+    messages: [
+      {
+        uid: 'msg-2',
+        body: 'Please call me at (508) 555-0144. I am at 18 Shore Rd, Orleans, MA 02653. Need a drain cleared.',
+        createdAt: '2026-12-22T12:00:00.000Z',
+        inbound: true,
+      },
+    ],
+  });
+  assert.equal(mapped.draft.customerPhone.includes('555-0144') || mapped.draft.customerPhone.includes('5550144'), true);
+  assert.equal(mapped.draft.address.toLowerCase().includes('shore'), true);
+  assert.equal(mapped.draft.requestedServiceType, 'Drain / clog');
+  assert.equal(mapped.missingFields.includes('customerName'), true);
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const liveContact = {
+  uid: CONTACT_UID,
+  name: 'Pat Example',
+  phoneNumbers: ['+15085550199'],
+  emails: ['pat@example.com'],
+  address: {
+    addressLine1: '42 Main St',
+    city: 'Chatham',
+    state: 'MA',
+    postalCode: '02633',
+  },
+  attributes: [{ label: 'Gate code', value: '1234' }],
+  locationUid: PREFERRED_PODIUM_LOCATION_UID,
+};
+
+const liveConversation = {
+  uid: CONVERSATION_UID,
+  contactUid: CONTACT_UID,
+  contactName: 'Pat Example',
+  locationUid: PREFERRED_PODIUM_LOCATION_UID,
+  createdAt: '2026-12-20T15:04:00.000Z',
+  contact: liveContact,
+  channel: { type: 'sms', identifier: '+15085550199' },
+};
+
+const podiumWrites: string[] = [];
+let mockLocations: Array<{ uid: string; name: string }> = [
+  { uid: PREFERRED_PODIUM_LOCATION_UID, name: 'Monomoy Mechanical' },
+];
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  if (url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost')) {
+    return originalFetch(input, init);
+  }
+  const method = String(init?.method || 'GET').toUpperCase();
+  if (url.includes('api.podium.com') || url.includes('/v4/')) {
+    if (method !== 'GET') podiumWrites.push(`${method} ${url}`);
+  }
+  if (url.includes('/locations')) {
+    return jsonResponse({ data: mockLocations });
+  }
+  if (url.includes(`/conversations/${CONVERSATION_UID}/messages`)) {
+    return jsonResponse({
+      data: [
+        {
+          uid: 'msg-1',
+          body: 'Water heater is leaking. Can you come tomorrow morning? Urgent.',
+          createdAt: '2026-12-21T12:00:00.000Z',
+        },
+      ],
+    });
+  }
+  if (url.includes(`/conversations/${CONVERSATION_UID}`)) {
+    return jsonResponse({ data: liveConversation });
+  }
+  if (url.includes(`/contacts/${CONTACT_UID}`) || url.includes(`/contacts/${CONVERSATION_UID}`)) {
+    return jsonResponse({ data: liveContact });
+  }
+  if (url.includes('/fsm/')) {
+    return jsonResponse({ data: [] });
+  }
+  if (url.includes('/conversations?')) {
+    return jsonResponse({ data: [liveConversation] });
+  }
+  if (url.includes('/contacts')) {
+    return jsonResponse({ data: liveContact });
+  }
+  return jsonResponse({ data: [] });
+}) as typeof fetch;
+
+async function withServer(handler: (baseUrl: string) => Promise<void>): Promise<void> {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as express.Request & { actor: { uid: string; email: string; name: string; role: 'admin' } }).actor = {
+      uid: 'user:test',
+      email: 'matt@example.com',
+      name: 'Matt',
+      role: 'admin',
+    };
+    next();
+  });
+  registerWorkspaceRoutes(app);
+  registerPlumbingPodiumAutofillRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Unable to bind test server.');
+  try {
+    await handler(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+}
+
+try {
+  await withServer(async (baseUrl) => {
+    const beforeSales = listDocs('salesLeads').length;
+    const beforePlumbing = listDocs('plumbingLeads').length;
+    const response = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        link: `https://app.podium.com/inbox/redirect-messages/${CONVERSATION_UID}`,
+      }),
+    });
+    const payload = (await response.json()) as {
+      draft?: { customerName?: string; jobSummary?: string; podiumConversationUid?: string };
+      error?: string;
+    };
+    assert.equal(response.status, 200, payload.error || 'autofill failed');
+    assert.equal(payload.draft?.customerName, 'Pat Example');
+    assert.equal(String(payload.draft?.jobSummary || '').toLowerCase().includes('water heater'), true);
+    assert.equal(payload.draft?.podiumConversationUid, CONVERSATION_UID);
+    assert.equal(listDocs('salesLeads').length, beforeSales);
+    assert.equal(listDocs('plumbingLeads').length, beforePlumbing);
+    assert.equal(
+      listDocs('salesLeads').some((row) => String(row.data.podiumContactUid || '') === CONTACT_UID),
+      false
+    );
+    assert.equal(podiumWrites.length, 0);
+
+    const contactResponse = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: CONTACT_UID }),
+    });
+    assert.equal(contactResponse.status, 200);
+    assert.equal(listDocs('salesLeads').length, beforeSales);
+  });
+
+  savePodiumConnection({ locationUid: BLOCKED_PODIUM_LOCATION_UID });
+  mockLocations = [{ uid: BLOCKED_PODIUM_LOCATION_UID, name: 'Test Location A' }];
+  await withServer(async (baseUrl) => {
+    const blocked = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: CONVERSATION_UID }),
+    });
+    assert.equal(blocked.status, 409);
+    const body = (await blocked.json()) as { error?: string };
+    assert.equal(
+      String(body.error || '').toLowerCase().includes('test location a') ||
+        String(body.error || '').toLowerCase().includes('blocked'),
+      true
+    );
+    assert.equal(listDocs('salesLeads').length, 1);
+  });
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+console.log('Plumbing Podium autofill tests passed.');

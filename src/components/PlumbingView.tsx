@@ -27,7 +27,7 @@ import {
   formatShortDate,
   toDateString,
 } from '../utils/scheduling';
-import { resolvePodiumUrl } from '../utils/podium';
+import { podiumConversationUrl, resolvePodiumUrl } from '../utils/podium';
 import { buildCustomerDirectory } from '../utils/customerDirectory';
 import { ImportPlumbingLeadModal } from './ImportPlumbingLeadModal';
 import { PlumbingLeadModal } from './PlumbingLeadModal';
@@ -395,7 +395,11 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
         <div className="space-y-2.5">
           {filteredLeads.map((lead) => {
             const town = extractTownFromAddress(lead.address);
-            const safeStUrl = resolvePodiumUrl(lead.podiumUrl, lead.serviceTitanUrl);
+            const safeStUrl = resolvePodiumUrl(
+              podiumConversationUrl(lead.podiumConversationUid),
+              lead.podiumUrl,
+              lead.serviceTitanUrl
+            );
             const isOverdue =
               lead.status !== 'completed' &&
               Boolean(lead.neededByDate) &&
@@ -600,6 +604,7 @@ export const PlumbingView: React.FC<PlumbingViewProps> = ({
       <PlumbingLeadModal
         open={modalOpen}
         lead={editingLead}
+        getIdToken={getIdToken}
         onClose={() => {
           setModalOpen(false);
           setEditingLead(null);
