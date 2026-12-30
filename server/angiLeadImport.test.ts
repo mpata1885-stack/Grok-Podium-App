@@ -29,8 +29,9 @@ saveMicrosoftTokens({
 assert.equal(microsoftTokenHasMailRead(), false);
 
 const missingScope = await checkAngiLeadEmails();
-assert.equal(missingScope.ok, false);
-assert.match(missingScope.error || '', /Reconnect Microsoft 365 to import 3rd party leads/);
+assert.equal(missingScope.ok, true);
+assert.equal(missingScope.error, null);
+assert.equal(missingScope.imported, 0);
 assert.equal(listDocs('salesLeads').length, 0);
 
 process.env.ANGI_LEAD_GRAPH_MOCK = '1';

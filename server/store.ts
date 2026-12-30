@@ -152,6 +152,14 @@ export function openStore(): DatabaseSync {
   ensureColumn(db, 'estimates', 'emailed_to', 'TEXT');
   ensureColumn(db, 'estimates', 'email_send_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'estimates', 'system_summary', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'angi_processed_messages', 'internet_message_id', 'TEXT');
+  ensureColumn(db, 'scorpion_processed_messages', 'internet_message_id', 'TEXT');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_internet
+      ON angi_processed_messages (internet_message_id);
+    CREATE INDEX IF NOT EXISTS idx_scorpion_processed_messages_internet
+      ON scorpion_processed_messages (internet_message_id);
+  `);
   return db;
 }
 
@@ -819,37 +827,66 @@ export interface AngiProcessedMessageRow {
   leadId: string;
   outcome: string;
   processedAt: number;
+  internetMessageId?: string;
 }
 
-export function getAngiProcessedMessage(graphMessageId: string): AngiProcessedMessageRow | null {
-  const row = openStore()
-    .prepare(
-      `SELECT graph_message_id, job_number, lead_id, outcome, processed_at
-       FROM angi_processed_messages WHERE graph_message_id = ?`
-    )
-    .get(graphMessageId) as Record<string, unknown> | undefined;
-  if (!row) return null;
+function angiProcessedFromRow(row: Record<string, unknown>): AngiProcessedMessageRow {
   return {
     graphMessageId: asString(row.graph_message_id),
     jobNumber: asString(row.job_number),
     leadId: asString(row.lead_id),
     outcome: asString(row.outcome),
     processedAt: asNumber(row.processed_at),
+    internetMessageId: asString(row.internet_message_id) || undefined,
   };
+}
+
+export function getAngiProcessedMessage(graphMessageId: string): AngiProcessedMessageRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, job_number, lead_id, outcome, processed_at, internet_message_id
+       FROM angi_processed_messages WHERE graph_message_id = ?`
+    )
+    .get(graphMessageId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return angiProcessedFromRow(row);
+}
+
+export function getAngiProcessedMessageByInternetMessageId(
+  internetMessageId: string
+): AngiProcessedMessageRow | null {
+  const needle = String(internetMessageId || '').trim();
+  if (!needle) return null;
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, job_number, lead_id, outcome, processed_at, internet_message_id
+       FROM angi_processed_messages WHERE internet_message_id = ?`
+    )
+    .get(needle) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return angiProcessedFromRow(row);
 }
 
 export function saveAngiProcessedMessage(row: AngiProcessedMessageRow): void {
   openStore()
     .prepare(
-      `INSERT INTO angi_processed_messages (graph_message_id, job_number, lead_id, outcome, processed_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO angi_processed_messages (graph_message_id, job_number, lead_id, outcome, processed_at, internet_message_id)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(graph_message_id) DO UPDATE SET
          job_number = excluded.job_number,
          lead_id = excluded.lead_id,
          outcome = excluded.outcome,
-         processed_at = excluded.processed_at`
+         processed_at = excluded.processed_at,
+         internet_message_id = COALESCE(NULLIF(excluded.internet_message_id, ''), angi_processed_messages.internet_message_id)`
     )
-    .run(row.graphMessageId, row.jobNumber, row.leadId, row.outcome, row.processedAt);
+    .run(
+      row.graphMessageId,
+      row.jobNumber,
+      row.leadId,
+      row.outcome,
+      row.processedAt,
+      String(row.internetMessageId || '').trim()
+    );
 }
 
 export function countImportedAngiLeads(): number {
@@ -865,37 +902,66 @@ export interface ScorpionProcessedMessageRow {
   leadId: string;
   outcome: string;
   processedAt: number;
+  internetMessageId?: string;
 }
 
-export function getScorpionProcessedMessage(graphMessageId: string): ScorpionProcessedMessageRow | null {
-  const row = openStore()
-    .prepare(
-      `SELECT graph_message_id, dedupe_key, lead_id, outcome, processed_at
-       FROM scorpion_processed_messages WHERE graph_message_id = ?`
-    )
-    .get(graphMessageId) as Record<string, unknown> | undefined;
-  if (!row) return null;
+function scorpionProcessedFromRow(row: Record<string, unknown>): ScorpionProcessedMessageRow {
   return {
     graphMessageId: asString(row.graph_message_id),
     dedupeKey: asString(row.dedupe_key),
     leadId: asString(row.lead_id),
     outcome: asString(row.outcome),
     processedAt: asNumber(row.processed_at),
+    internetMessageId: asString(row.internet_message_id) || undefined,
   };
+}
+
+export function getScorpionProcessedMessage(graphMessageId: string): ScorpionProcessedMessageRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, dedupe_key, lead_id, outcome, processed_at, internet_message_id
+       FROM scorpion_processed_messages WHERE graph_message_id = ?`
+    )
+    .get(graphMessageId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return scorpionProcessedFromRow(row);
+}
+
+export function getScorpionProcessedMessageByInternetMessageId(
+  internetMessageId: string
+): ScorpionProcessedMessageRow | null {
+  const needle = String(internetMessageId || '').trim();
+  if (!needle) return null;
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, dedupe_key, lead_id, outcome, processed_at, internet_message_id
+       FROM scorpion_processed_messages WHERE internet_message_id = ?`
+    )
+    .get(needle) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return scorpionProcessedFromRow(row);
 }
 
 export function saveScorpionProcessedMessage(row: ScorpionProcessedMessageRow): void {
   openStore()
     .prepare(
-      `INSERT INTO scorpion_processed_messages (graph_message_id, dedupe_key, lead_id, outcome, processed_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO scorpion_processed_messages (graph_message_id, dedupe_key, lead_id, outcome, processed_at, internet_message_id)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(graph_message_id) DO UPDATE SET
          dedupe_key = excluded.dedupe_key,
          lead_id = excluded.lead_id,
          outcome = excluded.outcome,
-         processed_at = excluded.processed_at`
+         processed_at = excluded.processed_at,
+         internet_message_id = COALESCE(NULLIF(excluded.internet_message_id, ''), scorpion_processed_messages.internet_message_id)`
     )
-    .run(row.graphMessageId, row.dedupeKey, row.leadId, row.outcome, row.processedAt);
+    .run(
+      row.graphMessageId,
+      row.dedupeKey,
+      row.leadId,
+      row.outcome,
+      row.processedAt,
+      String(row.internetMessageId || '').trim()
+    );
 }
 
 export function countImportedScorpionLeads(): number {
