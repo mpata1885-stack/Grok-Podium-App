@@ -87,12 +87,22 @@ export function syncJasonFutureLeadsFromSchedule(events: JasonScheduleEvent[], n
       continue;
     }
 
+    const incomingName = String(event.customerName || '').trim();
+    const existingName = String(existing?.data.customerName || '').trim();
+    const title = String(event.title || event.jobType || '').trim();
+    const incomingNameIsTitle = Boolean(title) && incomingName.toLowerCase() === title.toLowerCase();
+    const customerName =
+      incomingName && !incomingNameIsTitle && incomingName !== 'Customer'
+        ? incomingName
+        : existingName && existingName.toLowerCase() !== title.toLowerCase()
+          ? existingName
+          : incomingName || 'Unnamed Lead';
     const payload = {
       ...(existing?.data || {}),
       ownerId: String(existing?.data.ownerId || 'podium'),
-      customerName: event.customerName || 'Unnamed Lead',
-      customerPhone: event.phone || '',
-      address: event.address || '',
+      customerName,
+      customerPhone: event.phone || String(existing?.data.customerPhone || ''),
+      address: event.address || String(existing?.data.address || ''),
       notes: event.notes || '',
       jobType: event.jobType || event.title || '',
       serviceDescription: event.jobType || event.title || '',

@@ -54,6 +54,18 @@ assert.equal(created?.data.source, 'Podium (Jason job)');
 assert.equal(created?.data.customerPhone, '5085550199');
 assert.equal(created?.data.podiumVisitUid, 'visit-1');
 
+putDoc('salesLeads', created!.id, {
+  ...created!.data,
+  customerName: 'No Heat',
+  address: '',
+  customerPhone: '',
+});
+const corrected = syncJasonFutureLeadsFromSchedule([futureEvent], new Date('2026-12-30T15:00:00.000Z'));
+assert.equal(corrected.updated, 1);
+assert.equal(getDoc('salesLeads', created!.id)?.customerName, 'Pat Customer');
+assert.equal(getDoc('salesLeads', created!.id)?.address, '12 Main Street, Hyannis, MA, 02601');
+assert.equal(getDoc('salesLeads', created!.id)?.customerPhone, '5085550199');
+
 const second = syncJasonFutureLeadsFromSchedule(
   [{ ...futureEvent, start: '2027-01-02T15:00:00.000Z', notes: 'Rescheduled' }],
   new Date('2026-12-30T15:00:00.000Z')

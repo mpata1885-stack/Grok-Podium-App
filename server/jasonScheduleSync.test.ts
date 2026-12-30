@@ -156,9 +156,18 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       data: {
         uid: PROPERTY_UID,
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
-        contacts: [{ uid: 'contact-1', name: 'Pat Customer', phone: '5085550199' }],
+        contacts: [{ contactUid: 'contact-1', relationship: 'owner' }],
       },
       metadata: {},
+    });
+  }
+  if (url.includes('/v4/contacts/contact-1')) {
+    return json({
+      data: {
+        uid: 'contact-1',
+        name: 'Pat Customer',
+        phoneNumbers: ['5085550199'],
+      },
     });
   }
   if (url.includes('/v4/fsm/job_notes')) {
