@@ -22,6 +22,7 @@ import {
 import { CrewManagerView } from './CrewManagerView';
 import { AngiLeadsCard } from './AngiLeadsCard';
 import { Microsoft365Card } from './Microsoft365Card';
+import { InstallAppCard } from './InstallAppCard';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -102,6 +103,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="space-y-6">
       <Microsoft365Card onToast={() => undefined} />
       <AngiLeadsCard />
+      <InstallAppCard />
 
       {/* Appearance & Dark Mode */}
       <section className="bg-white border border-blue-200 rounded-lg p-5">

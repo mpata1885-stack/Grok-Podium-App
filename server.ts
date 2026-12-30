@@ -1516,8 +1516,78 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    const sendDistFile = (
+      res: express.Response,
+      relativePath: string,
+      contentType: string,
+      extraHeaders?: Record<string, string>
+    ) => {
+      const filePath = path.join(distDir, relativePath);
+      res.setHeader('Content-Type', contentType);
+      if (extraHeaders) {
+        for (const [header, value] of Object.entries(extraHeaders)) {
+          res.setHeader(header, value);
+        }
+      }
+      res.sendFile(filePath, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).end();
+        }
+      });
+    };
+
+    app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
+      sendDistFile(res, 'manifest.webmanifest', 'application/manifest+json; charset=utf-8', {
+        'Cache-Control': 'no-cache',
+      });
+    });
+    app.get('/sw.js', (_req, res) => {
+      sendDistFile(res, 'sw.js', 'application/javascript; charset=utf-8', {
+        'Cache-Control': 'no-cache',
+        'Service-Worker-Allowed': '/',
+      });
+    });
+    app.get('/favicon.ico', (_req, res) => {
+      sendDistFile(res, 'favicon.ico', 'image/x-icon', {
+        'Cache-Control': 'public, max-age=86400',
+      });
+    });
+    app.get('/icons/:fileName', (req, res) => {
+      const fileName = path.basename(req.params.fileName);
+      if (!/^[A-Za-z0-9._-]+\.png$/.test(fileName)) {
+        res.status(404).end();
+        return;
+      }
+      sendDistFile(res, path.join('icons', fileName), 'image/png', {
+        'Cache-Control': 'public, max-age=86400',
+      });
+    });
+
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.webmanifest') || filePath.endsWith('manifest.json')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+          if (filePath.endsWith(`${path.sep}sw.js`) || filePath.endsWith('/sw.js')) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Service-Worker-Allowed', '/');
+          }
+        },
+      })
+    );
+    app.get('*', (req, res) => {
+      if (
+        req.path === '/sw.js' ||
+        req.path === '/manifest.webmanifest' ||
+        req.path === '/manifest.json' ||
+        req.path === '/favicon.ico' ||
+        req.path.startsWith('/icons/')
+      ) {
+        res.status(404).end();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
