@@ -50,6 +50,8 @@ const CONVERSATION_UID = '01a0f376-61e5-7646-b631-aaaaaaaaaaaa';
 const JOB_UID = '01a2a848-d175-7200-96bc-b1c71468e37c';
 const LIVE_JOB_UID = '01a2c81b-0de8-780a-97ee-4eea3a360c14';
 const LIVE_CONTACT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e417';
+const LIVE_ACCOUNT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e419';
+const LIVE_LINKED_CONTACT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e418';
 const OWNER_JOB_LINK =
   'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&viewAllLocations=false&_s=hv_jb_e&_sid=01a2a848-d175-7200-96bc-b1c71468e37c';
 const LIVE_JOB_LINK =
@@ -191,33 +193,48 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes(`/contacts/${CONTACT_UID}`) || url.includes(`/contacts/${CONVERSATION_UID}`)) {
     return jsonResponse({ data: liveContact });
   }
-  if (url.includes(`/contacts/${LIVE_CONTACT_UID}`)) {
-    return jsonResponse({ data: { uid: LIVE_CONTACT_UID } });
+  if (url.includes(`/contacts/${LIVE_CONTACT_UID}`) || url.includes(`/fsm/contacts/${LIVE_CONTACT_UID}`)) {
+    return jsonResponse({ error: 'not found' }, 404);
   }
-  if (url.includes(`/fsm/accounts/${LIVE_CONTACT_UID}`) || url.includes(`/fsm/customers/${LIVE_CONTACT_UID}`)) {
+  if (
+    url.includes(`/fsm/accounts/${LIVE_CONTACT_UID}`) ||
+    url.includes(`/fsm/customers/${LIVE_CONTACT_UID}`)
+  ) {
+    return jsonResponse({ error: 'not found' }, 404);
+  }
+  if (url.includes(`/fsm/accounts/${LIVE_ACCOUNT_UID}/contacts`) || url.includes(`/fsm/contacts?accountUid=${LIVE_ACCOUNT_UID}`)) {
+    return jsonResponse({
+      data: [{ contactUid: LIVE_LINKED_CONTACT_UID, role: 'owner' }],
+    });
+  }
+  if (url.includes(`/fsm/accounts/${LIVE_ACCOUNT_UID}`) || url.includes(`/fsm/customers/${LIVE_ACCOUNT_UID}`)) {
     return jsonResponse({
       data: {
-        uid: LIVE_CONTACT_UID,
-        name: 'West Warwick Customer',
-        contacts: [{ role: 'owner', contactUid: '01a2c818-e910-72c2-ae82-d4d4a2e3e418' }],
+        uid: LIVE_ACCOUNT_UID,
+        name: 'West Warwick Household',
+        contacts: [{ role: 'owner', contactUid: LIVE_LINKED_CONTACT_UID }],
       },
     });
   }
-  if (url.includes('/contacts/01a2c818-e910-72c2-ae82-d4d4a2e3e418')) {
+  if (url.includes(`/contacts/${LIVE_LINKED_CONTACT_UID}`) || url.includes(`/fsm/contacts/${LIVE_LINKED_CONTACT_UID}`)) {
     return jsonResponse({
       data: {
-        uid: '01a2c818-e910-72c2-ae82-d4d4a2e3e418',
-        name: 'West Warwick Customer',
-        phoneNumbers: ['+14015550123'],
-        emails: ['west.warwick@example.com'],
+        uid: LIVE_LINKED_CONTACT_UID,
+        firstName: 'West',
+        lastName: 'Warwick Customer',
+        displayName: 'West Warwick Customer',
+        phones: [{ type: 'phone', identifier: '+14015550123' }],
+        channels: [{ type: 'email', identifier: 'west.warwick@example.com' }],
       },
     });
   }
   if (url.includes(`/fsm/jobs/${LIVE_JOB_UID}`)) {
     return jsonResponse({
       data: {
+        status: 'unscheduled',
         uid: LIVE_JOB_UID,
         contactUid: LIVE_CONTACT_UID,
+        accountUid: LIVE_ACCOUNT_UID,
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
         title: 'Fixture Repair',
         description: '',
@@ -230,6 +247,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         },
         createdAt: '2026-12-30T12:00:00.000Z',
       },
+      metadata: {},
     });
   }
   if (url.includes(`/fsm/jobs/${JOB_UID}`)) {
@@ -269,8 +287,27 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/conversations?')) {
     return jsonResponse({ data: [liveConversation] });
   }
-  if (url.includes('/contacts')) {
-    return jsonResponse({ data: liveContact });
+  if (url.includes('/contacts?')) {
+    if (url.includes(LIVE_LINKED_CONTACT_UID)) {
+      return jsonResponse({
+        data: [
+          {
+            uid: LIVE_LINKED_CONTACT_UID,
+            firstName: 'West',
+            lastName: 'Warwick Customer',
+            phones: [{ type: 'phone', identifier: '+14015550123' }],
+            channels: [{ type: 'email', identifier: 'west.warwick@example.com' }],
+          },
+        ],
+      });
+    }
+    if (url.includes(CONTACT_UID) || url.includes(CONVERSATION_UID)) {
+      return jsonResponse({ data: [liveContact] });
+    }
+    return jsonResponse({ data: [] });
+  }
+  if (url.includes('/contacts/') || url.includes('/fsm/contacts/')) {
+    return jsonResponse({ error: 'not found' }, 404);
   }
   return jsonResponse({ data: [] });
 }) as typeof fetch;
@@ -387,7 +424,7 @@ try {
     assert.equal(livePayload.draft?.address, '20 Pike Street, West Warwick, RI, 02893');
     assert.equal(livePayload.draft?.jobSummary, 'Fixture Repair');
     assert.equal(String(livePayload.draft?.notes || '').includes('Fix the thing'), true);
-    assert.equal(Boolean(livePayload.draft?.podiumContactUid), true);
+    assert.equal(livePayload.draft?.podiumContactUid, LIVE_LINKED_CONTACT_UID);
     assert.equal(listDocs('salesLeads').length, beforeSales);
     assert.equal(podiumWrites.length, 0);
 
