@@ -1,7 +1,12 @@
 import { addDays, getDateRange, getMondayOfWeek, parseDateString, toDateString } from './scheduling.ts';
 
 export const JASON_SCHEDULE_WEEKDAY_COUNT = 5;
-export const JASON_SCHEDULE_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+export const JASON_SCHEDULE_START_HOUR = 7;
+export const JASON_SCHEDULE_END_HOUR = 18;
+export const JASON_SCHEDULE_HOURS = Array.from(
+  { length: JASON_SCHEDULE_END_HOUR - JASON_SCHEDULE_START_HOUR + 1 },
+  (_, index) => JASON_SCHEDULE_START_HOUR + index
+);
 
 export function getJasonScheduleMonday(date: Date = new Date()): string {
   return getMondayOfWeek(toDateString(date));
