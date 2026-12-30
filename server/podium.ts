@@ -4008,18 +4008,52 @@ function contactRecordMatchesUid(record: JsonRecord, contactUid: string): boolea
   return [mapped.uid, firstString(record.uid, record.id, record.contactUid)].includes(contactUid);
 }
 
+function propertyContactUid(value: unknown): string {
+  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  const record = asRecord(value);
+  return firstString(record.uid, record.contactUid, record.contact_uid, record.id);
+}
+
+function pickPropertyContact(contacts: unknown[], contactUid: string): unknown {
+  if (contactUid) {
+    const matched = contacts.find((item) => propertyContactUid(item) === contactUid);
+    if (matched) return matched;
+  }
+  const primary = contacts.find((item) => {
+    const record = asRecord(item);
+    const role = firstString(record.role, record.type, record.kind).toLowerCase();
+    return record.primary === true || record.isPrimary === true || role === 'primary' || role === 'owner';
+  });
+  return primary || contacts[0];
+}
+
+function recentContactsUpdatedAt(createdAt: string): string {
+  const parsed = Date.parse(createdAt);
+  const base = Number.isFinite(parsed) ? parsed : Date.now();
+  return new Date(base - 2 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function contactListLooksOldestFirst(rows: JsonRecord[]): boolean {
+  const uids = rows.map((row) => firstString(row.uid, row.id)).filter(Boolean);
+  if (uids.length < 2) return false;
+  return uids[0] < uids[uids.length - 1];
+}
+
 async function findPodiumContactInList(
   contactUid: string,
-  locationUid: string
+  locationUid: string,
+  createdAt = ''
 ): Promise<JsonRecord | null> {
   const uid = contactUid.trim();
   if (!uid) return null;
   const withLocation = new URLSearchParams({ limit: '100' });
   if (locationUid) withLocation.set('locationUid', locationUid);
+  const updatedAt = recentContactsUpdatedAt(createdAt);
   const attempts = [
+    `/contacts?${withLocation.toString()}&sort=-createdAt`,
     `/contacts?${withLocation.toString()}&order=desc`,
+    `/contacts?limit=100&updated_at=${encodeURIComponent(updatedAt)}`,
     `/contacts?${withLocation.toString()}`,
-    '/contacts?limit=100&order=desc',
     '/contacts?limit=100',
   ].filter((path, index, all) => all.indexOf(path) === index);
 
@@ -4047,6 +4081,15 @@ async function findPodiumContactInList(
           });
           return match;
         }
+        if (page === 0 && contactListLooksOldestFirst(rows) && !path.includes('updated_at=')) {
+          console.log('Podium job contact list is oldest-first; trying next list strategy', {
+            path,
+            contactUid: uid,
+            firstUid: firstString(rows[0]?.uid, rows[0]?.id),
+            lastUid: firstString(rows[rows.length - 1]?.uid, rows[rows.length - 1]?.id),
+          });
+          break;
+        }
         const next = nextCursor(result.json);
         if (!next || rows.length === 0) break;
         cursor = next;
@@ -4061,7 +4104,6 @@ async function findPodiumContactInList(
     }
     if (pathWorked) {
       console.log('Podium job contact list exhausted', { contactUid: uid, path });
-      return null;
     }
   }
   return null;
@@ -4136,7 +4178,84 @@ async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<Podiu
     }
   };
 
-  if (contactUid) {
+  let resolvedAccountUid = accountUid;
+
+  if (propertyUid) {
+    const property = await lookup(`/fsm/properties/${encodeURIComponent(propertyUid)}`);
+    const propertyRecord = asRecord(property.rows[0] || property.payload);
+    const propertyContacts = asArray(propertyRecord.contacts);
+    const firstContact = propertyContacts[0];
+    console.log('Podium job property lookup keys', {
+      propertyUid,
+      status: property.status,
+      keys: Object.keys(propertyRecord),
+      contactCount: propertyContacts.length,
+      contacts0Keys: Object.keys(asRecord(firstContact)),
+      contacts0Type: firstContact == null ? null : typeof firstContact,
+    });
+    if (propertyContacts.length > 0 && typeof firstContact !== 'object') {
+      console.log('Podium job property contacts are uid-only', {
+        propertyUid,
+        contactCount: propertyContacts.length,
+        firstType: typeof firstContact,
+      });
+    }
+    const propertyAccountUid = uidFromRecord(propertyRecord, ['accountUid', 'account_uid', 'account']);
+    if (propertyAccountUid && !resolvedAccountUid) {
+      resolvedAccountUid = propertyAccountUid;
+      job.accountUid = propertyAccountUid;
+    }
+    const picked = pickPropertyContact(propertyContacts, contactUid);
+    if (picked && typeof picked === 'object') {
+      applyRecord(asRecord(picked), contactUid || propertyContactUid(picked));
+    } else if (typeof picked === 'string' && picked && !job.contactUid) {
+      job.contactUid = picked;
+    }
+  }
+
+  if (resolvedAccountUid) {
+    const account = await lookup(`/fsm/accounts/${encodeURIComponent(resolvedAccountUid)}`);
+    const accountRecord = asRecord(account.rows[0] || account.payload);
+    console.log('Podium job account lookup keys', {
+      accountUid: resolvedAccountUid,
+      status: account.status,
+      keys: Object.keys(accountRecord),
+      contacts0Keys: Object.keys(asRecord(asArray(accountRecord.contacts)[0])),
+    });
+    const accountName = personNameFromRecord(accountRecord);
+    if (accountName && !job.customerName) job.customerName = accountName;
+    const accountContacts = asArray(accountRecord.contacts);
+    const pickedAccountContact = pickPropertyContact(accountContacts, contactUid || job.contactUid);
+    if (pickedAccountContact && typeof pickedAccountContact === 'object') {
+      applyRecord(asRecord(pickedAccountContact), contactUid || propertyContactUid(pickedAccountContact));
+    }
+    if (!jobCustomerFieldsComplete(job)) {
+      const nestedContacts = await lookup(`/fsm/accounts/${encodeURIComponent(resolvedAccountUid)}/contacts`);
+      const pickedNested = pickPropertyContact(nestedContacts.rows, contactUid || job.contactUid);
+      if (pickedNested && typeof pickedNested === 'object') {
+        applyRecord(asRecord(pickedNested), contactUid || propertyContactUid(pickedNested));
+      }
+    }
+  } else {
+    console.log('Podium job accountUid missing; skipped GET /fsm/accounts/{accountUid}');
+  }
+
+  if ((job.customerPhone || job.customerEmail) && (!job.conversationUid || !jobCustomerFieldsComplete(job))) {
+    const identifiers = [
+      normalizePhoneForPodium(job.customerPhone),
+      job.customerPhone.trim(),
+      job.customerEmail.trim(),
+    ].filter((value, index, all) => value && all.indexOf(value) === index);
+    for (const identifier of identifiers) {
+      const contact = await lookup(`/contacts/${encodeURIComponent(identifier)}`);
+      if (contact.rows[0]) {
+        applyRecord(contact.rows[0], contactUid || job.contactUid);
+        if (job.conversationUid || jobCustomerFieldsComplete(job)) break;
+      }
+    }
+  }
+
+  if (contactUid && !jobCustomerFieldsComplete(job)) {
     const local = localSyncedPodiumContact(contactUid);
     console.log('Podium job local contact lookup', {
       contactUid,
@@ -4155,24 +4274,8 @@ async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<Podiu
   }
 
   if (contactUid && !jobCustomerFieldsComplete(job)) {
-    const listed = await findPodiumContactInList(contactUid, job.locationUid);
+    const listed = await findPodiumContactInList(contactUid, job.locationUid, job.createdAt);
     if (listed) applyRecord(listed, contactUid);
-  }
-
-  if (accountUid) {
-    const account = await lookup(`/fsm/accounts/${encodeURIComponent(accountUid)}`);
-    console.log('Podium job account lookup keys', {
-      accountUid,
-      status: account.status,
-      keys: Object.keys(asRecord(account.rows[0] || account.payload)),
-    });
-    for (const row of account.rows) applyRecord(row);
-    if (!jobCustomerFieldsComplete(job)) {
-      const accountContacts = await lookup(`/fsm/accounts/${encodeURIComponent(accountUid)}/contacts`);
-      for (const row of accountContacts.rows) applyRecord(row);
-    }
-  } else {
-    console.log('Podium job accountUid missing; skipped GET /fsm/accounts/{accountUid}');
   }
 
   if (contactUid) {
@@ -4190,17 +4293,9 @@ async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<Podiu
         ? accountsByContact.payload.data.length
         : accountsByContact.rows.length,
     });
-    for (const row of accountsByContact.rows) applyRecord(row);
-  }
-
-  if (propertyUid) {
-    const property = await lookup(`/fsm/properties/${encodeURIComponent(propertyUid)}`);
-    console.log('Podium job property lookup keys', {
-      propertyUid,
-      status: property.status,
-      keys: Object.keys(asRecord(property.rows[0] || property.payload)),
-    });
-    for (const row of property.rows) applyRecord(row);
+    if (!jobCustomerFieldsComplete(job)) {
+      for (const row of accountsByContact.rows) applyRecord(row);
+    }
   }
 
   return job;
