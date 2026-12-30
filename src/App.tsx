@@ -9,7 +9,6 @@ import {
   ClipboardList,
   Droplets,
   Inbox,
-  LayoutDashboard,
   Leaf,
   Loader2,
   Link2,
@@ -155,7 +154,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 }) => {
   const placesLib = useMapsLibrary('places');
 
-  const [activeNav, setActiveNav] = useState<NavSection>('estimates');
+  const [activeNav, setActiveNav] = useState<NavSection>(() =>
+    typeof window !== 'undefined' && isInAppEstimatesPath(window.location.pathname) ? 'estimates' : 'overview'
+  );
   const [activeEstimate, setActiveEstimate] = useState<HvacEstimate | null>(null);
   const [openingEstimate, setOpeningEstimate] = useState(() =>
     Boolean(typeof window !== 'undefined' && readInAppEstimateId(window.location.pathname))
@@ -939,11 +940,6 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
       collapsible: true,
       items: [
         {
-          id: 'overview',
-          label: 'Install Overview',
-          icon: <LayoutDashboard className="w-4 h-4" />,
-        },
-        {
           id: 'installs',
           label: 'Dispatch',
           icon: <CalendarRange className="w-4 h-4" />,
@@ -1059,6 +1055,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
 
   const openNav = (id: NavSection) => {
     setActiveNav(id);
+    setMobileMenuOpen(false);
     if (id !== 'estimates') {
       setActiveEstimate(null);
       setOpeningEstimate(false);
@@ -1117,18 +1114,24 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           {sidebarCollapsed ? (
             <button
               type="button"
-              onClick={toggleSidebar}
-              title="Expand side menu"
-              aria-label="Expand side menu"
+              onClick={() => openNav('overview')}
+              title="Go to Install Overview"
+              aria-label="Go to Install Overview"
               className="cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/70"
             >
               <AppLogoMark size="sm" />
             </button>
           ) : (
             <>
-              <div className="flex items-center min-w-0">
+              <button
+                type="button"
+                onClick={() => openNav('overview')}
+                title="Go to Install Overview"
+                aria-label="Go to Install Overview"
+                className="flex items-center min-w-0 cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/70"
+              >
                 <AppLogoMark size="md" />
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={toggleSidebar}
@@ -1307,9 +1310,15 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
               <div className="w-1/2 bg-blue-600" />
             </div>
             <div className="px-4 py-3 flex items-center justify-between border-b border-blue-800/80">
-              <div className="flex items-center min-w-0">
+              <button
+                type="button"
+                onClick={() => openNav('overview')}
+                title="Go to Install Overview"
+                aria-label="Go to Install Overview"
+                className="flex items-center min-w-0 cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/70"
+              >
                 <AppLogoMark size="md" />
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -1427,9 +1436,15 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                 <PanelLeftClose className="w-4 h-4" />
               )}
             </button>
-            <div className="md:hidden">
+            <button
+              type="button"
+              onClick={() => openNav('overview')}
+              title="Go to Install Overview"
+              aria-label="Go to Install Overview"
+              className="md:hidden cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/70"
+            >
               <AppLogoMark size="sm" />
-            </div>
+            </button>
             <h1 className="text-sm sm:text-base font-bold text-blue-950 truncate">
               {sectionHeading[activeNav]}
             </h1>
