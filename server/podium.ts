@@ -838,8 +838,12 @@ export function contactFromUnknown(value: unknown): {
         : Object.keys(before).length > 0
           ? before
           : contact;
-  const phones = asArray(source.phoneNumbers).map(contactChannelValue).filter(Boolean);
-  const emails = asArray(source.emails).map(contactChannelValue).filter(Boolean);
+  const phones = [...asArray(source.phoneNumbers), ...asArray(source.phones)]
+    .map(contactChannelValue)
+    .filter(Boolean);
+  const emails = [...asArray(source.emails), ...asArray(source.emailAddresses)]
+    .map(contactChannelValue)
+    .filter(Boolean);
   const channels = asArray(source.channels).map(asRecord);
   for (const channel of channels) {
     const type = String(channel.type || '').toLowerCase();
@@ -870,7 +874,17 @@ export function contactFromUnknown(value: unknown): {
     attributeValue(source, ['address', 'street address', 'service address', 'property address']);
   return {
     uid,
-    name: firstString(source.name, contact.contactName, contact.name),
+    name: firstString(
+      source.name,
+      source.displayName,
+      source.fullName,
+      [firstString(source.firstName, source.first_name), firstString(source.lastName, source.last_name)]
+        .filter(Boolean)
+        .join(' '),
+      contact.contactName,
+      contact.name,
+      contact.displayName
+    ),
     phone: phones[0] || firstString(source.phoneNumber, source.phone, contact.phoneNumber, contact.phone),
     email:
       emails[0] ||
@@ -3668,6 +3682,7 @@ export const PODIUM_JOB_LINK_UNAVAILABLE_ERROR =
 export interface PodiumJobReadResult {
   uid: string;
   contactUid: string;
+  accountUid: string;
   locationUid: string;
   address: string;
   title: string;
@@ -3682,11 +3697,44 @@ export interface PodiumJobReadResult {
   customerEmail: string;
 }
 
-async function podiumGetProbe(path: string): Promise<{ ok: boolean; status: number; record: JsonRecord | null }> {
+function recordsFromPodiumPayload(payload: JsonRecord): JsonRecord[] {
+  if (Array.isArray(payload.data)) {
+    return payload.data
+      .map(asRecord)
+      .filter((item) => Object.keys(item).length > 0);
+  }
+  const unwrapped = unwrapPodiumRecord(payload);
+  return Object.keys(unwrapped).length > 0 ? [unwrapped] : [];
+}
+
+async function podiumGetProbe(path: string): Promise<{
+  ok: boolean;
+  status: number;
+  record: JsonRecord | null;
+  rows: JsonRecord[];
+  payload: JsonRecord;
+}> {
   const result = await podiumApi(path);
-  if (!result.ok) return { ok: false, status: result.status, record: null };
-  const record = unwrapPodiumRecord(result.json);
-  return { ok: true, status: result.status, record: Object.keys(record).length > 0 ? record : result.json };
+  const rows = recordsFromPodiumPayload(result.json);
+  const record = rows[0] || (Object.keys(result.json).length > 0 ? result.json : null);
+  return {
+    ok: result.ok,
+    status: result.status,
+    record: result.ok ? record : null,
+    rows: result.ok ? rows : [],
+    payload: result.json,
+  };
+}
+
+function logPodiumLookup(path: string, status: number, payload: JsonRecord): void {
+  const data = payload.data;
+  console.log('Podium job customer lookup', {
+    path,
+    status,
+    topLevel: Object.keys(payload),
+    data: Array.isArray(data) ? ['<array>'] : Object.keys(asRecord(data)),
+    data0: Array.isArray(data) ? Object.keys(asRecord(data[0])) : [],
+  });
 }
 
 function jobAddressFromRecord(record: JsonRecord): string {
@@ -3708,8 +3756,8 @@ async function readJobNotes(jobUid: string, locationUid: string): Promise<string
   try {
     const probe = await podiumGetProbe(`/fsm/job_notes?${params.toString()}`);
     if (!probe.ok) return '';
-    const rows = extractDataArray(probe.record || {});
-    const notes = (rows.length > 0 ? rows : extractDataArray({ data: asArray((probe.record || {}).data) }))
+    const rows = probe.rows.length > 0 ? probe.rows : extractDataArray(probe.record || {});
+    const notes = rows
       .map((row) => firstString(row.body, row.note, row.text, row.content, row.description))
       .filter(Boolean);
     if (notes.length > 0) return notes.join('\n');
@@ -3727,8 +3775,7 @@ async function readJobScheduledDate(jobUid: string, locationUid: string): Promis
   try {
     const probe = await podiumGetProbe(`/fsm/visits?${params.toString()}`);
     if (!probe.ok) return '';
-    const rows = extractDataArray({ data: asArray((probe.record || {}).data) });
-    const visitRows = rows.length > 0 ? rows : extractDataArray(probe.record || {});
+    const visitRows = probe.rows.length > 0 ? probe.rows : extractDataArray(probe.record || {});
     for (const row of visitRows) {
       const date = dateOnlyFromUnknown(firstString(row.startAt, row.startsAt, row.scheduledAt, row.start));
       if (date) return date;
@@ -3860,6 +3907,7 @@ function jobFromUnknown(record: JsonRecord, endpoint: string): PodiumJobReadResu
   return {
     uid,
     contactUid: contact.contactUid,
+    accountUid: firstString(source.accountUid, source.account_uid, record.accountUid, record.account_uid),
     locationUid: locationUidFromRecord(source) || locationUidFromRecord(record),
     address: jobAddressFromRecord(source) || jobAddressFromRecord(record),
     title: firstString(source.title, record.title),
@@ -3882,56 +3930,109 @@ function jobFromUnknown(record: JsonRecord, endpoint: string): PodiumJobReadResu
   };
 }
 
-async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<PodiumJobReadResult> {
-  if (job.customerName && job.customerPhone && job.customerEmail) return job;
-  const uid = job.contactUid.trim();
-  if (!uid) return job;
+function jobCustomerFieldsComplete(job: PodiumJobReadResult): boolean {
+  return Boolean(job.customerName && job.customerPhone && job.customerEmail);
+}
 
-  const applyMapped = (mapped: ReturnType<typeof contactFromUnknown>, fallbackUid = '') => {
-    if (mapped.name && !job.customerName) job.customerName = mapped.name;
-    if (mapped.phone && !job.customerPhone) job.customerPhone = mapped.phone;
-    if (mapped.email && !job.customerEmail) job.customerEmail = mapped.email;
-    if (mapped.uid) job.contactUid = mapped.uid;
-    else if (fallbackUid && !job.contactUid) job.contactUid = fallbackUid;
+function linkedContactUidsFromRecord(record: JsonRecord): string[] {
+  const uids = [
+    firstString(record.primaryContactUid, record.primary_contact_uid),
+    firstString(record.invoiceBillToContactUid, record.estimateBillToContactUid),
+    ...asArray(record.contactUids).map((item) => firstString(item, asRecord(item).contactUid, asRecord(item).uid)),
+    ...asArray(record.contacts).map((item) =>
+      firstString(asRecord(item).contactUid, asRecord(item).uid, item)
+    ),
+  ];
+  return uids.filter(Boolean).filter((uid, index, all) => all.indexOf(uid) === index);
+}
+
+async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<PodiumJobReadResult> {
+  if (jobCustomerFieldsComplete(job)) return job;
+
+  const applyRecord = (record: JsonRecord, fallbackUid = '') => {
+    const mapped = contactFromUnknown(record);
+    const nested = contactFieldsFromJobRecord(record);
+    const personName = mapped.name || personNameFromRecord(record) || nested.customerName;
+    const looksLikePerson = Boolean(
+      mapped.phone ||
+        mapped.email ||
+        nested.customerPhone ||
+        nested.customerEmail ||
+        record.firstName ||
+        record.phoneNumbers ||
+        record.phones ||
+        record.channels
+    );
+    if (personName && (!job.customerName || looksLikePerson)) {
+      job.customerName = personName;
+    }
+    if ((mapped.phone || nested.customerPhone) && !job.customerPhone) {
+      job.customerPhone = mapped.phone || nested.customerPhone;
+    }
+    if ((mapped.email || nested.customerEmail) && !job.customerEmail) {
+      job.customerEmail = mapped.email || nested.customerEmail;
+    }
+    const nextContactUid = firstString(
+      nested.contactUid && nested.contactUid !== job.accountUid ? nested.contactUid : '',
+      mapped.uid && mapped.uid !== job.accountUid && mapped.uid !== job.uid ? mapped.uid : '',
+      fallbackUid
+    );
+    if (nextContactUid) job.contactUid = nextContactUid;
   };
 
-  const probes = [
-    `/contacts/${encodeURIComponent(uid)}`,
-    `/fsm/customers/${encodeURIComponent(uid)}`,
-    `/fsm/accounts/${encodeURIComponent(uid)}`,
-  ];
-  for (const path of probes) {
-    if (job.customerName && job.customerPhone && job.customerEmail) break;
+  const lookup = async (path: string): Promise<JsonRecord[]> => {
     try {
       const probe = await podiumGetProbe(path);
-      if (!probe.ok || !probe.record) continue;
-      console.log('Podium job customer lookup keys', { path, keys: Object.keys(probe.record) });
-      const mapped = contactFromUnknown(probe.record);
-      applyMapped(
-        {
-          ...mapped,
-          name: mapped.name || personNameFromRecord(probe.record),
-        },
-        uid
-      );
-      const nested = contactFieldsFromJobRecord(probe.record);
-      if (nested.customerName && !job.customerName) job.customerName = nested.customerName;
-      if (nested.customerPhone && !job.customerPhone) job.customerPhone = nested.customerPhone;
-      if (nested.customerEmail && !job.customerEmail) job.customerEmail = nested.customerEmail;
-      const linkedContactUid = firstString(
-        nested.contactUid !== uid ? nested.contactUid : '',
-        asRecord(asArray(probe.record.contacts)[0]).contactUid
-      );
-      if (linkedContactUid && (!job.customerName || !job.customerPhone || !job.customerEmail)) {
-        const contactProbe = await podiumGetProbe(`/contacts/${encodeURIComponent(linkedContactUid)}`);
-        if (contactProbe.ok && contactProbe.record) {
-          applyMapped(contactFromUnknown(contactProbe.record), linkedContactUid);
-        }
-      }
+      logPodiumLookup(path, probe.status, probe.payload);
+      if (!probe.ok) return [];
+      return probe.rows.length > 0 ? probe.rows : probe.record ? [probe.record] : [];
     } catch (err) {
       console.warn(`Podium job customer lookup skipped for GET ${path}:`, err instanceof Error ? err.message : err);
+      return [];
+    }
+  };
+
+  const contactUid = job.contactUid.trim();
+  const accountUid = job.accountUid.trim();
+  const pendingContactUids = [contactUid].filter(Boolean);
+
+  const contactPaths = (uid: string) => [
+    `/contacts/${encodeURIComponent(uid)}`,
+    `/fsm/contacts/${encodeURIComponent(uid)}`,
+    `/contacts?uid=${encodeURIComponent(uid)}`,
+    `/contacts?contactUid=${encodeURIComponent(uid)}`,
+  ];
+  const accountPaths = (uid: string) => [
+    `/fsm/accounts/${encodeURIComponent(uid)}`,
+    `/fsm/customers/${encodeURIComponent(uid)}`,
+    `/fsm/accounts/${encodeURIComponent(uid)}/contacts`,
+    `/fsm/contacts?accountUid=${encodeURIComponent(uid)}`,
+    `/fsm/accounts?contactUid=${encodeURIComponent(uid)}`,
+  ];
+
+  for (const uid of [contactUid, accountUid].filter(Boolean)) {
+    for (const path of [...contactPaths(uid), ...accountPaths(uid)]) {
+      if (jobCustomerFieldsComplete(job)) break;
+      const rows = await lookup(path);
+      for (const row of rows) {
+        applyRecord(row, uid === contactUid ? uid : '');
+        for (const linked of linkedContactUidsFromRecord(row)) {
+          if (!pendingContactUids.includes(linked)) pendingContactUids.push(linked);
+        }
+      }
     }
   }
+
+  for (const uid of pendingContactUids) {
+    if (jobCustomerFieldsComplete(job)) break;
+    if (uid === contactUid) continue;
+    for (const path of contactPaths(uid)) {
+      if (jobCustomerFieldsComplete(job)) break;
+      const rows = await lookup(path);
+      for (const row of rows) applyRecord(row, uid);
+    }
+  }
+
   return job;
 }
 
