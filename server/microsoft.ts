@@ -9,9 +9,9 @@ import {
   type MicrosoftTokenRow,
 } from './store.ts';
 
-export const MICROSOFT_OAUTH_SCOPES = ['offline_access', 'User.Read', 'Mail.Send', 'Mail.Read'] as const;
 export const MICROSOFT_SEND_SCOPES = ['offline_access', 'User.Read', 'Mail.Send'] as const;
 export const MICROSOFT_MAIL_READ_SCOPE = 'Mail.Read';
+export const MICROSOFT_OAUTH_SCOPES = MICROSOFT_SEND_SCOPES;
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -46,6 +46,16 @@ export function missingMicrosoftEnvVars(): string[] {
 
 export function isMicrosoftConfigured(): boolean {
   return missingMicrosoftEnvVars().length === 0;
+}
+
+export function microsoftRequestsMailRead(): boolean {
+  return envTrim('MICROSOFT_REQUEST_MAIL_READ').toLowerCase() === 'true';
+}
+
+export function microsoftOauthScopes(): string[] {
+  return microsoftRequestsMailRead()
+    ? [...MICROSOFT_SEND_SCOPES, MICROSOFT_MAIL_READ_SCOPE]
+    : [...MICROSOFT_SEND_SCOPES];
 }
 
 export function resolvePublicBaseUrl(req: Request): string {
@@ -133,6 +143,18 @@ function tokenExpiryMs(tokenPayload: JsonRecord): number {
 
 function authorizeUrl(tenant: string): string {
   return `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/authorize`;
+}
+
+export function buildMicrosoftAuthorizeUrl(req: Request, state: string): string {
+  const authorize = new URL(authorizeUrl(getMicrosoftTenantId()));
+  authorize.searchParams.set('client_id', getMicrosoftClientId());
+  authorize.searchParams.set('response_type', 'code');
+  authorize.searchParams.set('redirect_uri', microsoftRedirectUri(req));
+  authorize.searchParams.set('response_mode', 'query');
+  authorize.searchParams.set('scope', microsoftOauthScopes().join(' '));
+  authorize.searchParams.set('state', state);
+  authorize.searchParams.set('prompt', isMicrosoftConnected() ? 'consent' : 'select_account');
+  return authorize.toString();
 }
 
 function tokenUrl(tenant: string): string {
@@ -419,10 +441,11 @@ export function buildMicrosoftStatus(req: Request) {
     redirectUri: microsoftRedirectUri(req),
     tenantId: getMicrosoftTenantId(),
     missingEnvVars,
-    scopes: [...MICROSOFT_OAUTH_SCOPES],
+    scopes: microsoftOauthScopes(),
     grantedScopes: parseMicrosoftScopeList(tokens?.scopes),
     mailReadGranted: connected ? microsoftTokenHasMailRead(tokens) : false,
-    needsReconnectForMailRead: connected && !microsoftTokenHasMailRead(tokens),
+    mailReadRequested: microsoftRequestsMailRead(),
+    needsReconnectForMailRead: false,
     connectedAt: isoOrNull(tokens?.connectedAt || 0),
   };
 }
@@ -456,15 +479,7 @@ export function registerMicrosoftRoutes(app: Express): void {
     const state = crypto.randomBytes(24).toString('hex');
     saveMicrosoftOauthState(state);
     setStateCookie(req, res, state);
-    const authorize = new URL(authorizeUrl(getMicrosoftTenantId()));
-    authorize.searchParams.set('client_id', getMicrosoftClientId());
-    authorize.searchParams.set('response_type', 'code');
-    authorize.searchParams.set('redirect_uri', microsoftRedirectUri(req));
-    authorize.searchParams.set('response_mode', 'query');
-    authorize.searchParams.set('scope', MICROSOFT_OAUTH_SCOPES.join(' '));
-    authorize.searchParams.set('state', state);
-    authorize.searchParams.set('prompt', isMicrosoftConnected() ? 'consent' : 'select_account');
-    res.redirect(authorize.toString());
+    res.redirect(buildMicrosoftAuthorizeUrl(req, state));
   });
 
   app.get('/api/microsoft/callback', async (req, res) => {
@@ -501,7 +516,7 @@ export function registerMicrosoftRoutes(app: Express): void {
         grant_type: 'authorization_code',
         code,
         redirect_uri: microsoftRedirectUri(req),
-        scope: MICROSOFT_OAUTH_SCOPES.join(' '),
+        scope: microsoftOauthScopes().join(' '),
       });
       const accessToken = firstString(tokenPayload.access_token);
       const refreshToken = firstString(tokenPayload.refresh_token);
@@ -518,7 +533,7 @@ export function registerMicrosoftRoutes(app: Express): void {
         expiresAt: tokenExpiryMs(tokenPayload),
         userEmail: profile.email,
         displayName: profile.displayName,
-        scopes: firstString(tokenPayload.scope) || MICROSOFT_OAUTH_SCOPES.join(' '),
+        scopes: firstString(tokenPayload.scope) || microsoftOauthScopes().join(' '),
         connectedAt: now,
         updatedAt: now,
       });

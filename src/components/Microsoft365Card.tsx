@@ -99,6 +99,10 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
       ? 'bg-blue-50 text-blue-800 border-blue-200'
       : 'bg-amber-50 text-amber-900 border-amber-200';
 
+  const requestedScopes = (status?.scopes?.length ? status.scopes : ['offline_access', 'User.Read', 'Mail.Send']).join(
+    ' '
+  );
+
   return (
     <div className="w-full rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden">
       <div className="border-b border-slate-200 px-5 py-4">
@@ -107,7 +111,8 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
           <h2 className="text-sm font-bold text-blue-950">Microsoft 365 Email</h2>
         </div>
         <p className="mt-1 text-xs text-slate-600">
-          Connect Microsoft Graph OAuth 2 so estimates can be sent with Mail.Send and Angi and Scorpion lead emails can be imported with Mail.Read.
+          Connect Microsoft Graph OAuth 2 so estimates can be sent with Mail.Send. Angi and Scorpion leads come in
+          through the email import endpoint.
         </p>
       </div>
       <div className="space-y-4 px-5 py-4">
@@ -173,21 +178,10 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
               </div>
             </div>
 
-            {status.needsReconnectForMailRead ? (
-              <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950 space-y-2">
-                <p>
-                  Reconnect Microsoft 365 to import 3rd party leads. Estimate email sending keeps working with the current
-                  connection until you reconnect.
-                </p>
-                <button
-                  type="button"
-                  disabled={!status.configured}
-                  onClick={() => window.location.assign('/api/microsoft/auth')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 cursor-pointer"
-                >
-                  Reconnect Microsoft 365 to import 3rd party leads
-                </button>
-              </div>
+            {status.connected ? (
+              <p className="text-xs text-slate-600">
+                Estimate email sending uses Mail.Send. Mail.Read is not required for this connection.
+              </p>
             ) : null}
 
             {!status.configured ? (
@@ -204,10 +198,7 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
                 value={status.redirectUri || 'https://dispatchflow-hvac-production.up.railway.app/api/microsoft/callback'}
               />
               <CopyField label="Tenant ID" value={status.tenantId || 'common'} />
-              <CopyField
-                label="Required delegated Graph permissions"
-                value="User.Read Mail.Send Mail.Read offline_access"
-              />
+              <CopyField label="Required delegated Graph permissions" value={requestedScopes} />
               <CopyField
                 label="Required Railway env vars"
                 value="MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT_ID"

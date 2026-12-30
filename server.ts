@@ -13,7 +13,7 @@ import {
   type PodiumRequest,
 } from './server/podium.ts';
 import { isPublicMicrosoftPath, registerMicrosoftRoutes } from './server/microsoft.ts';
-import { registerAngiLeadRoutes, startAngiLeadPoller } from './server/angiLeadImport.ts';
+import { isPublicThirdPartyLeadImportPath, registerAngiLeadRoutes, startAngiLeadPoller } from './server/angiLeadImport.ts';
 import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
 import { isPodiumLeadIntakePaused } from './server/podiumLeadIntake.ts';
@@ -1255,7 +1255,8 @@ async function startServer() {
       req.path === '/health' ||
       isPublicPodiumPath(req.path) ||
       isPublicMicrosoftPath(req.path) ||
-      isPublicEstimatePath(req.path)
+      isPublicEstimatePath(req.path) ||
+      isPublicThirdPartyLeadImportPath(req.path)
     ) {
       next();
       return;
