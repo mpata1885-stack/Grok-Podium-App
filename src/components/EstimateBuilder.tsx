@@ -576,7 +576,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
         </div>
       </div>
 
-      <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+      <div className="rounded-lg border border-logo-sky/40 bg-white p-4 space-y-3 shadow-xs">
         <div className="flex flex-col md:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -889,7 +889,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <section
               key={key}
               className={`rounded-xl border bg-white p-4 space-y-3 ${
-                recommended ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'
+                recommended ? 'border-logo-sky ring-2 ring-logo-sky/30' : 'border-blue-200'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -978,7 +978,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               />
 
               {tier.lineItems.length > 1 ? (
-                <p className="text-[10px] text-slate-500">Drag a card or its handle to reorder items.</p>
+                <p className="text-[10px] text-blue-800">Drag a card or its handle up or down to change the order.</p>
               ) : null}
               <SortableEstimateLineItems
                 items={tier.lineItems}

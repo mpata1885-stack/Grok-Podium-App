@@ -100,10 +100,10 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
             onLostPointerCapture={(event) => endDrag(event.pointerId)}
             className={`rounded-md border p-2 space-y-1.5 ${
               dragging
-                ? 'border-blue-400 bg-blue-50 shadow-md ring-2 ring-blue-200'
+                ? 'border-logo-sky bg-blue-50 shadow-md ring-2 ring-logo-sky/30'
                 : isDiscount
                   ? 'border-emerald-200 bg-emerald-50/40'
-                  : 'border-slate-200 bg-white'
+                  : 'border-blue-200 bg-white'
             }`}
             style={{ touchAction: draggingId ? 'none' : 'manipulation' }}
           >
@@ -114,7 +114,7 @@ export const SortableEstimateLineItems: React.FC<SortableEstimateLineItemsProps>
                 tabIndex={0}
                 aria-label={`Drag to reorder ${item.name || 'line item'}`}
                 title="Drag to reorder"
-                className="shrink-0 p-1 -ml-1 text-slate-400 hover:text-blue-800 cursor-grab active:cursor-grabbing touch-none"
+                className="shrink-0 p-1 -ml-1 text-logo-sky hover:text-blue-800 cursor-grab active:cursor-grabbing touch-none"
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                   event.preventDefault();

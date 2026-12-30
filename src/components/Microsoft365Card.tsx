@@ -100,8 +100,8 @@ export const Microsoft365Card: React.FC<Microsoft365CardProps> = ({ onToast }) =
       : 'bg-amber-50 text-amber-900 border-amber-200';
 
   return (
-    <div className="w-full rounded-xl border border-blue-200 bg-white shadow-xl overflow-hidden">
-      <div className="border-b border-slate-200 px-5 py-4">
+    <div className="w-full rounded-xl border border-logo-sky/40 bg-white shadow-xl overflow-hidden">
+      <div className="border-b border-logo-sky/30 bg-blue-50 px-5 py-4">
         <div className="flex items-center gap-2">
           <Mail className="w-4 h-4 text-blue-700" />
           <h2 className="text-sm font-bold text-blue-950">Microsoft 365 Email</h2>

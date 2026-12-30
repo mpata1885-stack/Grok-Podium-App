@@ -20,6 +20,10 @@
   --color-blue-900: #031B34;
   --color-blue-950: #021222;
 
+  /* Light blue sampled from the MECHANICAL wordmark and lower wave of the logo */
+  --color-logo-sky: #20A8E0;
+  --color-canvas: #E8F6FC;
+
   /* HVAC Heating Orange — calibrated to the enamel chimney/heat half of the logo */
   --color-brand-orange-50: #fef2ee;
   --color-brand-orange-100: #fce0d6;
@@ -29,11 +33,11 @@
   --color-brand-orange-700: #bd3510;
   --color-brand-orange-900: #7a220a;
 
-  /* Neutral slate chrome — secondary surfaces stay gray so status colors remain easy to scan */
-  --color-slate-50: #f8fafc;
-  --color-slate-100: #f1f5f9;
-  --color-slate-200: #e2e8f0;
-  --color-slate-300: #cbd5e1;
+  /* Secondary surfaces stay lightly tinted toward the logo sky so large grey fields recede */
+  --color-slate-50: #f3fbfe;
+  --color-slate-100: #e4f4fb;
+  --color-slate-200: #c9e6f3;
+  --color-slate-300: #b7d7e8;
   --color-slate-400: #94a3b8;
   --color-slate-500: #64748b;
   --color-slate-600: #475569;
@@ -78,6 +82,7 @@
    App-Wide Dark Mode Surface, Text & Border Calibration
    Applies cleanly across all Monomoy Mechanical views, drawers, cards & inputs
    ============================================================================ */
+html.dark .bg-canvas,
 html.dark .bg-\[\#E8F6FC\],
 html.dark .bg-\[\#EEEEEE\],
 html.dark .bg-\[\#EEF4FA\],

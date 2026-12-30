@@ -140,18 +140,18 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
       </div>
 
       <div className="grid gap-3 grid-cols-1 sm:grid-cols-3 text-xs">
-        <div className="rounded-md border border-slate-200 bg-white px-3 py-2">
-          <div className="text-[11px] font-semibold text-slate-500">Active items</div>
+        <div className="rounded-md border border-logo-sky/40 bg-white px-3 py-2">
+          <div className="text-[11px] font-semibold text-blue-800">Active items</div>
           <div className="mt-0.5 font-semibold text-slate-900">{status.count}</div>
         </div>
-        <div className="rounded-md border border-slate-200 bg-white px-3 py-2">
-          <div className="text-[11px] font-semibold text-slate-500">Last Podium sync</div>
+        <div className="rounded-md border border-logo-sky/40 bg-white px-3 py-2">
+          <div className="text-[11px] font-semibold text-blue-800">Last Podium sync</div>
           <div className="mt-0.5 font-medium text-slate-800">
             {status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleString() : 'Never'}
           </div>
         </div>
-        <div className="rounded-md border border-slate-200 bg-white px-3 py-2">
-          <div className="text-[11px] font-semibold text-slate-500">Last Podium product count</div>
+        <div className="rounded-md border border-logo-sky/40 bg-white px-3 py-2">
+          <div className="text-[11px] font-semibold text-blue-800">Last Podium product count</div>
           <div className="mt-0.5 font-medium text-slate-800">{status.lastSyncCount}</div>
         </div>
       </div>
@@ -168,7 +168,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
       ) : null}
 
       {showImport ? (
-        <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+        <div className="rounded-lg border border-logo-sky/40 bg-white p-4 space-y-3">
           <h3 className="text-sm font-bold text-blue-950">Bulk import</h3>
           <p className="text-xs text-slate-600">
             Paste CSV with headers such as name, description, price, category, xid — or a JSON array of items.
@@ -205,7 +205,7 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-blue-200 bg-white p-4 space-y-3">
+      <div className="rounded-lg border border-logo-sky/40 bg-white p-4 space-y-3">
         <h3 className="text-sm font-bold text-blue-950">{editingId ? 'Edit item' : 'Add item'}</h3>
         <div className="grid gap-2 grid-cols-1 md:grid-cols-2">
           <input
@@ -322,9 +322,9 @@ export const PricebookView: React.FC<PricebookViewProps> = ({ onToast }) => {
           No Pricebook items yet. Sync from Podium, add an item, or import a CSV/JSON file.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-lg border border-logo-sky/40 bg-white">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] text-slate-500">
+            <thead className="bg-blue-50 text-[11px] text-blue-800">
               <tr>
                 <th className="px-3 py-2 font-semibold">Item</th>
                 <th className="px-3 py-2 font-semibold">Category</th>
