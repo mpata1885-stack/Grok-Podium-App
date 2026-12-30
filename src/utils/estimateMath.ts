@@ -47,11 +47,11 @@ export function formatMoney(value: number): string {
 }
 
 export function recommendedTierOf(estimate: Pick<HvacEstimate, 'recommendedTier' | 'tiers'>): EstimateTierKey {
-  if (estimate.recommendedTier === 'good' || estimate.recommendedTier === 'better' || estimate.recommendedTier === 'best') {
+  if (estimate.recommendedTier && estimate.tiers.some((tier) => tier.key === estimate.recommendedTier)) {
     return estimate.recommendedTier;
   }
   const flagged = estimate.tiers.find((tier) => tier.recommended);
-  return flagged?.key || 'better';
+  return flagged?.key || estimate.tiers[0]?.key || 'better';
 }
 
 export function makeLineId(): string {

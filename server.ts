@@ -13,8 +13,11 @@ import {
   type PodiumRequest,
 } from './server/podium.ts';
 import { isPublicMicrosoftPath, registerMicrosoftRoutes } from './server/microsoft.ts';
+import { registerAngiLeadRoutes, startAngiLeadPoller } from './server/angiLeadImport.ts';
 import { isPublicEstimatePath, registerEstimateRoutes } from './server/estimatesApi.ts';
 import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts';
+import { isPodiumLeadIntakePaused } from './server/podiumLeadIntake.ts';
+import { registerSalesCrmAdminRoutes } from './server/salesCrmAdmin.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -1260,8 +1263,10 @@ async function startServer() {
     void requireAppIdentity(req, res, next);
   });
   registerWorkspaceRoutes(app);
+  registerSalesCrmAdminRoutes(app);
   registerPodiumRoutes(app);
   registerMicrosoftRoutes(app);
+  registerAngiLeadRoutes(app);
   registerEstimateRoutes(app);
 
   // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)
@@ -1349,6 +1354,11 @@ async function startServer() {
         typeof body.estimatePageUrl === 'string' ? body.estimatePageUrl : '';
       const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64 : '';
       const fileMimeType = typeof body.fileMimeType === 'string' ? body.fileMimeType : '';
+
+      if (isPodiumLeadIntakePaused()) {
+        res.status(409).json({ error: 'Podium lead import is paused.' });
+        return;
+      }
 
       if (!rawText.trim() && !fileBase64.trim()) {
         res.status(400).json({
@@ -1514,6 +1524,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Monomoy Mechanical server listening on http://0.0.0.0:${PORT}`);
+    startAngiLeadPoller();
   });
 }
 

@@ -120,6 +120,24 @@ export function openStore(): DatabaseSync {
       state TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS angi_processed_messages (
+      graph_message_id TEXT PRIMARY KEY,
+      job_number TEXT,
+      lead_id TEXT,
+      outcome TEXT NOT NULL,
+      processed_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_job
+      ON angi_processed_messages (job_number);
+    CREATE TABLE IF NOT EXISTS scorpion_processed_messages (
+      graph_message_id TEXT PRIMARY KEY,
+      dedupe_key TEXT,
+      lead_id TEXT,
+      outcome TEXT NOT NULL,
+      processed_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_scorpion_processed_messages_key
+      ON scorpion_processed_messages (dedupe_key);
   `);
   try {
     db.exec(`
@@ -793,4 +811,110 @@ export function consumeMicrosoftOauthState(state: string): boolean {
   openStore().prepare('DELETE FROM microsoft_oauth_states WHERE state = ?').run(state);
   if (!row) return false;
   return Date.now() - Number(row.created_at || 0) <= 15 * 60 * 1000;
+}
+
+export interface AngiProcessedMessageRow {
+  graphMessageId: string;
+  jobNumber: string;
+  leadId: string;
+  outcome: string;
+  processedAt: number;
+}
+
+export function getAngiProcessedMessage(graphMessageId: string): AngiProcessedMessageRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, job_number, lead_id, outcome, processed_at
+       FROM angi_processed_messages WHERE graph_message_id = ?`
+    )
+    .get(graphMessageId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    graphMessageId: asString(row.graph_message_id),
+    jobNumber: asString(row.job_number),
+    leadId: asString(row.lead_id),
+    outcome: asString(row.outcome),
+    processedAt: asNumber(row.processed_at),
+  };
+}
+
+export function saveAngiProcessedMessage(row: AngiProcessedMessageRow): void {
+  openStore()
+    .prepare(
+      `INSERT INTO angi_processed_messages (graph_message_id, job_number, lead_id, outcome, processed_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(graph_message_id) DO UPDATE SET
+         job_number = excluded.job_number,
+         lead_id = excluded.lead_id,
+         outcome = excluded.outcome,
+         processed_at = excluded.processed_at`
+    )
+    .run(row.graphMessageId, row.jobNumber, row.leadId, row.outcome, row.processedAt);
+}
+
+export function countImportedAngiLeads(): number {
+  const row = openStore()
+    .prepare(`SELECT COUNT(*) AS count FROM angi_processed_messages WHERE outcome = 'imported'`)
+    .get() as { count: number };
+  return Number(row?.count || 0);
+}
+
+export interface ScorpionProcessedMessageRow {
+  graphMessageId: string;
+  dedupeKey: string;
+  leadId: string;
+  outcome: string;
+  processedAt: number;
+}
+
+export function getScorpionProcessedMessage(graphMessageId: string): ScorpionProcessedMessageRow | null {
+  const row = openStore()
+    .prepare(
+      `SELECT graph_message_id, dedupe_key, lead_id, outcome, processed_at
+       FROM scorpion_processed_messages WHERE graph_message_id = ?`
+    )
+    .get(graphMessageId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    graphMessageId: asString(row.graph_message_id),
+    dedupeKey: asString(row.dedupe_key),
+    leadId: asString(row.lead_id),
+    outcome: asString(row.outcome),
+    processedAt: asNumber(row.processed_at),
+  };
+}
+
+export function saveScorpionProcessedMessage(row: ScorpionProcessedMessageRow): void {
+  openStore()
+    .prepare(
+      `INSERT INTO scorpion_processed_messages (graph_message_id, dedupe_key, lead_id, outcome, processed_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(graph_message_id) DO UPDATE SET
+         dedupe_key = excluded.dedupe_key,
+         lead_id = excluded.lead_id,
+         outcome = excluded.outcome,
+         processed_at = excluded.processed_at`
+    )
+    .run(row.graphMessageId, row.dedupeKey, row.leadId, row.outcome, row.processedAt);
+}
+
+export function countImportedScorpionLeads(): number {
+  const row = openStore()
+    .prepare(`SELECT COUNT(*) AS count FROM scorpion_processed_messages WHERE outcome = 'imported'`)
+    .get() as { count: number };
+  return Number(row?.count || 0);
+}
+
+export function migrateAngiLeadsToThirdParty(): number {
+  let migrated = 0;
+  for (const row of listDocs('salesLeads')) {
+    const source = String(row.data.source || '').toLowerCase();
+    const isAngi = source === 'angi' || Boolean(row.data.angiJobNumber);
+    if (!isAngi) continue;
+    if (String(row.data.crmBoard || '') === 'sales_crm') continue;
+    if (String(row.data.crmBoard || '') === 'third_party') continue;
+    patchDoc('salesLeads', row.id, { crmBoard: 'third_party' });
+    migrated += 1;
+  }
+  return migrated;
 }

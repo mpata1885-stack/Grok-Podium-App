@@ -242,6 +242,8 @@ export interface SalesLeadEstimate {
   serviceTitanUrl: string;
   podiumUrl?: string;
   estimateNumber?: string;
+  createdDate?: string;
+  status?: string;
 }
 
 /** @deprecated Use PodiumEstimateDraft. Kept so older imports continue to type-check. */
@@ -263,7 +265,34 @@ export interface SalesLead {
   estimates: SalesLeadEstimate[];
   status: SalesLeadStatus;
   source?: string;
+  jobType?: string;
+  serviceDescription?: string;
+  comments?: string;
+  street?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  angiJobNumber?: string;
+  angiLeadId?: string;
+  angiLeadType?: string;
+  angiUrl?: string;
+  receivedAt?: string;
+  crmBoard?: 'third_party' | 'sales_crm';
+  scorpionDedupeKey?: string;
+  scorpionLeadType?: string;
+  scorpionUrl?: string;
+  scorpionCommId?: string;
+  scorpionFormId?: string;
+  scorpionCampaign?: string;
+  requestedAppointment?: string;
   podiumContactUid?: string;
+  serviceTitanCustomerId?: string;
+  serviceTitanJobId?: string;
+  serviceTitanEstimateId?: string;
+  serviceTitanEstimateNumber?: string;
+  serviceTitanEstimateTotal?: number;
+  serviceTitanEstimateCreatedDate?: string;
+  serviceTitanEstimateStatus?: string;
   salesRep?: string;
   called?: boolean;
   texted?: boolean;

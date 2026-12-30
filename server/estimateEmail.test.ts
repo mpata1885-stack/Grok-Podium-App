@@ -55,6 +55,7 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     podiumNotePostedAt: '',
     podiumSyncStatus: '',
     podiumSyncError: '',
+    podiumContactMismatchConfirmedUid: '',
     salesRep: 'Matt',
     notes: '',
     expirationDate: '2027-01-21',
@@ -186,27 +187,23 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     tier({
       key: 'good',
       title: 'Good',
-      subtitle: 'Reliable comfort',
-      summary: FALLBACK_DESCRIPTION,
+      subtitle: '',
+      summary: '',
       lineItems: [line('g1', 'Standard heat pump', 'Includes startup.', 6400)],
     }),
     tier({
       key: 'better',
       title: 'Better',
-      subtitle: 'Recommended efficiency',
-      summary: FUJITSU_DESCRIPTION,
+      subtitle: '',
+      summary: '',
       recommended: true,
-      lineItems: [
-        line('b2', 'Indoor wall head', 'High-wall indoor unit', 1450),
-        line('b1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 9800),
-        line('b3', 'Line set and electrical', 'Install materials', 980),
-      ],
+      lineItems: [line('b1', 'Fujitsu XLTH outdoor unit', 'Hyper-Heat condenser', 9800)],
     }),
     tier({
       key: 'best',
       title: 'Best',
-      subtitle: 'Premium performance',
-      summary: FUJITSU_DESCRIPTION,
+      subtitle: '',
+      summary: '',
       lineItems: [line('x1', 'Fujitsu XLTH dual-zone package', 'Premium install package', 12400)],
     }),
   ]);
@@ -215,10 +212,24 @@ function sampleEstimate(tiers: EstimateTier[]): HvacEstimate {
     personalNote: '',
     viewUrl: 'https://example.test/estimate/share-token-test',
   });
-  const indoorIndex = html.indexOf('Indoor wall head');
-  const outdoorIndex = html.indexOf('Fujitsu XLTH outdoor unit');
-  const lineSetIndex = html.indexOf('Line set and electrical');
-  assert.ok(indoorIndex >= 0 && outdoorIndex > indoorIndex && lineSetIndex > outdoorIndex);
+  const text = buildEstimateEmailText({
+    estimate,
+    personalNote: '',
+    viewUrl: 'https://example.test/estimate/share-token-test',
+  });
+  assert.match(html, />Good</);
+  assert.match(html, />Better</);
+  assert.match(html, />Best</);
+  assert.equal(html.includes('Good —'), false);
+  assert.equal(html.includes('Better —'), false);
+  assert.equal(html.includes('Best —'), false);
+  assert.equal(html.includes('Reliable comfort'), false);
+  assert.equal(html.includes('Recommended efficiency'), false);
+  assert.equal(html.includes('Premium performance'), false);
+  assert.match(html, /Includes startup/);
+  assert.match(text, /^Good$/m);
+  assert.match(text, /^Better$/m);
+  assert.match(text, /^Best$/m);
 }
 
 console.log('Estimate email Fujitsu preview and financing layout tests passed.');

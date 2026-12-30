@@ -1,5 +1,6 @@
 import type { EstimateTier, EstimateTierKey, HvacEstimate } from '../src/types/estimates.ts';
 import { formatMoney, recommendedTierOf, tierTotal } from '../src/utils/estimateMath.ts';
+import { inAppEstimateUrl } from '../src/utils/estimateUrls.ts';
 import { sanitizePhoneDisplay } from '../src/utils/phone.ts';
 import {
   BLOCKED_PODIUM_RECONNECT_ERROR,
@@ -10,16 +11,25 @@ import {
   resolvePodiumConversationUid,
   updatePodiumContactEstimateAttributes,
 } from './podium.ts';
+import { checkEstimateAgainstSelectedPodiumContact } from './podiumContactLookup.ts';
 import { isBlockedPodiumLocation } from './podiumLocationGuard.ts';
 import { clampStr, nowIso } from './sanitize.ts';
 import { getEstimate, listDocs, putEstimate, type EstimateRow } from './store.ts';
 
-export type EstimatePodiumSyncEvent = 'created' | 'saved' | 'sent_email' | 'sent_podium' | 'accepted';
+export type EstimatePodiumSyncEvent =
+  | 'created'
+  | 'saved'
+  | 'sent_email'
+  | 'sent_podium'
+  | 'accepted'
+  | 'unsold'
+  | 'resync';
 
 export interface EstimatePodiumSyncOptions {
   event: EstimatePodiumSyncEvent;
   baseUrl: string;
   senderName?: string;
+  confirmPodiumContactMismatch?: boolean;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -34,8 +44,11 @@ function phoneDigits(value: string): string {
   return digits;
 }
 
-function hostedEstimateUrl(baseUrl: string, shareToken: string): string {
-  return `${baseUrl.replace(/\/+$/, '')}/estimate/${shareToken}`;
+export function approvedEstimatePriceValue(estimate: HvacEstimate): string {
+  if (estimate.status !== 'Accepted' || !estimate.acceptedTier) return '';
+  const accepted = estimate.tiers.find((tier) => tier.key === estimate.acceptedTier);
+  if (!accepted) return '';
+  return tierTotal(accepted).toFixed(2);
 }
 
 function signerNameFromNote(note: string, fallback: string): string {
@@ -81,6 +94,15 @@ export function formatEstimateAcceptedNote(estimate: HvacEstimate, estimateUrl: 
     .join('\n');
 }
 
+export function formatEstimateUnsoldNote(estimate: HvacEstimate, estimateUrl: string): string {
+  return [
+    `Estimate ${estimate.estimateNumber} unsold.`,
+    'Status: Sent',
+    'The previous customer signature and accepted option were cleared.',
+    `View estimate: ${estimateUrl}`,
+  ].join('\n');
+}
+
 function matchLeadForEstimate(estimate: HvacEstimate): JsonRecord | null {
   const collections: Array<'salesLeads' | 'plumbingLeads'> = ['salesLeads', 'plumbingLeads'];
   const contactUid = estimate.podiumContactUid.trim();
@@ -91,6 +113,7 @@ function matchLeadForEstimate(estimate: HvacEstimate): JsonRecord | null {
     if (contactUid) {
       const byUid = rows.find((row) => String(row.data.podiumContactUid || '') === contactUid);
       if (byUid) return byUid.data;
+      continue;
     }
     if (phone) {
       const byPhone = rows.find((row) => phoneDigits(String(row.data.customerPhone || row.data.phone || '')) === phone);
@@ -126,8 +149,11 @@ function persistSyncFields(estimate: HvacEstimate, updates: Partial<HvacEstimate
   return { ...estimate, ...updates, updatedAt: String(nextData.updatedAt) };
 }
 
-function shouldPostNote(event: EstimatePodiumSyncEvent): boolean {
-  return event === 'sent_email' || event === 'sent_podium' || event === 'accepted';
+function shouldPostNote(event: EstimatePodiumSyncEvent, estimate: HvacEstimate): boolean {
+  if (event === 'sent_email' || event === 'sent_podium' || event === 'accepted' || event === 'unsold') {
+    return true;
+  }
+  return event === 'resync' && estimate.status === 'Accepted';
 }
 
 export async function syncEstimateToPodiumBestEffort(
@@ -190,37 +216,73 @@ async function syncEstimateToPodium(
     phone: estimate.customerPhone,
     email: estimate.customerEmail,
   });
-  const resolvedContactUid = snapshot?.uid || contactUid;
-  const estimateUrl = hostedEstimateUrl(options.baseUrl, estimate.shareToken);
+  if (!snapshot?.uid) {
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: 'The linked Podium contact was not found. DispatchFlow will not write this estimate onto a different contact.',
+    });
+  }
+  const resolvedContactUid = snapshot.uid;
+  if (resolvedContactUid !== contactUid) {
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: 'Podium returned a different contact than the one selected on this estimate.',
+    });
+  }
+
+  const mismatch = await checkEstimateAgainstSelectedPodiumContact({
+    customerName: estimate.customerName,
+    customerPhone: estimate.customerPhone,
+    podiumContactUid: contactUid,
+  });
+  const mismatchConfirmed =
+    Boolean(options.confirmPodiumContactMismatch) ||
+    estimate.podiumContactMismatchConfirmedUid === contactUid;
+  if (!mismatch.bothMatch && !mismatchConfirmed) {
+    const contactLabel = mismatch.contact?.name || contactUid;
+    return persistSyncFields(estimate, {
+      podiumContactUid: contactUid,
+      podiumContactMismatchConfirmedUid: '',
+      podiumSyncStatus: 'skipped',
+      podiumSyncError: clampStr(
+        `Podium contact ${contactLabel} does not match this estimate's name and phone. Confirm the selected contact before syncing.`,
+        300
+      ),
+    });
+  }
+
+  const estimateUrl = inAppEstimateUrl(options.baseUrl, estimate.id);
 
   await updatePodiumContactEstimateAttributes({
     contactUid: resolvedContactUid,
-    conversationUid: conversationUidHint || snapshot?.conversationUid,
-    phone: estimate.customerPhone || snapshot?.phone,
-    email: estimate.customerEmail || snapshot?.email,
+    conversationUid: snapshot.conversationUid || conversationUidHint,
+    phone: snapshot.phone || estimate.customerPhone,
+    email: snapshot.email || estimate.customerEmail,
     latestEstimateNumber: estimate.estimateNumber,
     estimateStatus: estimate.status,
     estimateLink: estimateUrl,
+    approvedEstimatePrice: approvedEstimatePriceValue(estimate),
   });
 
   const syncedAt = nowIso();
   let next = persistSyncFields(estimate, {
     podiumContactUid: resolvedContactUid,
-    podiumConversationUid: conversationUidHint || snapshot?.conversationUid || '',
+    podiumConversationUid: snapshot?.conversationUid || conversationUidHint || '',
+    podiumContactMismatchConfirmedUid: mismatch.bothMatch ? '' : contactUid,
     podiumEstimateSyncedAt: syncedAt,
     podiumSyncStatus: 'synced',
     podiumSyncError: '',
   });
 
-  if (!shouldPostNote(options.event)) {
+  if (!shouldPostNote(options.event, next)) {
     return next;
   }
 
   const conversationUid = await resolvePodiumConversationUid({
-    conversationUid: next.podiumConversationUid,
+    conversationUid: snapshot?.conversationUid || '',
     contactUid: resolvedContactUid,
-    phone: estimate.customerPhone || snapshot?.phone,
-    email: estimate.customerEmail || snapshot?.email,
   });
   if (!conversationUid) {
     return persistSyncFields(next, {
@@ -230,9 +292,11 @@ async function syncEstimateToPodium(
   }
 
   const noteBody =
-    options.event === 'accepted'
+    options.event === 'accepted' || (options.event === 'resync' && next.status === 'Accepted')
       ? formatEstimateAcceptedNote(next, estimateUrl)
-      : formatEstimateSentNote(next, options.event === 'sent_email' ? 'email' : 'podium', estimateUrl);
+      : options.event === 'unsold'
+        ? formatEstimateUnsoldNote(next, estimateUrl)
+        : formatEstimateSentNote(next, options.event === 'sent_email' ? 'email' : 'podium', estimateUrl);
   await createPodiumConversationNote(
     conversationUid,
     noteBody,

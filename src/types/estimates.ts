@@ -2,7 +2,9 @@ export const ESTIMATE_STATUSES = ['Draft', 'Sent', 'Accepted', 'Declined'] as co
 export type EstimateStatus = (typeof ESTIMATE_STATUSES)[number];
 
 export const ESTIMATE_TIER_KEYS = ['good', 'better', 'best'] as const;
-export type EstimateTierKey = (typeof ESTIMATE_TIER_KEYS)[number];
+export type DefaultEstimateTierKey = (typeof ESTIMATE_TIER_KEYS)[number];
+export type EstimateTierKey = string;
+export const MAX_ESTIMATE_OPTIONS = 8;
 
 export type EstimateLineKind = 'item' | 'addon' | 'discount';
 
@@ -43,6 +45,7 @@ export interface HvacEstimate {
   podiumNotePostedAt: string;
   podiumSyncStatus: string;
   podiumSyncError: string;
+  podiumContactMismatchConfirmedUid: string;
   salesRep: string;
   notes: string;
   systemSummary?: string;
@@ -82,6 +85,12 @@ export interface PricebookItem {
   updatedAt: string;
 }
 
+export interface CustomerPropertyHit {
+  uid: string;
+  name: string;
+  address: string;
+}
+
 export interface CustomerSearchHit {
   id: string;
   customerName: string;
@@ -91,25 +100,26 @@ export interface CustomerSearchHit {
   podiumContactUid: string;
   podiumUrl: string;
   source: string;
+  properties?: CustomerPropertyHit[];
 }
 
 export const DEFAULT_TIER_COPY: Record<
-  EstimateTierKey,
+  DefaultEstimateTierKey,
   { title: string; subtitle: string; summary: string }
 > = {
   good: {
     title: 'Good',
-    subtitle: 'Reliable comfort',
-    summary: 'Quality equipment sized for the home, with a solid manufacturer warranty.',
+    subtitle: '',
+    summary: '',
   },
   better: {
     title: 'Better',
-    subtitle: 'Recommended efficiency',
-    summary: 'Higher SEER/AFUE, quieter operation, and stronger warranty coverage.',
+    subtitle: '',
+    summary: '',
   },
   best: {
     title: 'Best',
-    subtitle: 'Premium performance',
-    summary: 'Top-tier efficiency, longest warranty, and the most complete install package.',
+    subtitle: '',
+    summary: '',
   },
 };

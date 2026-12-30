@@ -3,7 +3,7 @@ import type { Express, Request, Response } from 'express';
 import {
   DEFAULT_TIER_COPY,
   ESTIMATE_STATUSES,
-  ESTIMATE_TIER_KEYS,
+  MAX_ESTIMATE_OPTIONS,
   type CustomerSearchHit,
   type EstimateLineItem,
   type EstimateLineKind,
@@ -14,7 +14,16 @@ import {
   type PricebookItem,
 } from '../src/types/estimates.ts';
 import { VALIDATION_LIMITS } from '../src/types/hvac.ts';
+import { persistedDiscountName } from '../src/utils/estimateDiscounts.ts';
 import { recommendedTierOf, roundMoney } from '../src/utils/estimateMath.ts';
+import {
+  defaultEstimateTiers,
+  isDefaultEstimateTierKey,
+  recommendedTierOfTiers,
+  sanitizeEstimateTierKey,
+  uniqueEstimateTierKey,
+} from '../src/utils/estimateTiers.ts';
+import { publicEstimateUrl } from '../src/utils/estimateUrls.ts';
 import {
   contactTextMatchesQuery,
   isValidEmailAddress,
@@ -47,6 +56,7 @@ import {
 } from './store.ts';
 import {
   contactFromUnknown,
+  hydratePodiumContactByUid,
   hydrateStoredLeadFromPodium,
   lookupPodiumContactByIdentifier,
   mergeCustomerSearchHits,
@@ -58,13 +68,20 @@ import {
   syncPodiumProducts,
   upsertLeadFromPodium,
 } from './podium.ts';
+import { parseStoredProperties } from './podiumProperties.ts';
+import {
+  isSearchablePodiumCustomer,
+  rememberCurrentPodiumContactUid,
+} from './podiumContactReconcile.ts';
 import { localLeadRecencyMs, podiumRecordRecencyMs, PODIUM_CONTACT_SYNC_LIMIT } from './podiumContactSync.ts';
 import {
   buildEstimateEmailHtml,
   defaultEstimateEmailSubject,
   isValidEmail,
+  mergeEmailRecipients,
   parseEmailList,
 } from './estimateEmail.ts';
+import { loadCompanyEmailDirectory } from './companyEmailDirectory.ts';
 import {
   isMicrosoftConfigured,
   isMicrosoftConnected,
@@ -76,6 +93,7 @@ import {
   syncEstimateToPodiumBestEffort,
   type EstimatePodiumSyncEvent,
 } from './podiumEstimateSync.ts';
+import { checkEstimateAgainstSelectedPodiumContact } from './podiumContactLookup.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -116,8 +134,23 @@ function clampStatus(value: unknown): EstimateStatus {
 }
 
 function clampTierKey(value: unknown, fallback: EstimateTierKey = 'better'): EstimateTierKey {
-  const raw = asString(value);
-  return (ESTIMATE_TIER_KEYS as readonly string[]).includes(raw) ? (raw as EstimateTierKey) : fallback;
+  return sanitizeEstimateTierKey(value, fallback) || fallback;
+}
+
+function resolveTierKey(
+  value: unknown,
+  tiers: Array<Pick<EstimateTier, 'key'>>,
+  fallback: EstimateTierKey
+): EstimateTierKey {
+  const raw = clampTierKey(value, '');
+  if (raw && tiers.some((tier) => tier.key === raw)) return raw;
+  if (fallback && tiers.some((tier) => tier.key === fallback)) return fallback;
+  return tiers[0]?.key || fallback || 'better';
+}
+
+function fallbackTierTitle(key: EstimateTierKey, index: number): string {
+  if (isDefaultEstimateTierKey(key)) return DEFAULT_TIER_COPY[key].title;
+  return `Option ${index + 1}`;
 }
 
 function clampKind(value: unknown): EstimateLineKind {
@@ -169,12 +202,12 @@ function sanitizeLine(raw: unknown): EstimateLineItem | null {
   const item = asRecord(raw);
   const name = clampStr(asString(item.name), 160);
   const description = clampStr(asString(item.description), 800);
-  if (!name && !description && !asString(item.pricebookItemId)) return null;
   const kind = clampKind(item.kind);
+  if (!name && !description && !asString(item.pricebookItemId) && kind !== 'discount') return null;
   return {
     id: clampStr(asString(item.id), 64) || makeDocId('line'),
     pricebookItemId: clampStr(asString(item.pricebookItemId), 80),
-    name: name || 'Line item',
+    name: persistedDiscountName(name, kind),
     description,
     quantity: clampQty(item.quantity ?? 1),
     unitPrice: clampMoney(item.unitPrice, kind === 'discount'),
@@ -184,35 +217,28 @@ function sanitizeLine(raw: unknown): EstimateLineItem | null {
   };
 }
 
-function defaultTier(key: EstimateTierKey, recommended: boolean): EstimateTier {
-  const copy = DEFAULT_TIER_COPY[key];
-  return {
-    key,
-    title: copy.title,
-    subtitle: copy.subtitle,
-    summary: copy.summary,
-    recommended,
-    lineItems: [],
-  };
-}
-
 function sanitizeTiers(raw: unknown, recommendedTier: EstimateTierKey): EstimateTier[] {
   const incoming = Array.isArray(raw) ? raw.map(asRecord) : [];
-  return ESTIMATE_TIER_KEYS.map((key) => {
-    const found = incoming.find((tier) => asString(tier.key) === key) || {};
-    const copy = DEFAULT_TIER_COPY[key];
+  if (incoming.length === 0) {
+    return defaultEstimateTiers(isDefaultEstimateTierKey(recommendedTier) ? recommendedTier : 'better');
+  }
+  const used = new Set<string>();
+  const tiers = incoming.slice(0, MAX_ESTIMATE_OPTIONS).map((found, index) => {
+    const key = uniqueEstimateTierKey(asString(found.key), used, index);
     const lines = Array.isArray(found.lineItems)
       ? found.lineItems.map(sanitizeLine).filter((item): item is EstimateLineItem => Boolean(item)).slice(0, 40)
       : [];
     return {
       key,
-      title: clampStr(asString(found.title) || copy.title, 80) || copy.title,
-      subtitle: clampStr(asString(found.subtitle) || copy.subtitle, 160),
-      summary: clampStr(asString(found.summary) || copy.summary, 4000),
-      recommended: key === recommendedTier,
+      title: clampStr(asString(found.title), 80) || fallbackTierTitle(key, index),
+      subtitle: clampStr(asString(found.subtitle), 160),
+      summary: clampStr(asString(found.summary), 4000),
+      recommended: false,
       lineItems: lines,
     };
   });
+  const recommended = recommendedTierOfTiers(tiers, recommendedTier);
+  return tiers.map((tier) => ({ ...tier, recommended: tier.key === recommended }));
 }
 
 function searchTextFor(estimate: HvacEstimate): string {
@@ -232,7 +258,9 @@ function searchTextFor(estimate: HvacEstimate): string {
 
 function hydrateEstimate(row: EstimateRow): HvacEstimate {
   const data = row.data;
-  const recommendedTier = clampTierKey(data.recommendedTier, 'better');
+  const tiers = sanitizeTiers(data.tiers, clampTierKey(data.recommendedTier, 'better'));
+  const recommendedTier = recommendedTierOfTiers(tiers, clampTierKey(data.recommendedTier, 'better'));
+  const acceptedTierRaw = data.acceptedTier ? clampTierKey(data.acceptedTier, '') : '';
   const estimate: HvacEstimate = {
     id: row.id,
     shareToken: row.shareToken,
@@ -249,6 +277,7 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     podiumNotePostedAt: asString(data.podiumNotePostedAt),
     podiumSyncStatus: clampStr(asString(data.podiumSyncStatus), 40),
     podiumSyncError: clampStr(asString(data.podiumSyncError), 300),
+    podiumContactMismatchConfirmedUid: clampStr(asString(data.podiumContactMismatchConfirmedUid), 80),
     salesRep: clampStr(asString(data.salesRep), 80),
     notes: clampStr(asString(data.notes), 4000),
     systemSummary: clampStr(
@@ -257,8 +286,8 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     ),
     expirationDate: clampDateStr(asString(data.expirationDate)),
     recommendedTier,
-    tiers: sanitizeTiers(data.tiers, recommendedTier),
-    acceptedTier: data.acceptedTier ? clampTierKey(data.acceptedTier, 'better') : '',
+    tiers,
+    acceptedTier: acceptedTierRaw && tiers.some((tier) => tier.key === acceptedTierRaw) ? acceptedTierRaw : '',
     acceptedAt: asString(data.acceptedAt),
     acceptedNote: clampStr(asString(data.acceptedNote), 1000),
     sentAt: asString(data.sentAt),
@@ -283,9 +312,6 @@ function hydrateEstimate(row: EstimateRow): HvacEstimate {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
-  if (estimate.acceptedTier && !(ESTIMATE_TIER_KEYS as readonly string[]).includes(estimate.acceptedTier)) {
-    estimate.acceptedTier = '';
-  }
   return estimate;
 }
 
@@ -315,11 +341,12 @@ async function sendFormattedEstimateEmail(input: {
   if (!isMicrosoftConnected()) {
     throw new Error('Connect Microsoft 365 before emailing an estimate.');
   }
+  const prepared = await fillBlankEstimateAddress(reopenAcceptedEstimateForEmail(input.estimate));
   const origin = resolvePublicBaseUrl(input.req);
-  const viewUrl = `${origin}/estimate/${input.estimate.shareToken}`;
-  const subject = input.subject?.trim() || defaultEstimateEmailSubject(input.estimate.estimateNumber);
+  const viewUrl = publicEstimateUrl(origin, prepared.shareToken);
+  const subject = input.subject?.trim() || defaultEstimateEmailSubject(prepared.estimateNumber);
   const html = buildEstimateEmailHtml({
-    estimate: input.estimate,
+    estimate: prepared,
     personalNote: input.personalNote || '',
     viewUrl,
     financingApplyUrl: getFinancingApplyUrl(),
@@ -333,17 +360,17 @@ async function sendFormattedEstimateEmail(input: {
   const fromEmail = getMicrosoftTokens()?.userEmail || '';
   const sentAt = nowIso();
   const history = [
-    ...(input.estimate.emailHistory || []),
+    ...(prepared.emailHistory || []),
     { at: sentAt, to: input.to, cc: (input.ccList || []).join(', '), subject, from: fromEmail },
   ].slice(-25);
   const next = persistEstimate({
-    ...input.estimate,
-    customerEmail: input.estimate.customerEmail || input.to,
-    status: input.estimate.status === 'Draft' ? 'Sent' : input.estimate.status,
-    sentAt: input.estimate.sentAt || sentAt,
+    ...prepared,
+    customerEmail: prepared.customerEmail || input.to,
+    status: prepared.status === 'Draft' ? 'Sent' : prepared.status,
+    sentAt: prepared.sentAt || sentAt,
     emailedAt: sentAt,
     emailedTo: input.to,
-    emailSendCount: (input.estimate.emailSendCount || 0) + 1,
+    emailSendCount: (prepared.emailSendCount || 0) + 1,
     emailHistory: history,
   });
   return {
@@ -357,13 +384,15 @@ async function syncPersistedEstimate(
   estimate: HvacEstimate,
   event: EstimatePodiumSyncEvent,
   req: Request,
-  senderName?: string
+  senderName?: string,
+  confirmPodiumContactMismatch = false
 ): Promise<HvacEstimate> {
   try {
     const synced = await syncEstimateToPodiumBestEffort(estimate, {
       event,
       baseUrl: resolveAppBaseUrl(req),
       senderName,
+      confirmPodiumContactMismatch,
     });
     const row = getEstimate(synced.id);
     return row ? hydrateEstimate(row) : synced;
@@ -374,10 +403,17 @@ async function syncPersistedEstimate(
 }
 
 function persistEstimate(estimate: HvacEstimate): HvacEstimate {
+  const sanitizedTiers = sanitizeTiers(estimate.tiers, estimate.recommendedTier);
+  const recommendedTier = recommendedTierOf({ ...estimate, tiers: sanitizedTiers });
+  const tiers = sanitizedTiers.map((tier) => ({ ...tier, recommended: tier.key === recommendedTier }));
   const next: HvacEstimate = {
     ...estimate,
-    recommendedTier: recommendedTierOf(estimate),
-    tiers: sanitizeTiers(estimate.tiers, recommendedTierOf(estimate)),
+    recommendedTier,
+    tiers,
+    acceptedTier:
+      estimate.acceptedTier && tiers.some((tier) => tier.key === estimate.acceptedTier)
+        ? estimate.acceptedTier
+        : '',
     emailedAt: estimate.emailedAt || '',
     emailedTo: estimate.emailedTo || '',
     emailSendCount: Number(estimate.emailSendCount || 0) || 0,
@@ -387,6 +423,7 @@ function persistEstimate(estimate: HvacEstimate): HvacEstimate {
     podiumNotePostedAt: estimate.podiumNotePostedAt || '',
     podiumSyncStatus: estimate.podiumSyncStatus || '',
     podiumSyncError: estimate.podiumSyncError || '',
+    podiumContactMismatchConfirmedUid: estimate.podiumContactMismatchConfirmedUid || '',
     systemSummary: clampStr(asString(estimate.systemSummary), 4000),
     updatedAt: nowIso(),
   };
@@ -437,14 +474,15 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     podiumNotePostedAt: '',
     podiumSyncStatus: '',
     podiumSyncError: '',
+    podiumContactMismatchConfirmedUid: '',
     salesRep: clampStr(asString(input.salesRep) || salesRepFallback, 80),
     notes: clampStr(asString(input.notes), 4000),
     systemSummary: clampStr(asString(input.systemSummary), 4000),
     expirationDate: clampDateStr(asString(input.expirationDate)) || defaultExpiration(),
     recommendedTier,
-    tiers: sanitizeTiers(input.tiers, recommendedTier).map((tier) =>
-      tier.lineItems.length === 0 && !input.tiers ? defaultTier(tier.key, tier.key === recommendedTier) : tier
-    ),
+    tiers: Array.isArray(input.tiers)
+      ? sanitizeTiers(input.tiers, recommendedTier)
+      : defaultEstimateTiers(isDefaultEstimateTierKey(recommendedTier) ? recommendedTier : 'better'),
     acceptedTier: '',
     acceptedAt: '',
     acceptedNote: '',
@@ -456,9 +494,6 @@ function createEstimate(input: JsonRecord, salesRepFallback: string): HvacEstima
     createdAt: ts,
     updatedAt: ts,
   };
-  if (!Array.isArray(input.tiers)) {
-    estimate.tiers = ESTIMATE_TIER_KEYS.map((key) => defaultTier(key, key === recommendedTier));
-  }
   return persistEstimate(estimate);
 }
 
@@ -472,7 +507,10 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
       : existing.podiumContactUid;
   const next: HvacEstimate = {
     ...existing,
-    status: patch.status !== undefined ? clampStatus(patch.status) : existing.status,
+    status:
+      patch.status !== undefined
+        ? statusFromEstimatePatch(existing.status, clampStatus(patch.status))
+        : existing.status,
     customerName:
       patch.customerName !== undefined
         ? clampStr(asString(patch.customerName), VALIDATION_LIMITS.nameMax)
@@ -510,8 +548,70 @@ function applyEstimatePatch(existing: HvacEstimate, patch: JsonRecord): HvacEsti
         : existing.expirationDate,
     recommendedTier,
     tiers: patch.tiers !== undefined ? sanitizeTiers(patch.tiers, recommendedTier) : existing.tiers,
+    acceptedTier: existing.acceptedTier,
+    acceptedAt: existing.acceptedAt,
+    acceptedNote: existing.acceptedNote,
   };
+  if (next.status !== 'Accepted') {
+    next.acceptedTier = '';
+    next.acceptedAt = '';
+    next.acceptedNote = '';
+  }
   return persistEstimate(next);
+}
+
+function estimateHasStoredAcceptance(estimate: HvacEstimate): boolean {
+  return Boolean(estimate.acceptedTier || estimate.acceptedAt || estimate.acceptedNote);
+}
+
+function unsellEstimateRecord(estimate: HvacEstimate): HvacEstimate {
+  return persistEstimate({
+    ...estimate,
+    status: 'Sent',
+    acceptedTier: '',
+    acceptedAt: '',
+    acceptedNote: '',
+  });
+}
+
+function reopenAcceptedEstimateForEmail(estimate: HvacEstimate): HvacEstimate {
+  if (estimate.status !== 'Accepted' && !estimateHasStoredAcceptance(estimate)) return estimate;
+  return unsellEstimateRecord(estimate);
+}
+
+function statusFromEstimatePatch(existing: EstimateStatus, requested: EstimateStatus): EstimateStatus {
+  if (requested === 'Accepted' && existing !== 'Accepted') return existing;
+  return requested;
+}
+
+function addressFromHydratedContact(hit: CustomerSearchHit | null): string {
+  if (!hit) return '';
+  const properties = (hit.properties || []).filter((property) => property.address.trim());
+  if (properties.length === 1) return properties[0]?.address || '';
+  if (properties.length > 1) return '';
+  return hit.customerAddress.trim();
+}
+
+async function fillBlankEstimateAddress(estimate: HvacEstimate): Promise<HvacEstimate> {
+  if (estimate.customerAddress.trim()) return estimate;
+  const contactUid = estimate.podiumContactUid.trim();
+  if (!contactUid) return estimate;
+  try {
+    const hydrated = await hydratePodiumContactByUid(contactUid, {
+      phone: estimate.customerPhone,
+      email: estimate.customerEmail,
+      conversationUid: estimate.podiumConversationUid,
+    });
+    const address = clampStr(addressFromHydratedContact(hydrated), VALIDATION_LIMITS.addressMax);
+    if (!address) return estimate;
+    return persistEstimate({
+      ...estimate,
+      customerAddress: address,
+    });
+  } catch (err) {
+    console.warn('Estimate address hydrate skipped:', err instanceof Error ? err.message : err);
+    return estimate;
+  }
 }
 
 function publicEstimateView(estimate: HvacEstimate) {
@@ -569,22 +669,21 @@ function leadToCustomer(id: string, data: JsonRecord, source: string): CustomerS
     ),
     podiumContactUid,
     podiumUrl: storedUrl || podiumContactUrl(podiumContactUid),
+    properties: parseStoredProperties(data.podiumProperties).map((property) => ({
+      uid: property.uid,
+      name: property.name,
+      address: property.address,
+    })),
     source,
   };
 }
 
 function collectCustomerHits(): Array<CustomerSearchHit & { recencyMs: number }> {
   const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
-  const collections: Array<{ name: 'salesLeads' | 'plumbingLeads' | 'installJobs'; source: string }> = [
-    { name: 'salesLeads', source: 'Podium / Sales' },
-    { name: 'plumbingLeads', source: 'Plumbing' },
-    { name: 'installJobs', source: 'Install' },
-  ];
-  for (const collection of collections) {
-    for (const row of listDocs(collection.name)) {
-      const hit = leadToCustomer(row.id, row.data, collection.source);
-      if (hit) hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
-    }
+  for (const row of listDocs('salesLeads')) {
+    if (!isSearchablePodiumCustomer(row.data)) continue;
+    const hit = leadToCustomer(row.id, row.data, 'Podium / Sales');
+    if (hit) hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
   }
   return hits;
 }
@@ -638,6 +737,11 @@ function mappedLiveContactToHit(contact: Record<string, unknown>, leadId: string
     customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(mapped.uid, 80),
     podiumUrl: podiumContactUrl(mapped.uid),
+    properties: mapped.properties.map((property) => ({
+      uid: property.uid,
+      name: property.name,
+      address: property.address,
+    })),
     source: 'Podium live',
   };
 }
@@ -663,16 +767,19 @@ export async function searchCustomers(
         const mappedUid = asString(live.uid);
         const mappedAddress = asString(live.address);
         const mapped = contactFromUnknown(live);
+        rememberCurrentPodiumContactUid(mapped.uid || mappedUid);
+        const hydrated = mapped.uid || mappedUid ? await hydratePodiumContactByUid(mapped.uid || mappedUid) : null;
         const upserted = upsertLeadFromPodium({
           contactUid: mapped.uid || mappedUid,
           name: mapped.name || mappedName,
           phone: mapped.phone || mappedPhone,
           email: mapped.email || mappedEmail,
-          address: mapped.address || mappedAddress,
+          address: hydrated?.customerAddress || mapped.address || mappedAddress,
+          properties: hydrated?.properties || mapped.properties,
           note: 'Discovered via live Podium identifier lookup.',
           podiumRecencyMs: podiumRecordRecencyMs(live),
         });
-        const liveHit = mappedLiveContactToHit(live, upserted.leadId);
+        const liveHit = hydrated || mappedLiveContactToHit(live, upserted.leadId || mapped.uid || mappedUid);
         if (liveHit) {
           const alreadyPresent = results.some(
             (hit) =>
@@ -701,6 +808,9 @@ export function findCustomerHitById(id: string): CustomerSearchHit | null {
   for (const collection of collections) {
     const data = getDoc(collection.name, id);
     if (!data) continue;
+    if (collection.name === 'salesLeads' && !isSearchablePodiumCustomer(data) && String(data.podiumContactUid || '')) {
+      return null;
+    }
     const hit = leadToCustomer(id, data, collection.source);
     if (!hit) return null;
     return (
@@ -809,6 +919,14 @@ export function isPublicEstimatePath(pathname: string): boolean {
 }
 
 export function registerEstimateRoutes(app: Express): void {
+  app.get('/api/company-emails', async (req, res) => {
+    try {
+      res.json(await loadCompanyEmailDirectory(req));
+    } catch (err) {
+      sendError(res, 502, err instanceof Error ? err.message : 'Unable to load company email addresses.');
+    }
+  });
+
   app.get('/api/customers/search', async (req, res) => {
     const q = asString(req.query.q);
     try {
@@ -1011,18 +1129,37 @@ export function registerEstimateRoutes(app: Express): void {
     res.json({ estimates });
   });
 
-  app.post('/api/estimates', async (req, res) => {
-    const estimate = createEstimate(asRecord(req.body), actorName(req));
-    res.json({ estimate: await syncPersistedEstimate(estimate, 'created', req, actorName(req)) });
+  app.post('/api/estimates/podium-contact-check', async (req, res) => {
+    const body = asRecord(req.body);
+    const result = await checkEstimateAgainstSelectedPodiumContact({
+      customerName: clampStr(asString(body.customerName), VALIDATION_LIMITS.nameMax),
+      customerPhone: clampPhone(asString(body.customerPhone), VALIDATION_LIMITS.phoneMax),
+      podiumContactUid: clampStr(asString(body.podiumContactUid), 80),
+    });
+    res.json(result);
   });
 
-  app.get('/api/estimates/:id', (req, res) => {
+  app.post('/api/estimates', async (req, res) => {
+    const body = asRecord(req.body);
+    const estimate = createEstimate(body, actorName(req));
+    res.json({
+      estimate: await syncPersistedEstimate(
+        estimate,
+        'created',
+        req,
+        actorName(req),
+        Boolean(body.confirmPodiumContactMismatch)
+      ),
+    });
+  });
+
+  app.get('/api/estimates/:id', async (req, res) => {
     const row = getEstimate(req.params.id);
     if (!row) {
       sendError(res, 404, 'Estimate not found.');
       return;
     }
-    res.json({ estimate: hydrateEstimate(row) });
+    res.json({ estimate: await fillBlankEstimateAddress(hydrateEstimate(row)) });
   });
 
   app.patch('/api/estimates/:id', async (req, res) => {
@@ -1031,8 +1168,46 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 404, 'Estimate not found.');
       return;
     }
-    const estimate = applyEstimatePatch(hydrateEstimate(row), asRecord(req.body));
-    res.json({ estimate: await syncPersistedEstimate(estimate, 'saved', req, actorName(req)) });
+    const body = asRecord(req.body);
+    const estimate = applyEstimatePatch(hydrateEstimate(row), body);
+    res.json({
+      estimate: await syncPersistedEstimate(
+        estimate,
+        'saved',
+        req,
+        actorName(req),
+        Boolean(body.confirmPodiumContactMismatch)
+      ),
+    });
+  });
+
+  app.post('/api/estimates/:id/sync-podium-profile', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    res.json({
+      estimate: await syncPersistedEstimate(estimate, 'resync', req, actorName(req)),
+    });
+  });
+
+  app.post('/api/estimates/:id/unsell', async (req, res) => {
+    const row = getEstimate(req.params.id);
+    if (!row) {
+      sendError(res, 404, 'Estimate not found.');
+      return;
+    }
+    const estimate = hydrateEstimate(row);
+    if (estimate.status !== 'Accepted' && !estimateHasStoredAcceptance(estimate)) {
+      sendError(res, 400, 'Only an accepted estimate can be unsold.');
+      return;
+    }
+    const unsold = unsellEstimateRecord(estimate);
+    res.json({
+      estimate: await syncPersistedEstimate(unsold, 'unsold', req, actorName(req)),
+    });
   });
 
   app.post('/api/estimates/:id/duplicate', async (req, res) => {
@@ -1102,8 +1277,11 @@ export function registerEstimateRoutes(app: Express): void {
     const estimate = hydrateEstimate(row);
     const body = asRecord(req.body);
     const to = clampStr(asString(body.to) || estimate.customerEmail, VALIDATION_LIMITS.emailMax);
-    const ccRaw = clampStr(asString(body.cc), 400);
-    const ccList = parseEmailList(ccRaw);
+    const ccRaw = clampStr(asString(body.cc), 2000);
+    const ccFromArray = Array.isArray(body.ccEmails)
+      ? body.ccEmails.map((item) => clampStr(asString(item), VALIDATION_LIMITS.emailMax)).filter(Boolean)
+      : [];
+    const ccList = mergeEmailRecipients(parseEmailList(ccRaw), ccFromArray);
     const subject =
       clampStr(asString(body.subject), 180) || defaultEstimateEmailSubject(estimate.estimateNumber);
     const personalNote = clampStr(asString(body.personalNote), 2000);
@@ -1115,13 +1293,14 @@ export function registerEstimateRoutes(app: Express): void {
       sendError(res, 400, 'Enter a valid CC email address, or leave CC blank.');
       return;
     }
-    const estimateForSend =
+    const estimateForSend = await fillBlankEstimateAddress(
       body.systemSummary !== undefined
         ? persistEstimate({
             ...estimate,
             systemSummary: clampStr(asString(body.systemSummary), 4000),
           })
-        : estimate;
+        : estimate
+    );
     try {
       const sent = await sendFormattedEstimateEmail({
         estimate: estimateForSend,
@@ -1243,13 +1422,13 @@ export function registerEstimateRoutes(app: Express): void {
   app.post('/api/estimates/:id/send', sendEstimateViaPodium);
   app.post('/api/estimates/:id/send-podium', sendEstimateViaPodium);
 
-  app.get('/api/public/estimates/:shareToken', (req, res) => {
+  app.get('/api/public/estimates/:shareToken', async (req, res) => {
     const row = getEstimateByShareToken(req.params.shareToken);
     if (!row) {
       sendError(res, 404, 'This estimate link is invalid or has expired.');
       return;
     }
-    res.json({ estimate: publicEstimateView(hydrateEstimate(row)) });
+    res.json({ estimate: publicEstimateView(await fillBlankEstimateAddress(hydrateEstimate(row))) });
   });
 
   app.post('/api/public/estimates/:shareToken/approve', async (req, res) => {
@@ -1264,7 +1443,7 @@ export function registerEstimateRoutes(app: Express): void {
       return;
     }
     const body = asRecord(req.body);
-    const tier = clampTierKey(body.tier, estimate.recommendedTier);
+    const tier = resolveTierKey(body.tier, estimate.tiers, estimate.recommendedTier);
     const next = persistEstimate({
       ...estimate,
       status: 'Accepted',

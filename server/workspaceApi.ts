@@ -40,10 +40,12 @@ import {
   deleteDoc,
   getDoc,
   listDocs,
+  migrateAngiLeadsToThirdParty,
   patchDoc,
   putDoc,
   SHARED_WORKSPACE_ID,
 } from './store.ts';
+import { isPodiumLeadIntakePaused } from './podiumLeadIntake.ts';
 
 function readStoredUrl(d: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
@@ -181,6 +183,8 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
           serviceTitanUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
           podiumUrl: readStoredUrl(item, 'podiumUrl', 'serviceTitanUrl'),
           estimateNumber: item.estimateNumber ? String(item.estimateNumber) : undefined,
+          createdDate: item.createdDate ? String(item.createdDate) : undefined,
+          status: item.status ? String(item.status) : undefined,
         }))
     : [];
   const rawStatus = String(d.status || 'open');
@@ -226,7 +230,37 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
       ? d.soldEstimateIds.filter((v): v is string => typeof v === 'string')
       : [],
     source: d.source ? String(d.source) : undefined,
+    jobType: d.jobType ? String(d.jobType) : d.serviceDescription ? String(d.serviceDescription) : undefined,
+    serviceDescription: d.serviceDescription ? String(d.serviceDescription) : d.jobType ? String(d.jobType) : undefined,
+    comments: d.comments ? String(d.comments) : undefined,
+    street: d.street ? String(d.street) : undefined,
+    city: d.city ? String(d.city) : undefined,
+    state: d.state ? String(d.state) : undefined,
+    zip: d.zip ? String(d.zip) : undefined,
+    angiJobNumber: d.angiJobNumber ? String(d.angiJobNumber) : undefined,
+    angiLeadId: d.angiLeadId ? String(d.angiLeadId) : undefined,
+    angiLeadType: d.angiLeadType ? String(d.angiLeadType) : undefined,
+    angiUrl: d.angiUrl ? String(d.angiUrl) : undefined,
+    receivedAt: d.receivedAt ? String(d.receivedAt) : undefined,
+    crmBoard: d.crmBoard === 'sales_crm' || d.crmBoard === 'third_party' ? d.crmBoard : undefined,
+    scorpionDedupeKey: d.scorpionDedupeKey ? String(d.scorpionDedupeKey) : undefined,
+    scorpionLeadType: d.scorpionLeadType ? String(d.scorpionLeadType) : undefined,
+    scorpionUrl: d.scorpionUrl ? String(d.scorpionUrl) : undefined,
+    scorpionCommId: d.scorpionCommId ? String(d.scorpionCommId) : undefined,
+    scorpionFormId: d.scorpionFormId ? String(d.scorpionFormId) : undefined,
+    scorpionCampaign: d.scorpionCampaign ? String(d.scorpionCampaign) : undefined,
+    requestedAppointment: d.requestedAppointment ? String(d.requestedAppointment) : undefined,
     podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
+    serviceTitanCustomerId: d.serviceTitanCustomerId ? String(d.serviceTitanCustomerId) : undefined,
+    serviceTitanJobId: d.serviceTitanJobId ? String(d.serviceTitanJobId) : undefined,
+    serviceTitanEstimateId: d.serviceTitanEstimateId ? String(d.serviceTitanEstimateId) : undefined,
+    serviceTitanEstimateNumber: d.serviceTitanEstimateNumber ? String(d.serviceTitanEstimateNumber) : undefined,
+    serviceTitanEstimateTotal:
+      typeof d.serviceTitanEstimateTotal === 'number' ? d.serviceTitanEstimateTotal : undefined,
+    serviceTitanEstimateCreatedDate: d.serviceTitanEstimateCreatedDate
+      ? String(d.serviceTitanEstimateCreatedDate)
+      : undefined,
+    serviceTitanEstimateStatus: d.serviceTitanEstimateStatus ? String(d.serviceTitanEstimateStatus) : undefined,
   };
 }
 
@@ -433,7 +467,10 @@ function snapshot(actor: AppActor) {
     workspace: mapWorkspace(SHARED_WORKSPACE_ID, ws, actor.uid),
     technicians,
     installJobs: listDocs('installJobs').map((row) => mapInstallJob(row.id, row.data, actor.uid)),
-    salesLeads: listDocs('salesLeads').map((row) => mapSalesLead(row.id, row.data, actor.uid)),
+    salesLeads: (() => {
+      migrateAngiLeadsToThirdParty();
+      return listDocs('salesLeads').map((row) => mapSalesLead(row.id, row.data, actor.uid));
+    })(),
     plumbingLeads: listDocs('plumbingLeads').map((row) => mapPlumbingLead(row.id, row.data, actor.uid)),
   };
 }
@@ -769,6 +806,14 @@ export function registerWorkspaceRoutes(app: Express): void {
   app.post('/api/sales-leads', (req, res) => {
     const actor = actorFrom(req);
     const input = asRecord(req.body);
+    const source = typeof input.source === 'string' ? input.source.trim() : '';
+    if (
+      isPodiumLeadIntakePaused() &&
+      (source.toLowerCase() === 'podium' || String(input.podiumContactUid || '').trim())
+    ) {
+      sendError(res, 409, 'Podium lead import is paused.');
+      return;
+    }
     const id = makeDocId('lead');
     const ts = nowIso();
     const sanitizedEstimates = sanitizeSalesEstimates(input.estimates);
@@ -893,6 +938,9 @@ export function registerWorkspaceRoutes(app: Express): void {
     }
     if (updates.soldEstimateIds !== undefined) {
       payload.soldEstimateIds = sanitizeSoldEstimateIds(updates.soldEstimateIds as string[]);
+    }
+    if (updates.crmBoard === 'sales_crm' || updates.crmBoard === 'third_party') {
+      payload.crmBoard = updates.crmBoard;
     }
     const next = patchDoc('salesLeads', req.params.id, payload);
     if (!next) {

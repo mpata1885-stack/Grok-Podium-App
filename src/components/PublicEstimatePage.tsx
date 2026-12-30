@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Loader2, Mail, Phone, Printer, X } from 'lucide-react';
 import { approvePublicEstimate, fetchPublicEstimate } from '../dataClient';
-import type { EstimateLineItem, EstimateTier, EstimateTierKey } from '../types/estimates';
+import type { EstimateLineItem, EstimateTier } from '../types/estimates';
+import { estimateLineDisplayName } from '../utils/estimateDiscounts';
 import {
   formatMoney,
   isLineIncluded,
@@ -10,6 +11,7 @@ import {
   tierSubtotal,
   tierTotal,
 } from '../utils/estimateMath';
+import { estimateOptionGridClass } from '../utils/estimateTiers';
 import { DEFAULT_FINANCING_APPLY_URL, resolveFinancingApplyUrl } from '../utils/financing';
 import { AppLogo } from './AppLogo';
 const COMPANY_PHONE_DISPLAY = '(508) 987-4822';
@@ -30,7 +32,6 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   const [viewTier, setViewTier] = useState<EstimateTier | null>(null);
   const [signTier, setSignTier] = useState<EstimateTier | null>(null);
   const [signerName, setSignerName] = useState('');
-  const [note, setNote] = useState('');
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
 
@@ -38,8 +39,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
     void fetchPublicEstimate(shareToken)
       .then((next) => {
         setEstimate(next);
-        setSignerName(next.customerName || '');
-        setNote(next.acceptedNote || '');
+        setSignerName('');
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load this estimate.'));
   }, [shareToken]);
@@ -87,21 +87,16 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
   const declined = estimate.status === 'Declined';
   const financingApplyUrl = resolveFinancingApplyUrl(estimate.financingApplyUrl || DEFAULT_FINANCING_APPLY_URL);
   const optionCount = estimate.tiers.length;
-  const gridClass =
-    optionCount <= 1
-      ? 'grid-cols-1'
-      : optionCount === 2
-        ? 'grid-cols-1 md:grid-cols-2'
-        : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3';
+  const gridClass = estimateOptionGridClass(optionCount);
 
   const submitApproval = () => {
     if (!signTier) return;
     const name = signerName.trim();
     if (!name) {
-      setApproveError('Enter your name to sign and accept this option.');
+      setApproveError('Type your full name for signature to accept this option.');
       return;
     }
-    const signedNote = [`Signed by: ${name}`, note.trim()].filter(Boolean).join('\n');
+    const signedNote = `Signed by: ${name}`;
     setApproving(true);
     setApproveError(null);
     void approvePublicEstimate(shareToken, signTier.key, signedNote)
@@ -173,7 +168,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
 
             {accepted ? (
               <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-                Approved {estimate.acceptedTier ? optionLabel(estimate.acceptedTier) : ''} option
+                Approved {acceptedOptionTitle(estimate)} option
                 {estimate.acceptedAt ? ` on ${new Date(estimate.acceptedAt).toLocaleString()}` : ''}.
               </div>
             ) : null}
@@ -192,7 +187,7 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
                     key={tier.key}
                     tier={tier}
                     recommended={estimate.recommendedTier === tier.key}
-                    accepted={estimate.acceptedTier === tier.key}
+                    accepted={accepted && estimate.acceptedTier === tier.key}
                     locked={accepted || declined}
                     initiallyExpanded={optionMatchesExpand(tier, expandOptionId)}
                     onView={() => setViewTier(tier)}
@@ -229,11 +224,9 @@ export const PublicEstimatePage: React.FC<PublicEstimatePageProps> = ({ shareTok
         <SignModal
           tier={signTier}
           signerName={signerName}
-          note={note}
           approving={approving}
           error={approveError}
           onNameChange={setSignerName}
-          onNoteChange={setNote}
           onClose={() => setSignTier(null)}
           onConfirm={submitApproval}
         />
@@ -303,7 +296,6 @@ const OptionCard: React.FC<{
     description.split(/\n/).length > DESCRIPTION_PREVIEW_LINES ||
     included.some((item) => Boolean(item.description?.trim())) ||
     included.length > 3;
-  const visibleItems = expanded ? included : included.slice(0, 3);
 
   useEffect(() => {
     setExpanded(initiallyExpanded);
@@ -362,10 +354,20 @@ const OptionCard: React.FC<{
           ) : null}
           <div className="mt-2 text-xs font-semibold text-slate-700">We propose the following:</div>
           <ul className="mt-2 space-y-1.5">
-            {visibleItems.map((item) => (
-              <li key={item.id} className="text-xs text-slate-700">
-                <span className="font-semibold">{item.name}</span>
-                {item.description && expanded ? <div className="text-slate-500">{item.description}</div> : null}
+            {included.map((item, index) => (
+              <li
+                key={item.id}
+                className={`text-xs text-slate-700 ${
+                  !expanded && index >= 3 ? 'hidden print:list-item' : ''
+                }`}
+              >
+                <span className="font-semibold">{estimateLineDisplayName(item)}</span>
+                {item.kind === 'discount' ? (
+                  <span className="ml-1 font-semibold text-emerald-700">{formatMoney(lineItemAmount(item))}</span>
+                ) : null}
+                {item.description && (expanded || item.kind === 'discount') ? (
+                  <div className="text-slate-500">{item.description}</div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -450,7 +452,7 @@ const BreakdownModal: React.FC<{ tier: EstimateTier; onClose: () => void }> = ({
 const BreakdownRow: React.FC<{ item: EstimateLineItem }> = ({ item }) => (
   <tr className="border-b border-slate-100 align-top">
     <td className="py-2 pr-2">
-      <div className="font-semibold text-slate-800">{item.name}</div>
+      <div className="font-semibold text-slate-800">{estimateLineDisplayName(item)}</div>
       {item.description ? <div className="text-slate-500 mt-0.5">{item.description}</div> : null}
     </td>
     <td className="py-2 px-2 text-right tabular-nums">{item.quantity}</td>
@@ -462,35 +464,23 @@ const BreakdownRow: React.FC<{ item: EstimateLineItem }> = ({ item }) => (
 const SignModal: React.FC<{
   tier: EstimateTier;
   signerName: string;
-  note: string;
   approving: boolean;
   error: string | null;
   onNameChange: (value: string) => void;
-  onNoteChange: (value: string) => void;
   onClose: () => void;
   onConfirm: () => void;
-}> = ({ tier, signerName, note, approving, error, onNameChange, onNoteChange, onClose, onConfirm }) => (
+}> = ({ tier, signerName, approving, error, onNameChange, onClose, onConfirm }) => (
   <ModalShell title={`Sign & Accept ${optionHeading(tier)}`} onClose={onClose}>
     <p className="text-sm text-slate-600">
-      Confirm that you want to approve this option for {formatMoney(tierTotal(tier))}. Type your name to sign.
+      Confirm that you want to approve this option for {formatMoney(tierTotal(tier))}.
     </p>
     <label className="block mt-4 text-xs font-semibold text-slate-700">
-      Full name
+      Type Full Name for Signature
       <input
         value={signerName}
         onChange={(event) => onNameChange(event.target.value)}
         className="mt-1 w-full text-sm border border-slate-300 rounded-md px-3 py-2"
-        placeholder="Your name"
-      />
-    </label>
-    <label className="block mt-3 text-xs font-semibold text-slate-700">
-      Optional note
-      <textarea
-        value={note}
-        onChange={(event) => onNoteChange(event.target.value)}
-        rows={3}
-        className="mt-1 w-full text-sm border border-slate-300 rounded-md px-3 py-2"
-        placeholder="Questions, preferred install timing, or approval notes"
+        autoComplete="name"
       />
     </label>
     {error ? <div className="mt-3 text-xs text-red-700">{error}</div> : null}
@@ -579,8 +569,9 @@ function optionMatchesExpand(tier: EstimateTier, expandId: string): boolean {
   return [tier.key, `option-${tier.key}`, tier.title].some((value) => value.trim().toLowerCase() === needle);
 }
 
-function optionLabel(key: EstimateTierKey): string {
-  return key.toUpperCase();
+function acceptedOptionTitle(estimate: PublicEstimate): string {
+  const accepted = estimate.tiers.find((tier) => tier.key === estimate.acceptedTier);
+  return (accepted?.title || estimate.acceptedTier || '').trim();
 }
 
 function formatLongDate(value: string): string {

@@ -89,11 +89,13 @@ export interface PodiumStatus {
   scopes: string[];
   grantedScopes?: string[];
   hasReadProducts?: boolean;
+  hasReadFsmCustomers?: boolean;
   eventTypes: string[];
   requestedEventTypes?: string[];
   pricebookCount?: number;
   pricebookLastSyncAt?: string | null;
   pricebookLastSyncError?: string | null;
+  estimateContactFields?: string[];
   syncInProgress?: boolean;
   syncContactsProcessed?: number;
   syncContactsScanned?: number;
@@ -101,6 +103,8 @@ export interface PodiumStatus {
   syncConversationsProcessed?: number;
   syncLeadsCreated?: number;
   syncLeadsUpdated?: number;
+  podiumLeadIntakePaused?: boolean;
+  bringPodiumLeadsIntoSalesCrm?: boolean;
   syncMessage?: string | null;
   syncError?: string | null;
   syncStartedAt?: string | null;
@@ -125,6 +129,24 @@ export interface PodiumStatus {
 
 export async function fetchPodiumStatus(): Promise<PodiumStatus> {
   return api<PodiumStatus>('/api/podium/status');
+}
+
+export async function fetchPodiumLeadIntake(): Promise<{
+  podiumLeadIntakePaused: boolean;
+  bringPodiumLeadsIntoSalesCrm: boolean;
+}> {
+  return api('/api/podium/lead-intake');
+}
+
+export async function setPodiumLeadIntake(bringPodiumLeadsIntoSalesCrm: boolean): Promise<{
+  ok: boolean;
+  podiumLeadIntakePaused: boolean;
+  bringPodiumLeadsIntoSalesCrm: boolean;
+}> {
+  return api('/api/podium/lead-intake', {
+    method: 'POST',
+    body: JSON.stringify({ bringPodiumLeadsIntoSalesCrm }),
+  });
 }
 
 export async function syncPodiumNow(): Promise<{
@@ -597,11 +619,61 @@ export async function fetchEstimate(id: string): Promise<import('./types/estimat
 
 export async function updateEstimate(
   id: string,
-  updates: Partial<import('./types/estimates').HvacEstimate>
+  updates: Partial<import('./types/estimates').HvacEstimate>,
+  options?: { confirmPodiumContactMismatch?: boolean }
 ): Promise<import('./types/estimates').HvacEstimate> {
   const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
     `/api/estimates/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify(updates) }
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...updates,
+        confirmPodiumContactMismatch: Boolean(options?.confirmPodiumContactMismatch),
+      }),
+    }
+  );
+  return result.estimate;
+}
+
+export interface PodiumContactCheckResult {
+  selected: boolean;
+  found: boolean;
+  bothMatch: boolean;
+  nameMatches: boolean;
+  phoneMatches: boolean;
+  mismatches: Array<'name' | 'phone'>;
+  details: string[];
+  contact: {
+    uid: string;
+    name: string;
+    phone: string;
+    email: string;
+  } | null;
+}
+
+export async function checkEstimatePodiumContact(input: {
+  customerName: string;
+  customerPhone: string;
+  podiumContactUid: string;
+}): Promise<PodiumContactCheckResult> {
+  return api<PodiumContactCheckResult>('/api/estimates/podium-contact-check', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function syncEstimatePodiumProfile(id: string): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}/sync-podium-profile`,
+    { method: 'POST', body: '{}' }
+  );
+  return result.estimate;
+}
+
+export async function unsellEstimate(id: string): Promise<import('./types/estimates').HvacEstimate> {
+  const result = await api<{ estimate: import('./types/estimates').HvacEstimate }>(
+    `/api/estimates/${encodeURIComponent(id)}/unsell`,
+    { method: 'POST', body: '{}' }
   );
   return result.estimate;
 }
@@ -671,7 +743,36 @@ export interface Microsoft365Status {
   tenantId: string;
   missingEnvVars: string[];
   scopes: string[];
+  grantedScopes?: string[];
+  mailReadGranted?: boolean;
+  needsReconnectForMailRead?: boolean;
   connectedAt: string | null;
+}
+
+export interface AngiLeadImportStatus {
+  connected: boolean;
+  configured: boolean;
+  mailReadGranted: boolean;
+  needsReconnect: boolean;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  importedCount: number;
+  lastError: string | null;
+  checking: boolean;
+}
+
+export interface ThirdPartySourceImportStatus {
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  importedCount: number;
+  lastError: string | null;
+}
+
+export interface ThirdPartyLeadImportStatus extends AngiLeadImportStatus {
+  sources: {
+    angi: ThirdPartySourceImportStatus;
+    scorpion: ThirdPartySourceImportStatus;
+  };
 }
 
 export async function fetchMicrosoft365Status(): Promise<Microsoft365Status> {
@@ -682,9 +783,59 @@ export async function disconnectMicrosoft365(): Promise<void> {
   await api('/api/microsoft/disconnect', { method: 'POST', body: '{}' });
 }
 
+export async function fetchAngiLeadImportStatus(): Promise<AngiLeadImportStatus> {
+  return api<AngiLeadImportStatus>('/api/angi-leads/status');
+}
+
+export async function checkAngiLeadsNow(): Promise<AngiLeadImportStatus> {
+  const result = await api<{ status: AngiLeadImportStatus }>('/api/angi-leads/check', {
+    method: 'POST',
+    body: '{}',
+  });
+  return result.status;
+}
+
+export async function fetchThirdPartyLeadImportStatus(): Promise<ThirdPartyLeadImportStatus> {
+  return api<ThirdPartyLeadImportStatus>('/api/third-party-leads/status');
+}
+
+export async function checkThirdPartyLeadsNow(): Promise<ThirdPartyLeadImportStatus> {
+  const result = await api<{ status: ThirdPartyLeadImportStatus }>('/api/third-party-leads/check', {
+    method: 'POST',
+    body: '{}',
+  });
+  return result.status;
+}
+
+export interface CompanyEmailRecipient {
+  email: string;
+  name: string;
+  sources: Array<'podium' | 'microsoft' | 'app'>;
+}
+
+export interface CompanyEmailDirectory {
+  recipients: CompanyEmailRecipient[];
+  sources: {
+    podium: { ok: boolean; count: number; error: string | null };
+    microsoft: { ok: boolean; count: number; error: string | null };
+    app: { ok: boolean; count: number; error: string | null };
+  };
+}
+
+export async function fetchCompanyEmailDirectory(): Promise<CompanyEmailDirectory> {
+  return api<CompanyEmailDirectory>('/api/company-emails');
+}
+
 export async function sendEstimateEmail(
   id: string,
-  payload: { to?: string; cc?: string; subject?: string; personalNote?: string; systemSummary?: string }
+  payload: {
+    to?: string;
+    cc?: string;
+    ccEmails?: string[];
+    subject?: string;
+    personalNote?: string;
+    systemSummary?: string;
+  }
 ): Promise<{
   estimate: import('./types/estimates').HvacEstimate;
   from: string;

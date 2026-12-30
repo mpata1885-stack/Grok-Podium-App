@@ -120,6 +120,10 @@ export function sanitizeSalesEstimates(arr: unknown): SalesLeadEstimate[] {
       podiumUrl,
     };
     if (estimateNumber) cleanEstimate.estimateNumber = estimateNumber;
+    const createdDate = clampDateStr(String(item.createdDate || item.estimateCreatedDate || ''));
+    if (createdDate) cleanEstimate.createdDate = createdDate;
+    const status = clampStr(String(item.status || item.estimateStatus || ''), 40);
+    if (status) cleanEstimate.status = status;
     results.push(cleanEstimate);
   }
   return results;

@@ -22,7 +22,7 @@
 
   /* Light blue sampled from the MECHANICAL wordmark and lower wave of the logo */
   --color-logo-sky: #20A8E0;
-  --color-canvas: #E7F6FC;
+  --color-canvas: #E8F6FC;
 
   /* HVAC Heating Orange — calibrated to the enamel chimney/heat half of the logo */
   --color-brand-orange-50: #fef2ee;
@@ -53,7 +53,7 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #E7F6FC;
+    background-color: #E8F6FC;
     color: #343434;
   }
 
@@ -78,23 +78,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sortable-line-card {
-  touch-action: none;
-}
-
-.sortable-line-card input,
-.sortable-line-card textarea,
-.sortable-line-card select,
-.sortable-line-card button:not([aria-label='Drag to reorder line item']) {
-  touch-action: auto;
-}
-
 /* ============================================================================
    App-Wide Dark Mode Surface, Text & Border Calibration
    Applies cleanly across all Monomoy Mechanical views, drawers, cards & inputs
    ============================================================================ */
 html.dark .bg-canvas,
-html.dark .bg-\[\#E7F6FC\],
+html.dark .bg-\[\#E8F6FC\],
 html.dark .bg-\[\#EEEEEE\],
 html.dark .bg-\[\#EEF4FA\],
 html.dark .bg-\[\#F2F1EE\] {
@@ -357,6 +346,23 @@ html.dark textarea::placeholder {
 html.dark option {
   background-color: #031B34;
   color: #f1f5f9;
+}
+
+.estimate-option-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.estimate-option-rail-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+@media (min-width: 1280px) {
+  .estimate-option-grid {
+    grid-template-columns: var(--estimate-option-cols, repeat(3, minmax(0, 1fr)));
+  }
 }
 
 @media print {

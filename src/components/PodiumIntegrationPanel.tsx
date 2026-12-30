@@ -14,6 +14,7 @@ import {
   fetchPodiumStatus,
   registerPodiumWebhook,
   requestWorkspaceRefresh,
+  setPodiumLeadIntake,
   switchPodiumLocation,
   syncPodiumNow,
   syncPodiumProducts,
@@ -21,6 +22,7 @@ import {
   type PodiumStatus,
 } from '../dataClient';
 import { Microsoft365Card } from './Microsoft365Card';
+import { AngiLeadsCard } from './AngiLeadsCard';
 
 interface PodiumIntegrationPanelProps {
   open: boolean;
@@ -100,7 +102,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
   const [locationName, setLocationName] = useState('');
   const [blockedCurrentLocation, setBlockedCurrentLocation] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | 'location' | null>(null);
+  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'webhook' | 'products' | 'location' | 'intake' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -197,6 +199,43 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
               {error}
             </div>
           ) : null}
+
+          <label className="flex items-start gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={status?.bringPodiumLeadsIntoSalesCrm === true}
+              disabled={busy !== null || !status}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                setBusy('intake');
+                void setPodiumLeadIntake(enabled)
+                  .then(() => {
+                    onToast(
+                      enabled
+                        ? 'Podium leads will be brought into Sales CRM.'
+                        : 'Podium lead import is paused.'
+                    );
+                    requestWorkspaceRefresh();
+                    return loadStatus();
+                  })
+                  .catch((err) => {
+                    onToast(err instanceof Error ? err.message : 'Unable to update Podium lead intake.');
+                  })
+                  .finally(() => setBusy(null));
+              }}
+            />
+            <span>
+              <span className="block text-xs font-semibold text-slate-900">
+                Bring Podium leads into Sales CRM
+              </span>
+              <span className="block text-[11px] text-slate-600">
+                {status?.bringPodiumLeadsIntoSalesCrm
+                  ? 'On: Podium contacts, conversations, and webhooks can create or update Sales CRM leads.'
+                  : 'Off: Podium lead import is paused. Contact search for Estimate Builder stays read-only.'}
+              </span>
+            </span>
+          </label>
 
           {status?.connected &&
           (blockedCurrentLocation ||
@@ -343,6 +382,12 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                 </p>
               ) : null}
 
+              {status.connected && status.hasReadFsmCustomers === false ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                  This connection does not include <code>read_fsm_customers</code>. Reconnect Podium OAuth to import contact property addresses.
+                </p>
+              ) : null}
+
               {status.pricebookLastSyncError ? (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                   Pricebook sync: {status.pricebookLastSyncError}
@@ -406,6 +451,26 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
                     </div>
                   </div>
                 ) : null}
+              </div>
+
+              <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Estimate contact fields
+                </div>
+                <ul className="space-y-1">
+                  {(status.estimateContactFields && status.estimateContactFields.length > 0
+                    ? status.estimateContactFields
+                    : ['Estimate Link']
+                  ).map((label) => (
+                    <li key={label} className="text-sm font-semibold text-slate-900">
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-slate-600">
+                  DispatchFlow writes these Podium contact custom fields on estimate events. Internal conversation
+                  notes on send, accept, and unsell stay in place.
+                </p>
               </div>
 
               <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
@@ -523,6 +588,7 @@ export const PodiumIntegrationPanel: React.FC<PodiumIntegrationPanelProps> = ({
       <div className="space-y-4">
         {panel}
         <Microsoft365Card onToast={onToast} />
+        <AngiLeadsCard onToast={onToast} />
       </div>
     );
   }

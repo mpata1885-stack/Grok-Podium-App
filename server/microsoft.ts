@@ -9,7 +9,9 @@ import {
   type MicrosoftTokenRow,
 } from './store.ts';
 
-export const MICROSOFT_OAUTH_SCOPES = ['offline_access', 'User.Read', 'Mail.Send'] as const;
+export const MICROSOFT_OAUTH_SCOPES = ['offline_access', 'User.Read', 'Mail.Send', 'Mail.Read'] as const;
+export const MICROSOFT_SEND_SCOPES = ['offline_access', 'User.Read', 'Mail.Send'] as const;
+export const MICROSOFT_MAIL_READ_SCOPE = 'Mail.Read';
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -187,6 +189,35 @@ export function isMicrosoftConnected(): boolean {
   return Boolean(tokens?.accessToken || tokens?.refreshToken);
 }
 
+export function parseMicrosoftScopeList(raw: string | null | undefined): string[] {
+  return String(raw || '')
+    .split(/[\s,]+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean)
+    .map((scope) => scope.replace(/^https:\/\/graph\.microsoft\.com\//i, ''));
+}
+
+export function microsoftScopesIncludeMailRead(raw: string | null | undefined): boolean {
+  return parseMicrosoftScopeList(raw).some((scope) => scope.toLowerCase() === 'mail.read');
+}
+
+export function microsoftTokenHasMailRead(tokens: MicrosoftTokenRow | null = getMicrosoftTokens()): boolean {
+  if (!tokens) return false;
+  if (microsoftScopesIncludeMailRead(tokens.scopes)) return true;
+  return false;
+}
+
+export function microsoftRefreshScopes(tokens: MicrosoftTokenRow | null = getMicrosoftTokens()): string {
+  const granted = parseMicrosoftScopeList(tokens?.scopes);
+  if (granted.length) {
+    const withOffline = granted.some((scope) => scope.toLowerCase() === 'offline_access')
+      ? granted
+      : ['offline_access', ...granted];
+    return withOffline.join(' ');
+  }
+  return MICROSOFT_SEND_SCOPES.join(' ');
+}
+
 export async function getValidMicrosoftAccessToken(): Promise<string> {
   const tokens = getMicrosoftTokens();
   if (!tokens?.accessToken && !tokens?.refreshToken) {
@@ -207,7 +238,7 @@ export async function getValidMicrosoftAccessToken(): Promise<string> {
     client_secret: getMicrosoftClientSecret(),
     grant_type: 'refresh_token',
     refresh_token: tokens.refreshToken,
-    scope: MICROSOFT_OAUTH_SCOPES.join(' '),
+    scope: microsoftRefreshScopes(tokens),
   });
   const accessToken = firstString(refreshed.access_token);
   if (!accessToken) {
@@ -221,6 +252,15 @@ export async function getValidMicrosoftAccessToken(): Promise<string> {
     updatedAt: Date.now(),
   });
   return accessToken;
+}
+
+export async function microsoftGraphGet(url: string): Promise<{
+  ok: boolean;
+  status: number;
+  json: JsonRecord;
+  text: string;
+}> {
+  return graphFetch(url, { method: 'GET' });
 }
 
 async function graphFetch(
@@ -289,6 +329,79 @@ export async function sendMicrosoftMail(input: {
   }
 }
 
+export interface MicrosoftCompanyDirectoryUser {
+  email: string;
+  name: string;
+}
+
+function microsoftDirectoryEmail(user: JsonRecord): string {
+  return firstString(user.mail, user.userPrincipalName);
+}
+
+export async function listMicrosoftCompanyDirectoryUsers(): Promise<{
+  ok: boolean;
+  users: MicrosoftCompanyDirectoryUser[];
+  error: string | null;
+}> {
+  if (!isMicrosoftConnected()) {
+    return { ok: false, users: [], error: 'Microsoft 365 is not connected.' };
+  }
+  const users: MicrosoftCompanyDirectoryUser[] = [];
+  const seen = new Set<string>();
+  const addUser = (email: string, name: string) => {
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    users.push({ email: trimmed, name: name.trim() || trimmed });
+  };
+
+  const tokens = getMicrosoftTokens();
+  if (tokens?.userEmail) {
+    addUser(tokens.userEmail, tokens.displayName || tokens.userEmail);
+  }
+
+  try {
+    const me = await graphFetch(GRAPH_ME_URL);
+    if (me.ok) {
+      addUser(firstString(me.json.mail, me.json.userPrincipalName), firstString(me.json.displayName));
+    }
+  } catch (err) {
+    if (!users.length) {
+      return {
+        ok: false,
+        users: [],
+        error: err instanceof Error ? err.message : 'Unable to read the Microsoft 365 profile.',
+      };
+    }
+  }
+
+  let nextUrl = 'https://graph.microsoft.com/v1.0/users?$select=displayName,mail,userPrincipalName,accountEnabled&$top=999';
+  for (let page = 0; page < 10 && nextUrl; page += 1) {
+    const result = await graphFetch(nextUrl);
+    if (!result.ok) {
+      const permissionDenied = result.status === 401 || result.status === 403;
+      return {
+        ok: users.length > 0,
+        users,
+        error: permissionDenied
+          ? 'Microsoft 365 can read the signed-in mailbox with User.Read, but listing company users needs User.Read.All or Directory.Read.All.'
+          : graphErrorMessage(result, 'Unable to list Microsoft 365 users'),
+      };
+    }
+    const rows = Array.isArray(result.json.value) ? result.json.value : [];
+    for (const row of rows) {
+      const user = asRecord(row);
+      if (user.accountEnabled === false) continue;
+      addUser(microsoftDirectoryEmail(user), firstString(user.displayName));
+    }
+    nextUrl = firstString(result.json['@odata.nextLink']);
+  }
+
+  return { ok: true, users, error: null };
+}
+
 function isoOrNull(ms: number): string | null {
   return ms > 0 ? new Date(ms).toISOString() : null;
 }
@@ -307,6 +420,9 @@ export function buildMicrosoftStatus(req: Request) {
     tenantId: getMicrosoftTenantId(),
     missingEnvVars,
     scopes: [...MICROSOFT_OAUTH_SCOPES],
+    grantedScopes: parseMicrosoftScopeList(tokens?.scopes),
+    mailReadGranted: connected ? microsoftTokenHasMailRead(tokens) : false,
+    needsReconnectForMailRead: connected && !microsoftTokenHasMailRead(tokens),
     connectedAt: isoOrNull(tokens?.connectedAt || 0),
   };
 }
@@ -347,7 +463,7 @@ export function registerMicrosoftRoutes(app: Express): void {
     authorize.searchParams.set('response_mode', 'query');
     authorize.searchParams.set('scope', MICROSOFT_OAUTH_SCOPES.join(' '));
     authorize.searchParams.set('state', state);
-    authorize.searchParams.set('prompt', 'select_account');
+    authorize.searchParams.set('prompt', isMicrosoftConnected() ? 'consent' : 'select_account');
     res.redirect(authorize.toString());
   });
 

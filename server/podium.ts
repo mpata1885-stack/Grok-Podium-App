@@ -39,6 +39,29 @@ import {
   selectMostRecentPodiumContacts,
   sortPodiumRecordsNewestFirst,
 } from './podiumContactSync.ts';
+import {
+  isSearchablePodiumCustomer,
+  reconcileDeletedPodiumContacts,
+  rememberCurrentPodiumContactUid,
+  removeDeletedPodiumContact,
+  saveCurrentPodiumContactUids,
+  shouldSkipDeletedPodiumUpsert,
+} from './podiumContactReconcile.ts';
+import {
+  isPodiumLeadIntakePaused,
+  podiumLeadIntakeStatus,
+  setPodiumLeadIntakePaused,
+} from './podiumLeadIntake.ts';
+import {
+  addressFromProperties,
+  formatPodiumAddress,
+  indexPropertiesByContactUid,
+  mergeContactProperties,
+  parseStoredProperties,
+  propertiesFromContactRecord,
+  propertiesFromUnknown,
+  type PodiumContactProperty,
+} from './podiumProperties.ts';
 import { clampPhone, clampStr, defaultTodayStr, makeDocId, nowIso } from './sanitize.ts';
 import {
   clearPodiumConnection,
@@ -51,6 +74,7 @@ import {
   getMeta,
   getPricebookItemByPodiumUid,
   listDocs,
+  listEstimates,
   listRecentPodiumWebhookEvents,
   markPodiumWebhookEventProcessed,
   patchDoc,
@@ -81,11 +105,14 @@ export const PODIUM_OAUTH_SCOPES = [
   'read_users',
   'write_appointments',
   'read_products',
+  'read_fsm_customers',
 ] as const;
 
 const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
   'contact.created': ['read_contacts'],
   'contact.updated': ['read_contacts'],
+  'contact.deleted': ['read_contacts'],
+  'contact.merged': ['read_contacts'],
   'message.received': ['read_messages'],
   'message.sent': ['read_messages'],
   'call.received': ['read_calls', 'read_phones'],
@@ -97,6 +124,8 @@ const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
 export const PODIUM_WEBHOOK_EVENT_TYPES = [
   'contact.created',
   'contact.updated',
+  'contact.deleted',
+  'contact.merged',
   'message.received',
   'message.sent',
   'call.received',
@@ -118,7 +147,14 @@ export function parseScopeList(raw: string | string[] | undefined | null): strin
 export function webhookEventsForScopes(grantedScopes: string[]): string[] {
   const granted = new Set(grantedScopes.map((scope) => scope.trim()).filter(Boolean));
   if (granted.size === 0) {
-    return ['contact.created', 'contact.updated', 'message.received', 'message.sent'];
+    return [
+      'contact.created',
+      'contact.updated',
+      'contact.deleted',
+      'contact.merged',
+      'message.received',
+      'message.sent',
+    ];
   }
   return PODIUM_WEBHOOK_EVENT_TYPES.filter((eventType) => {
     const required = WEBHOOK_EVENT_SCOPES[eventType] || [];
@@ -569,6 +605,80 @@ export async function listPodiumLocations(forceRefresh = false): Promise<{
   };
 }
 
+export interface PodiumCompanyDirectoryUser {
+  uid: string;
+  email: string;
+  name: string;
+}
+
+function podiumUserLocationUids(user: JsonRecord): string[] {
+  return asArray(user.locations)
+    .map((item) => firstString(asRecord(item).uid, asRecord(item).locationUid, item))
+    .filter(Boolean);
+}
+
+export function podiumUserBelongsToAllowedLocation(user: JsonRecord, locationUid: string): boolean {
+  const locations = podiumUserLocationUids(user);
+  if (locations.some((uid) => isBlockedPodiumLocation(uid))) {
+    const allowed = locations.filter((uid) => !isBlockedPodiumLocation(uid));
+    if (allowed.length === 0) return false;
+  }
+  if (!locationUid || locations.length === 0) return true;
+  return locations.includes(locationUid);
+}
+
+export function mapPodiumCompanyDirectoryUser(user: JsonRecord): PodiumCompanyDirectoryUser | null {
+  if (user.archived === true) return null;
+  const email = firstString(user.email).trim();
+  if (!email) return null;
+  const name = [firstString(user.firstName), firstString(user.lastName)].filter(Boolean).join(' ').trim();
+  return {
+    uid: firstString(user.uid, user.id),
+    email,
+    name: name || email,
+  };
+}
+
+export async function listPodiumCompanyDirectoryUsers(): Promise<{
+  ok: boolean;
+  users: PodiumCompanyDirectoryUser[];
+  error: string | null;
+}> {
+  if (!isPodiumConnected()) {
+    return { ok: false, users: [], error: 'Podium is not connected.' };
+  }
+  if (isCurrentPodiumLocationBlocked()) {
+    return { ok: false, users: [], error: BLOCKED_PODIUM_RECONNECT_ERROR };
+  }
+  try {
+    const locationUid = await resolvePodiumLocationUid();
+    if (isBlockedPodiumLocation(locationUid)) {
+      return { ok: false, users: [], error: BLOCKED_PODIUM_RECONNECT_ERROR };
+    }
+    const allowedLocationUid =
+      locationUid === PREFERRED_PODIUM_LOCATION_UID ? locationUid : PREFERRED_PODIUM_LOCATION_UID;
+    const rows = await paginatePodium('/users?limit=100&includeAgents=false', 10);
+    const users: PodiumCompanyDirectoryUser[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!podiumUserBelongsToAllowedLocation(row, allowedLocationUid)) continue;
+      const mapped = mapPodiumCompanyDirectoryUser(row);
+      if (!mapped) continue;
+      const key = mapped.email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      users.push(mapped);
+    }
+    return { ok: true, users, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      users: [],
+      error: err instanceof Error ? err.message : 'Unable to list Podium users.',
+    };
+  }
+}
+
 export async function switchPodiumLocation(
   req: Request,
   locationUid: string
@@ -685,18 +795,10 @@ function contactChannelValue(item: unknown): string {
 }
 
 function addressFromUnknown(value: unknown): string {
-  if (typeof value === 'string' && value.trim()) return value.trim();
-  const address = asRecord(value);
-  return [
-    firstString(address.addressLine1, address.line1, address.street, address.address1),
-    firstString(address.addressLine2, address.line2, address.address2),
-    firstString(address.city),
-    firstString(address.state, address.region),
-    firstString(address.postalCode, address.zip, address.zipCode),
-  ]
-    .filter(Boolean)
-    .join(', ');
+  return formatPodiumAddress(value);
 }
+
+export type { PodiumContactProperty };
 
 function attributeValue(source: JsonRecord, labels: string[]): string {
   const wanted = new Set(labels.map((label) => label.toLowerCase()));
@@ -717,11 +819,20 @@ export function contactFromUnknown(value: unknown): {
   phone: string;
   email: string;
   address: string;
+  properties: PodiumContactProperty[];
 } {
   const contact = asRecord(value);
   const after = asRecord(contact.after);
+  const before = asRecord(contact.before);
   const nested = asRecord(contact.contact);
-  const source = Object.keys(after).length > 0 ? after : Object.keys(nested).length > 0 ? nested : contact;
+  const source =
+    Object.keys(after).length > 0
+      ? after
+      : Object.keys(nested).length > 0
+        ? nested
+        : Object.keys(before).length > 0
+          ? before
+          : contact;
   const phones = asArray(source.phoneNumbers).map(contactChannelValue).filter(Boolean);
   const emails = asArray(source.emails).map(contactChannelValue).filter(Boolean);
   const channels = asArray(source.channels).map(asRecord);
@@ -746,6 +857,12 @@ export function contactFromUnknown(value: unknown): {
     nested.uid,
     looksLikeConversation ? '' : contact.uid
   );
+  const properties = propertiesFromContactRecord(contact);
+  const fallbackAddress =
+    addressFromUnknown(source.address) ||
+    addressFromUnknown(contact.address) ||
+    firstString(source.streetAddress, contact.streetAddress) ||
+    attributeValue(source, ['address', 'street address', 'service address', 'property address']);
   return {
     uid,
     name: firstString(source.name, contact.contactName, contact.name),
@@ -754,11 +871,8 @@ export function contactFromUnknown(value: unknown): {
       emails[0] ||
       firstString(source.email, contact.email) ||
       attributeValue(source, ['email', 'e-mail', 'email address']),
-    address:
-      addressFromUnknown(source.address) ||
-      addressFromUnknown(contact.address) ||
-      firstString(source.streetAddress, contact.streetAddress) ||
-      attributeValue(source, ['address', 'street address', 'service address']),
+    properties,
+    address: addressFromProperties(properties, fallbackAddress),
   };
 }
 
@@ -768,6 +882,7 @@ function contactFromConversation(conversation: JsonRecord): {
   phone: string;
   email: string;
   address: string;
+  properties: PodiumContactProperty[];
   conversationUid: string;
 } {
   const nested = asRecord(conversation.contact);
@@ -775,6 +890,7 @@ function contactFromConversation(conversation: JsonRecord): {
   const channel = asRecord(conversation.channel);
   const channelType = String(channel.type || '').toLowerCase();
   const channelId = firstString(channel.identifier);
+  const properties = mergeContactProperties(mapped.properties, propertiesFromContactRecord(conversation));
   return {
     uid: mapped.uid || firstString(conversation.contactUid, nested.uid),
     name: mapped.name || firstString(conversation.contactName, conversation.name),
@@ -786,9 +902,178 @@ function contactFromConversation(conversation: JsonRecord): {
     email:
       mapped.email ||
       (channelType === 'email' || channelType === 'fallback_email' || channelId.includes('@') ? channelId : ''),
-    address: mapped.address,
+    properties,
+    address: addressFromProperties(properties, mapped.address),
     conversationUid: firstString(conversation.uid),
   };
+}
+
+type MappedPodiumContact = {
+  uid: string;
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+  properties: PodiumContactProperty[];
+};
+
+async function lookupMappedContact(identifier: string): Promise<MappedPodiumContact | null> {
+  const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
+  if (!result.ok) return null;
+  const payload = asRecord(result.json.data);
+  const mapped = contactFromUnknown(Object.keys(payload).length > 0 ? payload : result.json);
+  if (mapped.uid || mapped.phone || mapped.email || mapped.address || mapped.name || mapped.properties.length > 0) {
+    return mapped;
+  }
+  return null;
+}
+
+const FSM_LIST_MAX_PAGES = 50;
+
+function fsmListPath(
+  resource: 'properties' | 'accounts',
+  locationUid: string,
+  filters: Record<string, string> = {}
+): string {
+  const params = new URLSearchParams({
+    limit: '100',
+    archived: 'false',
+    locationUid,
+    ...filters,
+  });
+  return `/fsm/${resource}?${params.toString()}`;
+}
+
+async function fetchFsmAccountRows(
+  locationUid: string,
+  filters: Record<string, string> = {}
+): Promise<JsonRecord[]> {
+  try {
+    return await paginatePodium(fsmListPath('accounts', locationUid, { type: 'customer', ...filters }), FSM_LIST_MAX_PAGES);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('Podium account lookup skipped:', message);
+    return [];
+  }
+}
+
+async function fetchFsmPropertiesForContact(
+  contactUid: string,
+  input: { phone?: string; email?: string } = {}
+): Promise<PodiumContactProperty[]> {
+  const uid = contactUid.trim();
+  if (!uid || !isPodiumConnected()) return [];
+  try {
+    const locationUid = await resolvePodiumLocationUid();
+    if (isBlockedPodiumLocation(locationUid) || isCurrentPodiumLocationBlocked()) return [];
+    const collected: PodiumContactProperty[] = [];
+    try {
+      const linkedRows = await paginatePodium(
+        fsmListPath('properties', locationUid, { contactUid: uid }),
+        10
+      );
+      collected.push(...propertiesFromUnknown(linkedRows));
+    } catch (err) {
+      console.warn(
+        'Podium contact property lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
+
+    const accountFilters: Array<{ filters: Record<string, string>; requireContactUid: boolean }> = [
+      { filters: { contactUid: uid }, requireContactUid: false },
+    ];
+    const phone = normalizePhoneForPodium(input.phone || '');
+    const email = String(input.email || '').trim().toLowerCase();
+    if (phone) accountFilters.push({ filters: { phone }, requireContactUid: true });
+    if (email) accountFilters.push({ filters: { email }, requireContactUid: true });
+
+    const seenAccounts = new Set<string>();
+    for (const { filters, requireContactUid } of accountFilters) {
+      const accounts = await fetchFsmAccountRows(locationUid, filters);
+      for (const account of accounts) {
+        const accountUid = firstString(account.uid, account.id);
+        if (!accountUid || seenAccounts.has(accountUid)) continue;
+        const accountContacts = asArray(account.contacts)
+          .map((item) => firstString(asRecord(item).contactUid, asRecord(item).uid, item))
+          .filter(Boolean);
+        if (requireContactUid && !accountContacts.includes(uid)) continue;
+        if (accountContacts.length > 0 && !accountContacts.includes(uid)) continue;
+        seenAccounts.add(accountUid);
+        try {
+          const accountRows = await paginatePodium(
+            fsmListPath('properties', locationUid, { accountUid }),
+            10
+          );
+          collected.push(...propertiesFromUnknown(accountRows));
+        } catch (err) {
+          console.warn(
+            'Podium account property lookup skipped:',
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+    }
+    return mergeContactProperties(collected);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('Podium property lookup skipped:', message);
+    return [];
+  }
+}
+
+async function fetchFsmPropertiesByContactUid(): Promise<Map<string, PodiumContactProperty[]>> {
+  try {
+    const locationUid = await resolvePodiumLocationUid();
+    if (isBlockedPodiumLocation(locationUid) || isCurrentPodiumLocationBlocked()) {
+      return new Map();
+    }
+    const rows = await paginatePodium(fsmListPath('properties', locationUid), FSM_LIST_MAX_PAGES);
+    const accounts = await fetchFsmAccountRows(locationUid);
+    return indexPropertiesByContactUid(rows, accounts);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('Podium property list skipped:', message);
+    return new Map();
+  }
+}
+
+function withContactProperties<T extends MappedPodiumContact>(
+  contact: T,
+  extra: PodiumContactProperty[] = []
+): T {
+  const properties = mergeContactProperties(contact.properties, extra);
+  return {
+    ...contact,
+    properties,
+    address: addressFromProperties(properties, properties.length > 1 ? '' : contact.address),
+  };
+}
+
+async function attachFsmProperties(
+  contact: MappedPodiumContact,
+  input: { phone?: string; email?: string } = {}
+): Promise<MappedPodiumContact> {
+  if (!contact.uid) return contact;
+  const fsmProperties = await fetchFsmPropertiesForContact(contact.uid, {
+    phone: contact.phone || input.phone,
+    email: contact.email || input.email,
+  });
+  return withContactProperties(contact, fsmProperties);
+}
+
+function contactLookupIdentifiers(input: {
+  contactUid?: string;
+  phone?: string;
+  email?: string;
+  conversationUid?: string;
+}): string[] {
+  const phone = String(input.phone || '').trim();
+  const normalizedPhone = normalizePhoneForPodium(phone);
+  return [input.contactUid, input.conversationUid, normalizedPhone, phone, input.email]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .filter((value, index, all) => all.indexOf(value) === index);
 }
 
 async function fetchPodiumContactDetails(input: {
@@ -796,30 +1081,36 @@ async function fetchPodiumContactDetails(input: {
   phone?: string;
   email?: string;
   conversationUid?: string;
-}): Promise<{ uid: string; name: string; phone: string; email: string; address: string } | null> {
-  const identifiers = [input.contactUid, input.phone, input.email, input.conversationUid]
-    .map((value) => String(value || '').trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
+}): Promise<MappedPodiumContact | null> {
+  const contactUid = String(input.contactUid || '').trim();
+  const identifiers = contactLookupIdentifiers(input);
   for (const identifier of identifiers) {
-    if (seen.has(identifier)) continue;
-    seen.add(identifier);
     try {
-      const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
-      if (!result.ok) continue;
-      const payload = asRecord(result.json.data);
-      const mapped = contactFromUnknown(Object.keys(payload).length > 0 ? payload : result.json);
-      if (mapped.uid || mapped.phone || mapped.email || mapped.address || mapped.name) {
-        return mapped;
-      }
-    } catch (err) {
-      console.warn(
-        'Podium contact lookup skipped:',
-        err instanceof Error ? err.message : err
+      const mapped = await lookupMappedContact(identifier);
+      if (!mapped) continue;
+      if (contactUid && mapped.uid && mapped.uid !== contactUid) continue;
+      return attachFsmProperties(
+        { ...mapped, uid: mapped.uid || contactUid },
+        { phone: input.phone, email: input.email }
       );
+    } catch (err) {
+      console.warn('Podium contact lookup skipped:', err instanceof Error ? err.message : err);
     }
   }
-  return null;
+  if (!contactUid) return null;
+  const properties = await fetchFsmPropertiesForContact(contactUid, {
+    phone: input.phone,
+    email: input.email,
+  });
+  if (properties.length === 0) return null;
+  return {
+    uid: contactUid,
+    name: '',
+    phone: String(input.phone || '').trim(),
+    email: String(input.email || '').trim(),
+    properties,
+    address: addressFromProperties(properties),
+  };
 }
 
 export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boolean> {
@@ -831,14 +1122,16 @@ export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boole
   const missingEmail = !String(data.customerEmail || data.email || '').trim();
   const missingAddress = !String(data.address || data.customerAddress || '').trim();
   const missingPhone = !String(data.customerPhone || data.phone || '').trim();
-  if (!missingEmail && !missingAddress && !missingPhone) return false;
+  const storedProperties = parseStoredProperties(data.podiumProperties);
+  const missingProperties = Boolean(String(data.podiumContactUid || '').trim()) && storedProperties.length === 0;
+  if (!missingEmail && !missingAddress && !missingPhone && !missingProperties) return false;
   if (!getPodiumConnection()?.refreshToken && !getPodiumConnection()?.accessToken) return false;
 
   const details = await fetchPodiumContactDetails({
     contactUid: String(data.podiumContactUid || ''),
     phone: String(data.customerPhone || data.phone || ''),
     email: String(data.customerEmail || data.email || ''),
-    conversationUid: String(data.podiumContactUid || ''),
+    conversationUid: String(data.podiumConversationUid || ''),
   });
   if (!details) return false;
 
@@ -853,10 +1146,14 @@ export async function hydrateStoredLeadFromPodium(leadId: string): Promise<boole
   if (details.email && missingEmail) {
     updates.customerEmail = clampStr(details.email, VALIDATION_LIMITS.emailMax);
   }
-  if (details.address && missingAddress) {
+  if (details.properties.length > 0) {
+    updates.podiumProperties = details.properties;
+  }
+  if (details.address && (missingAddress || details.properties.length === 1)) {
     updates.address = clampStr(details.address, VALIDATION_LIMITS.addressMax);
   }
   if (Object.keys(updates).length === 0) return false;
+  if (collection === 'salesLeads' && isPodiumLeadIntakePaused()) return false;
   patchDoc(collection, leadId, updates);
   return true;
 }
@@ -956,6 +1253,7 @@ export function mergeCustomerSearchHits(hits: CustomerSearchHit[]): CustomerSear
       customerAddress: firstFilled(...ranked.map((item) => item.customerAddress)),
       podiumContactUid,
       podiumUrl: firstFilled(...ranked.map((item) => item.podiumUrl)) || podiumContactUrl(podiumContactUid),
+      properties: mergeContactProperties(...ranked.map((item) => item.properties || [])),
       ...(recencyMs ? { recencyMs } : {}),
     } as CustomerSearchHit;
   });
@@ -976,12 +1274,13 @@ function leadRowToHit(id: string, data: JsonRecord, source: string): CustomerSea
     ),
     podiumContactUid,
     podiumUrl: podiumContactUrl(podiumContactUid),
+    properties: parseStoredProperties(data.podiumProperties),
     source,
   };
 }
 
 function mappedContactToHit(
-  mapped: { uid: string; name: string; phone: string; email: string; address: string },
+  mapped: MappedPodiumContact,
   leadId: string,
   source: string
 ): CustomerSearchHit | null {
@@ -995,6 +1294,7 @@ function mappedContactToHit(
     customerAddress: clampStr(mapped.address, VALIDATION_LIMITS.addressMax),
     podiumContactUid: clampStr(mapped.uid, 80),
     podiumUrl: podiumContactUrl(mapped.uid),
+    properties: mapped.properties,
     source,
   };
 }
@@ -1002,6 +1302,7 @@ function mappedContactToHit(
 function salesLeadHitsNewestFirst(): Array<CustomerSearchHit & { recencyMs: number }> {
   const hits: Array<CustomerSearchHit & { recencyMs: number }> = [];
   for (const row of listDocs('salesLeads')) {
+    if (!isSearchablePodiumCustomer(row.data)) continue;
     const hit = leadRowToHit(row.id, row.data, 'Podium / Sales');
     if (!hit) continue;
     hits.push({ ...hit, recencyMs: localLeadRecencyMs(row.data) });
@@ -1083,11 +1384,13 @@ async function searchPodiumContactsLive(query: string): Promise<JsonRecord[]> {
   return contact ? [contact] : [];
 }
 
-async function hydrateMappedContacts(
-  contacts: Array<{ uid: string; name: string; phone: string; email: string; address: string }>
-): Promise<Array<{ uid: string; name: string; phone: string; email: string; address: string }>> {
+async function hydrateMappedContacts(contacts: MappedPodiumContact[]): Promise<MappedPodiumContact[]> {
   const targets = contacts
-    .filter((contact) => contact.uid && (!contact.email || !contact.address || !contact.phone))
+    .filter(
+      (contact) =>
+        contact.uid &&
+        (!contact.email || !contact.address || !contact.phone || contact.properties.length === 0)
+    )
     .slice(0, LIVE_SEARCH_HYDRATE_LIMIT);
   if (targets.length === 0) return contacts;
   const hydrated = await mapPool(targets, LIVE_SEARCH_HYDRATE_CONCURRENCY, async (contact) => {
@@ -1097,13 +1400,17 @@ async function hydrateMappedContacts(
       email: contact.email,
     });
     if (!details) return contact;
-    return {
-      uid: details.uid || contact.uid,
-      name: details.name || contact.name,
-      phone: details.phone || contact.phone,
-      email: details.email || contact.email,
-      address: details.address || contact.address,
-    };
+    return withContactProperties(
+      {
+        uid: details.uid || contact.uid,
+        name: details.name || contact.name,
+        phone: details.phone || contact.phone,
+        email: details.email || contact.email,
+        address: details.address || contact.address,
+        properties: mergeContactProperties(contact.properties, details.properties),
+      },
+      details.properties
+    );
   });
   const byUid = new Map(hydrated.map((item) => [item.uid, item]));
   return contacts.map((contact) => byUid.get(contact.uid) || contact);
@@ -1148,16 +1455,18 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
   const podiumHits: CustomerSearchHit[] = [];
   for (const contact of mapped) {
     if (!contact.uid && !contact.phone && !contact.email && !contact.name) continue;
+    rememberCurrentPodiumContactUid(contact.uid);
     const upserted = upsertLeadFromPodium({
       contactUid: contact.uid,
       name: contact.name,
       phone: contact.phone,
       email: contact.email,
       address: contact.address,
+      properties: contact.properties,
       note: 'Discovered via live Podium contact search.',
       podiumRecencyMs: mergePodiumRecencyMs(podiumIdTimestampMs(contact.uid)),
     });
-    const hit = mappedContactToHit(contact, upserted.leadId, 'Podium live');
+    const hit = mappedContactToHit(contact, upserted.leadId || contact.uid, 'Podium live');
     if (hit) podiumHits.push(hit);
   }
 
@@ -1184,36 +1493,64 @@ export async function searchLocalAndPodiumContacts(query: string): Promise<{
   };
 }
 
-export async function hydratePodiumContactByUid(uid: string): Promise<CustomerSearchHit | null> {
+function contactLookupHints(contactUid: string): {
+  phone: string;
+  email: string;
+  conversationUid: string;
+} {
+  const lead = listDocs('salesLeads').find((row) => String(row.data.podiumContactUid || '') === contactUid);
+  const estimate = listEstimates().find((row) => String(row.data.podiumContactUid || '') === contactUid);
+  return {
+    phone: firstString(lead?.data.customerPhone, lead?.data.phone, estimate?.data.customerPhone),
+    email: firstString(lead?.data.customerEmail, lead?.data.email, estimate?.data.customerEmail),
+    conversationUid: firstString(lead?.data.podiumConversationUid, estimate?.data.podiumConversationUid),
+  };
+}
+
+export async function hydratePodiumContactByUid(
+  uid: string,
+  hints: { phone?: string; email?: string; conversationUid?: string } = {}
+): Promise<CustomerSearchHit | null> {
   const contactUid = uid.trim();
   if (!contactUid) return null;
+  if (shouldSkipDeletedPodiumUpsert(contactUid)) return null;
   if (!isPodiumConnected()) {
     const existing = listDocs('salesLeads').find(
       (row) => String(row.data.podiumContactUid || '') === contactUid
     );
-    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    if (!existing || !isSearchablePodiumCustomer(existing.data)) return null;
+    const hit = leadRowToHit(existing.id, existing.data, 'Podium / Sales');
     return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
   }
-  const details = await fetchPodiumContactDetails({ contactUid });
+  const storedHints = contactLookupHints(contactUid);
+  const details = await fetchPodiumContactDetails({
+    contactUid,
+    phone: firstString(hints.phone, storedHints.phone),
+    email: firstString(hints.email, storedHints.email),
+    conversationUid: firstString(hints.conversationUid, storedHints.conversationUid),
+  });
   if (!details) {
     const existing = listDocs('salesLeads').find(
       (row) => String(row.data.podiumContactUid || '') === contactUid
     );
-    const hit = existing ? leadRowToHit(existing.id, existing.data, 'Podium / Sales') : null;
+    if (!existing || !isSearchablePodiumCustomer(existing.data)) return null;
+    const hit = leadRowToHit(existing.id, existing.data, 'Podium / Sales');
     return hit ? mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit : null;
   }
+  rememberCurrentPodiumContactUid(details.uid || contactUid);
   const upserted = upsertLeadFromPodium({
     contactUid: details.uid || contactUid,
     name: details.name,
     phone: details.phone,
     email: details.email,
     address: details.address,
+    properties: details.properties,
     note: 'Hydrated from Podium contact details.',
   });
-  const stored = getDoc(upserted.collection, upserted.leadId);
+  const stored = upserted.leadId ? getDoc(upserted.collection, upserted.leadId) : null;
   const hit = stored
     ? leadRowToHit(upserted.leadId, stored, 'Podium live')
-    : mappedContactToHit(details, upserted.leadId, 'Podium live');
+    : mappedContactToHit(details, upserted.leadId || details.uid || contactUid, 'Podium live');
   if (!hit) return null;
   return mergeCustomerSearchHits([hit, ...localSalesLeadHits(hit.customerName)])[0] || hit;
 }
@@ -1230,12 +1567,20 @@ function eventPodiumRecencyMs(payload: JsonRecord, contactUid: string): number {
   );
 }
 
+function contactUidFromDeletedEvent(payload: JsonRecord): string {
+  const data = asRecord(payload.data);
+  const before = asRecord(data.before);
+  const after = asRecord(data.after);
+  return firstString(before.uid, data.uid, after.uid, payload.uid);
+}
+
 function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
   contactUid: string;
   name: string;
   phone: string;
   email: string;
   address: string;
+  properties: PodiumContactProperty[];
   note: string;
   conversationUid: string;
   podiumRecencyMs: number;
@@ -1254,6 +1599,7 @@ function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
       phone: contact.phone,
       email: contact.email,
       address: contact.address,
+      properties: contact.properties,
       note: `Podium ${resolvedType}${contact.name ? ` for ${contact.name}` : ''}.`,
       conversationUid: firstString(asRecord(asArray(asRecord(data.after).conversations)[0]).uid),
       podiumRecencyMs: eventPodiumRecencyMs(payload, contact.uid),
@@ -1290,6 +1636,7 @@ function extractLeadFromEvent(eventType: string, payload: JsonRecord): {
     phone,
     email,
     address: contact.address,
+    properties: contact.properties,
     note: noteParts.join('').trim(),
     conversationUid: firstString(conversation.uid, data.conversationUid),
     podiumRecencyMs: eventPodiumRecencyMs(payload, contactUid),
@@ -1373,7 +1720,9 @@ export function shouldOverwriteCustomerName(existingName: string, incomingName: 
 
 export function repairPlaceholderPodiumLeadNames(): number {
   let repaired = 0;
-  const collections: Array<'salesLeads' | 'plumbingLeads'> = ['salesLeads', 'plumbingLeads'];
+  const collections: Array<'salesLeads' | 'plumbingLeads'> = isPodiumLeadIntakePaused()
+    ? ['plumbingLeads']
+    : ['salesLeads', 'plumbingLeads'];
   for (const collection of collections) {
     for (const row of listDocs(collection)) {
       const currentName = String(row.data.customerName || '').trim();
@@ -1426,10 +1775,27 @@ export function upsertLeadFromPodium(input: {
   phone: string;
   email: string;
   address: string;
+  properties?: PodiumContactProperty[];
   note: string;
   podiumRecencyMs?: number;
 }): { leadId: string; collection: 'salesLeads' | 'plumbingLeads'; created: boolean } {
   ensureSharedWorkspace();
+  if (isPodiumLeadIntakePaused()) {
+    const existingPaused = findExistingLead(input);
+    return {
+      leadId: existingPaused?.id || '',
+      collection: existingPaused?.collection || 'salesLeads',
+      created: false,
+    };
+  }
+  if (shouldSkipDeletedPodiumUpsert(input.contactUid)) {
+    const existingDeleted = findExistingLead(input);
+    return {
+      leadId: existingDeleted?.id || '',
+      collection: existingDeleted?.collection || 'salesLeads',
+      created: false,
+    };
+  }
   const existing = findExistingLead(input);
   const ts = nowIso();
   const podiumRecencyMs = nextStoredPodiumRecencyMs(input.contactUid, input.podiumRecencyMs, existing?.data);
@@ -1456,8 +1822,23 @@ export function upsertLeadFromPodium(input: {
     if (input.email && !String(existing.data.customerEmail || '').trim()) {
       updates.customerEmail = clampStr(input.email, VALIDATION_LIMITS.emailMax);
     }
-    if (input.address && !String(existing.data.address || '').trim()) {
-      updates.address = clampStr(input.address, VALIDATION_LIMITS.addressMax);
+    const incomingProperties = mergeContactProperties(
+      parseStoredProperties(existing.data.podiumProperties),
+      input.properties || []
+    );
+    if ((input.properties || []).length > 0) {
+      updates.podiumProperties = incomingProperties;
+    }
+    const nextAddress =
+      incomingProperties.length === 1
+        ? incomingProperties[0]?.address || input.address
+        : incomingProperties.length > 1
+          ? String(existing.data.address || '').trim()
+          : input.address;
+    if (nextAddress && !String(existing.data.address || '').trim()) {
+      updates.address = clampStr(nextAddress, VALIDATION_LIMITS.addressMax);
+    } else if (incomingProperties.length === 1 && nextAddress) {
+      updates.address = clampStr(nextAddress, VALIDATION_LIMITS.addressMax);
     }
     const existingRecency = mergePodiumRecencyMs(existing.data.podiumRecencyMs, existing.data.podiumRecencyAt);
     if (podiumRecencyMs > existingRecency) updates.podiumRecencyMs = podiumRecencyMs;
@@ -1475,6 +1856,7 @@ export function upsertLeadFromPodium(input: {
     }
     updates.podiumSyncedAt = ts;
     patchDoc(existing.collection, existing.id, updates);
+    rememberCurrentPodiumContactUid(input.contactUid);
     return { leadId: existing.id, collection: existing.collection, created: false };
   }
 
@@ -1485,7 +1867,11 @@ export function upsertLeadFromPodium(input: {
     customerName: clampStr(input.name, VALIDATION_LIMITS.nameMax) || 'Podium Lead',
     customerPhone: clampPhone(input.phone, VALIDATION_LIMITS.phoneMax),
     customerEmail: clampStr(input.email, VALIDATION_LIMITS.emailMax),
-    address: clampStr(input.address, VALIDATION_LIMITS.addressMax),
+    address: clampStr(
+      addressFromProperties(input.properties || [], input.address),
+      VALIDATION_LIMITS.addressMax
+    ),
+    podiumProperties: input.properties || [],
     createdDate: defaultTodayStr(),
     notes: appendNote('Source: Podium', input.note),
     estimatePageUrl: '',
@@ -1499,6 +1885,7 @@ export function upsertLeadFromPodium(input: {
     createdAt: ts,
     updatedAt: ts,
   });
+  rememberCurrentPodiumContactUid(input.contactUid);
   return { leadId: id, collection: 'salesLeads', created: true };
 }
 
@@ -1737,6 +2124,14 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
   const conversations = await fetchPodiumConversationsForSync(locationUid);
   const contactsScanned = listedContacts.length;
   podiumSyncProgress.syncContactsScanned = contactsScanned;
+  const currentContactUids = new Set(
+    listedContacts
+      .map((contact) => contactFromUnknown(contact).uid)
+      .filter(Boolean)
+  );
+  if (currentContactUids.size > 0 && !isPodiumLeadIntakePaused()) {
+    saveCurrentPodiumContactUids(currentContactUids);
+  }
 
   type SyncCandidate = {
     kind: 'contact' | 'conversation';
@@ -1752,41 +2147,56 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
         value: { kind: 'contact' as const, contact, conversation: null },
       };
     }),
-    ...conversations.map((conversation) => {
+    ...conversations.flatMap((conversation) => {
       const mapped = contactFromConversation(conversation);
-      return {
-        key: podiumContactSyncKey(mapped),
-        recencyMs: podiumRecordRecencyMs(conversation),
-        value: { kind: 'conversation' as const, contact: conversation, conversation },
-      };
+      if (currentContactUids.size > 0 && (!mapped.uid || !currentContactUids.has(mapped.uid))) {
+        return [];
+      }
+      if (mapped.uid && shouldSkipDeletedPodiumUpsert(mapped.uid)) return [];
+      return [
+        {
+          key: podiumContactSyncKey(mapped),
+          recencyMs: podiumRecordRecencyMs(conversation),
+          value: { kind: 'conversation' as const, contact: conversation, conversation },
+        },
+      ];
     }),
   ];
   const selectedContacts = selectMostRecentPodiumContacts(rankedCandidates, PODIUM_CONTACT_SYNC_LIMIT);
   const recentKeys = new Set(selectedContacts.map((item) => item.key));
   const recentUids = new Set<string>();
   podiumSyncProgress.syncContactsProcessed = selectedContacts.length;
+  const propertiesByContact = await fetchFsmPropertiesByContactUid();
 
   for (const candidate of selectedContacts) {
-    const mapped =
+    const mapped = withContactProperties(
       candidate.value.kind === 'conversation'
         ? contactFromConversation(candidate.value.conversation || candidate.value.contact)
-
-        : contactFromUnknown(candidate.value.contact);
+        : contactFromUnknown(candidate.value.contact),
+      propertiesByContact.get(
+        candidate.value.kind === 'conversation'
+          ? contactFromConversation(candidate.value.conversation || candidate.value.contact).uid
+          : contactFromUnknown(candidate.value.contact).uid
+      ) || []
+    );
     if (mapped.uid) recentUids.add(mapped.uid);
     if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
-    const result = upsertLeadFromPodium({
-      contactUid: mapped.uid,
-      name: mapped.name,
-      phone: mapped.phone,
-      email: mapped.email,
-      address: mapped.address,
-      note: 'Synced from Podium contacts.',
-      podiumRecencyMs: mergePodiumRecencyMs(candidate.recencyMs, podiumIdTimestampMs(mapped.uid)),
-    });
-    if (result.created) leadsCreated += 1;
-    else leadsUpdated += 1;
-    podiumSyncProgress.syncLeadsCreated = leadsCreated;
-    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    if (!isPodiumLeadIntakePaused()) {
+      const result = upsertLeadFromPodium({
+        contactUid: mapped.uid,
+        name: mapped.name,
+        phone: mapped.phone,
+        email: mapped.email,
+        address: mapped.address,
+        properties: mapped.properties,
+        note: 'Synced from Podium contacts.',
+        podiumRecencyMs: mergePodiumRecencyMs(candidate.recencyMs, podiumIdTimestampMs(mapped.uid)),
+      });
+      if (result.created) leadsCreated += 1;
+      else leadsUpdated += 1;
+      podiumSyncProgress.syncLeadsCreated = leadsCreated;
+      podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    }
   }
 
   for (const conversation of conversations) {
@@ -1796,7 +2206,10 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       (conversationKey && recentKeys.has(conversationKey)) ||
       (contact.uid && recentUids.has(contact.uid));
     if (!inRecentBatch) continue;
-    if (!contact.email || !contact.address || !contact.uid) {
+    if (currentContactUids.size > 0 && (!contact.uid || !currentContactUids.has(contact.uid))) continue;
+    if (contact.uid && shouldSkipDeletedPodiumUpsert(contact.uid)) continue;
+    contact = withContactProperties(contact, propertiesByContact.get(contact.uid) || []);
+    if (!contact.email || !contact.address || !contact.uid || contact.properties.length === 0) {
       const hydrated = await fetchPodiumContactDetails({
         contactUid: contact.uid,
         phone: contact.phone,
@@ -1810,7 +2223,11 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
           name: hydrated.name || contact.name,
           phone: hydrated.phone || contact.phone,
           email: hydrated.email || contact.email,
-          address: hydrated.address || contact.address,
+          properties: mergeContactProperties(contact.properties, hydrated.properties),
+          address: addressFromProperties(
+            mergeContactProperties(contact.properties, hydrated.properties),
+            hydrated.address || contact.address
+          ),
         };
       }
     }
@@ -1821,25 +2238,29 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
       podiumRecordRecencyMs(lastItem),
       podiumIdTimestampMs(contact.uid)
     );
-    const result = upsertLeadFromPodium({
-      contactUid: contact.uid,
-      name: contact.name,
-      phone: contact.phone,
-      email: contact.email,
-      address: contact.address,
-      note: body
-        ? `Synced Podium conversation: ${body}`
-        : `Synced Podium conversation ${contact.conversationUid}.`,
-      podiumRecencyMs: conversationRecencyMs,
-    });
-    if (result.created) leadsCreated += 1;
-    else leadsUpdated += 1;
+    if (!isPodiumLeadIntakePaused()) {
+      const result = upsertLeadFromPodium({
+        contactUid: contact.uid,
+        name: contact.name,
+        phone: contact.phone,
+        email: contact.email,
+        address: contact.address,
+        properties: contact.properties,
+        note: body
+          ? `Synced Podium conversation: ${body}`
+          : `Synced Podium conversation ${contact.conversationUid}.`,
+        podiumRecencyMs: conversationRecencyMs,
+      });
+      if (result.created) leadsCreated += 1;
+      else leadsUpdated += 1;
+      podiumSyncProgress.syncLeadsCreated = leadsCreated;
+      podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
+    }
     podiumSyncProgress.syncConversationsProcessed += 1;
-    podiumSyncProgress.syncLeadsCreated = leadsCreated;
-    podiumSyncProgress.syncLeadsUpdated = leadsUpdated;
 
     const conversationUid = contact.conversationUid;
     if (!conversationUid) continue;
+    if (isPodiumLeadIntakePaused()) continue;
     try {
       const messages = sortPodiumRecordsNewestFirst(
         await paginatePodium(podiumConversationMessagesPath(conversationUid), 3)
@@ -1854,6 +2275,7 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
           phone: contact.phone,
           email: contact.email,
           address: contact.address,
+          properties: contact.properties,
           note: `Podium message: ${messageBody}`,
           podiumRecencyMs: conversationRecencyMs,
         });
@@ -1866,8 +2288,20 @@ export async function syncPodiumIntoDispatchFlow(): Promise<{
     }
   }
 
-  repairPlaceholderPodiumLeadNames();
-  const message = formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
+  if (!isPodiumLeadIntakePaused()) {
+    repairPlaceholderPodiumLeadNames();
+    if (currentContactUids.size > 0) {
+      const reconciled = reconcileDeletedPodiumContacts(currentContactUids);
+      if (reconciled.removed || reconciled.hidden) {
+        console.log(
+          `Removed ${reconciled.removed} and hid ${reconciled.hidden} Podium contacts that no longer exist.`
+        );
+      }
+    }
+  }
+  const message = isPodiumLeadIntakePaused()
+    ? `${formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned)} Podium lead import is paused.`
+    : formatPodiumContactSyncSummary(selectedContacts.length, contactsScanned);
   savePodiumConnection({ lastSyncAt: Date.now(), locationUid });
   setMeta('podium_last_contact_sync_scanned', String(contactsScanned));
   setMeta('podium_last_contact_sync_kept', String(selectedContacts.length));
@@ -2120,18 +2554,78 @@ export const PODIUM_ESTIMATE_ATTRIBUTE_LABELS = {
   latestEstimateNumber: 'Latest Estimate #',
   estimateStatus: 'Estimate Status',
   estimateLink: 'Estimate Link',
+  approvedEstimatePrice: 'Approved Estimate Price',
 } as const;
 
 export const PODIUM_ESTIMATE_LINK_MISSING_ERROR =
   'Podium custom field "Estimate Link" was not found or is not writable with this API connection. Create it in Podium as a Link field; DispatchFlow will not create a plain-text replacement.';
 
 export type PodiumEstimateAttributeKey = keyof typeof PODIUM_ESTIMATE_ATTRIBUTE_LABELS;
-type PodiumWritableEstimateAttributeKey = 'latestEstimateNumber' | 'estimateStatus';
+type PodiumWritableEstimateAttributeKey = 'latestEstimateNumber' | 'estimateStatus' | 'approvedEstimatePrice';
+
+const PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES: Record<PodiumWritableEstimateAttributeKey, string> = {
+  latestEstimateNumber: 'STRING',
+  estimateStatus: 'STRING',
+  approvedEstimatePrice: 'FLOAT',
+};
+
+const DEFAULT_ENABLED_PODIUM_ESTIMATE_FIELDS: readonly PodiumEstimateAttributeKey[] = ['estimateLink'];
+const ALL_PODIUM_ESTIMATE_FIELD_KEYS = Object.keys(
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS
+) as PodiumEstimateAttributeKey[];
+
+export const PODIUM_DISABLED_ESTIMATE_FIELD_LABELS = [
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber,
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus,
+  PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice,
+] as const;
+
+export const PODIUM_REMOVE_DISABLED_FIELDS_CONFIRM = 'DELETE_PODIUM_ESTIMATE_FIELDS';
+
+function parseEnabledPodiumEstimateFieldToken(token: string): PodiumEstimateAttributeKey | null {
+  const normalized = token.trim().toLowerCase();
+  if (!normalized) return null;
+  for (const key of ALL_PODIUM_ESTIMATE_FIELD_KEYS) {
+    if (key.toLowerCase() === normalized) return key;
+    if (PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key].toLowerCase() === normalized) return key;
+  }
+  return null;
+}
+
+export function enabledPodiumEstimateAttributeKeys(): PodiumEstimateAttributeKey[] {
+  const raw = envTrim('PODIUM_ESTIMATE_FIELDS_ENABLED');
+  const enabled = new Set<PodiumEstimateAttributeKey>(['estimateLink']);
+  if (!raw) {
+    for (const key of DEFAULT_ENABLED_PODIUM_ESTIMATE_FIELDS) enabled.add(key);
+    return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+  }
+  const lowered = raw.toLowerCase();
+  if (lowered === 'true' || lowered === '1' || lowered === 'all' || lowered === '*') {
+    return [...ALL_PODIUM_ESTIMATE_FIELD_KEYS];
+  }
+  if (lowered === 'false' || lowered === '0' || lowered === 'none') {
+    return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+  }
+  for (const token of raw.split(',')) {
+    const key = parseEnabledPodiumEstimateFieldToken(token);
+    if (key) enabled.add(key);
+  }
+  return ALL_PODIUM_ESTIMATE_FIELD_KEYS.filter((key) => enabled.has(key));
+}
+
+export function enabledPodiumEstimateFieldLabels(): string[] {
+  return enabledPodiumEstimateAttributeKeys().map((key) => PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key]);
+}
+
+export function isPodiumEstimateAttributeEnabled(key: PodiumEstimateAttributeKey): boolean {
+  return enabledPodiumEstimateAttributeKeys().includes(key);
+}
 
 export interface PodiumEstimateContactAttributes {
   latestEstimateNumber: string;
   estimateStatus: string;
   estimateLink: string;
+  approvedEstimatePrice: string;
 }
 
 interface PodiumContactAttributeDefinition {
@@ -2179,13 +2673,20 @@ function labelsMatch(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
+function cachedEstimateAttributesAreComplete(attributes: PodiumEstimateContactAttributes): boolean {
+  if (!attributes.estimateLink) return false;
+  for (const key of enabledPodiumEstimateAttributeKeys()) {
+    if (key === 'approvedEstimatePrice') continue;
+    if (!attributes[key]) return false;
+  }
+  return true;
+}
+
 function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContactAttributes | null {
   if (
     cachedEstimateContactAttributes &&
     cachedEstimateContactAttributes.locationUid === locationUid &&
-    cachedEstimateContactAttributes.attributes.latestEstimateNumber &&
-    cachedEstimateContactAttributes.attributes.estimateStatus &&
-    cachedEstimateContactAttributes.attributes.estimateLink
+    cachedEstimateAttributesAreComplete(cachedEstimateContactAttributes.attributes)
   ) {
     return cachedEstimateContactAttributes.attributes;
   }
@@ -2198,8 +2699,9 @@ function readCachedEstimateAttributes(locationUid: string): PodiumEstimateContac
       latestEstimateNumber: firstString(parsed.latestEstimateNumber),
       estimateStatus: firstString(parsed.estimateStatus),
       estimateLink: firstString(parsed.estimateLink),
+      approvedEstimatePrice: firstString(parsed.approvedEstimatePrice),
     };
-    if (!attributes.latestEstimateNumber || !attributes.estimateStatus || !attributes.estimateLink) {
+    if (!cachedEstimateAttributesAreComplete(attributes)) {
       return null;
     }
     cachedEstimateContactAttributes = { locationUid, attributes };
@@ -2272,6 +2774,35 @@ function findEstimateLinkAttribute(
   return clickable || matches[0];
 }
 
+function overlayEstimateAttributesFromContact(
+  attributes: PodiumEstimateContactAttributes,
+  contactAttributes: PodiumContactAttributeDefinition[]
+): PodiumEstimateContactAttributes {
+  if (contactAttributes.length === 0) return attributes;
+  const next = { ...attributes };
+  if (isPodiumEstimateAttributeEnabled('latestEstimateNumber')) {
+    const latestEstimateNumber = findAttributeByLabel(
+      contactAttributes,
+      PODIUM_ESTIMATE_ATTRIBUTE_LABELS.latestEstimateNumber
+    );
+    if (latestEstimateNumber) next.latestEstimateNumber = latestEstimateNumber.uid;
+  }
+  if (isPodiumEstimateAttributeEnabled('estimateStatus')) {
+    const estimateStatus = findAttributeByLabel(contactAttributes, PODIUM_ESTIMATE_ATTRIBUTE_LABELS.estimateStatus);
+    if (estimateStatus) next.estimateStatus = estimateStatus.uid;
+  }
+  if (isPodiumEstimateAttributeEnabled('approvedEstimatePrice')) {
+    const approvedEstimatePrice = findAttributeByLabel(
+      contactAttributes,
+      PODIUM_ESTIMATE_ATTRIBUTE_LABELS.approvedEstimatePrice
+    );
+    if (approvedEstimatePrice) next.approvedEstimatePrice = approvedEstimatePrice.uid;
+  }
+  const estimateLink = findEstimateLinkAttribute(contactAttributes);
+  if (estimateLink) next.estimateLink = estimateLink.uid;
+  return next;
+}
+
 async function listAttributesFromContact(
   identifiers: string[]
 ): Promise<PodiumContactAttributeDefinition[]> {
@@ -2297,11 +2828,14 @@ async function listAttributesFromContact(
   return fallback;
 }
 
-async function createPodiumContactAttribute(label: string): Promise<PodiumContactAttributeDefinition> {
+async function createPodiumContactAttribute(
+  label: string,
+  dataType = 'STRING'
+): Promise<PodiumContactAttributeDefinition> {
   const result = await podiumApi('/contact_attributes', {
     method: 'POST',
     body: JSON.stringify({
-      dataType: 'STRING',
+      dataType,
       label,
       ownerResourceType: 'PRODUCT',
       isEncrypted: false,
@@ -2318,6 +2852,29 @@ async function createPodiumContactAttribute(label: string): Promise<PodiumContac
   return mapped;
 }
 
+async function resolveOrCreateWritableEstimateAttribute(
+  listed: PodiumContactAttributeDefinition[],
+  key: PodiumWritableEstimateAttributeKey
+): Promise<{ uid: string; listed: PodiumContactAttributeDefinition[] }> {
+  const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
+  const existing = findAttributeByLabel(listed, label);
+  if (existing) return { uid: existing.uid, listed };
+  try {
+    const created = await createPodiumContactAttribute(label, PODIUM_WRITABLE_ESTIMATE_ATTRIBUTE_TYPES[key]);
+    return { uid: created.uid, listed: mergeContactAttributes(listed, [created]) };
+  } catch (err) {
+    const refreshed = mergeContactAttributes(
+      await listPodiumContactAttributes(),
+      await listOrganizationPodiumContactAttributes()
+    );
+    const recovered = findAttributeByLabel(refreshed, label);
+    if (!recovered) {
+      throw err instanceof Error ? err : new Error(`Unable to create Podium contact attribute "${label}".`);
+    }
+    return { uid: recovered.uid, listed: mergeContactAttributes(listed, refreshed) };
+  }
+}
+
 async function resolveEstimateLinkAttribute(
   listed: PodiumContactAttributeDefinition[],
   identifiers: string[] = []
@@ -2331,40 +2888,82 @@ async function resolveEstimateLinkAttribute(
   return findEstimateLinkAttribute(await listAttributesFromContact(identifiers));
 }
 
+function isMissingPodiumAttributeError(message: string): boolean {
+  return /custom field definition not found|attribute .* not found|\b404\b/i.test(message);
+}
+
+function clearPodiumEstimateAttributeCache(): void {
+  resetPodiumEstimateAttributeCache();
+  setMeta(PODIUM_ESTIMATE_ATTRIBUTE_META_KEY, '');
+}
+
 export async function ensurePodiumEstimateContactAttributes(
-  identifiers: string[] = []
+  identifiers: string[] = [],
+  options: { forceRefresh?: boolean; contactAttributes?: PodiumContactAttributeDefinition[] } = {}
 ): Promise<PodiumEstimateContactAttributes> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
-  const cached = readCachedEstimateAttributes(locationUid);
-  if (cached) return cached;
+  const contactAttributes = options.contactAttributes || [];
+  const priceEnabled = isPodiumEstimateAttributeEnabled('approvedEstimatePrice');
+  if (!options.forceRefresh) {
+    const cached = readCachedEstimateAttributes(locationUid);
+    if (cached && (!priceEnabled || cached.approvedEstimatePrice)) {
+      return overlayEstimateAttributesFromContact(cached, contactAttributes);
+    }
+    if (cached) {
+      try {
+        const listed = mergeContactAttributes(
+          contactAttributes,
+          await listPodiumContactAttributes(),
+          await listOrganizationPodiumContactAttributes()
+        );
+        const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
+        const next = overlayEstimateAttributesFromContact(
+          { ...cached, approvedEstimatePrice: resolvedPrice.uid },
+          contactAttributes
+        );
+        writeCachedEstimateAttributes(locationUid, next);
+        return next;
+      } catch (err) {
+        console.warn(
+          'Podium Approved Estimate Price field lookup skipped:',
+          err instanceof Error ? err.message : err
+        );
+        return overlayEstimateAttributesFromContact(cached, contactAttributes);
+      }
+    }
+  } else {
+    clearPodiumEstimateAttributeCache();
+  }
 
-  let listed = await listPodiumContactAttributes();
+  let listed = mergeContactAttributes(
+    contactAttributes,
+    await listPodiumContactAttributes(),
+    await listOrganizationPodiumContactAttributes()
+  );
   const attributes: PodiumEstimateContactAttributes = {
     latestEstimateNumber: '',
     estimateStatus: '',
     estimateLink: '',
+    approvedEstimatePrice: '',
   };
   for (const key of ['latestEstimateNumber', 'estimateStatus'] as PodiumWritableEstimateAttributeKey[]) {
-    const label = PODIUM_ESTIMATE_ATTRIBUTE_LABELS[key];
-    const existing = findAttributeByLabel(listed, label);
-    if (existing) {
-      attributes[key] = existing.uid;
-      continue;
-    }
+    if (!isPodiumEstimateAttributeEnabled(key)) continue;
+    const resolved = await resolveOrCreateWritableEstimateAttribute(listed, key);
+    listed = resolved.listed;
+    attributes[key] = resolved.uid;
+  }
+  if (priceEnabled) {
     try {
-      const created = await createPodiumContactAttribute(label);
-      attributes[key] = created.uid;
-      listed = mergeContactAttributes(listed, [created]);
+      const resolvedPrice = await resolveOrCreateWritableEstimateAttribute(listed, 'approvedEstimatePrice');
+      listed = resolvedPrice.listed;
+      attributes.approvedEstimatePrice = resolvedPrice.uid;
     } catch (err) {
-      const refreshed = await listPodiumContactAttributes();
-      const recovered = findAttributeByLabel(refreshed, label);
-      if (!recovered) {
-        throw err instanceof Error ? err : new Error(`Unable to create Podium contact attribute "${label}".`);
-      }
-      attributes[key] = recovered.uid;
-      listed = mergeContactAttributes(listed, refreshed);
+      console.warn(
+        'Podium Approved Estimate Price field lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
     }
   }
 
@@ -2379,7 +2978,7 @@ export async function ensurePodiumEstimateContactAttributes(
     }
     writeCachedEstimateAttributes(locationUid, attributes);
   }
-  return attributes;
+  return overlayEstimateAttributesFromContact(attributes, contactAttributes);
 }
 
 function contactIdentifiers(input: {
@@ -2390,10 +2989,71 @@ function contactIdentifiers(input: {
 }): string[] {
   const phone = normalizePhoneForPodium(input.phone || '');
   const email = normalizeEmail(input.email || '');
-  return [input.conversationUid, phone, email, input.contactUid]
+  return [input.contactUid, input.conversationUid, phone, email]
     .map((value) => String(value || '').trim())
     .filter(Boolean)
     .filter((value, index, all) => all.indexOf(value) === index);
+}
+
+function documentedContactWriteIdentifiers(input: {
+  conversationUid?: string;
+  phone?: string;
+  email?: string;
+  contactUid?: string;
+}): string[] {
+  const phone = normalizePhoneForPodium(input.phone || '');
+  const email = normalizeEmail(input.email || '');
+  // Podium documents /contacts/{identifier} as a conversation uid, email, or phone.
+  // Contact uid is tried last because some tenants reject it for attribute writes.
+  return [input.conversationUid, email, phone, input.contactUid]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .filter((value, index, all) => all.indexOf(value) === index);
+}
+
+async function resolveLinkedContactWriteTargets(input: {
+  contactUid?: string;
+  conversationUid?: string;
+  phone?: string;
+  email?: string;
+}): Promise<{ identifiers: string[]; contactAttributes: PodiumContactAttributeDefinition[] }> {
+  const linkedUid = String(input.contactUid || '').trim();
+  const pending = documentedContactWriteIdentifiers(input);
+  const seen = new Set<string>();
+  const identifiers: string[] = [];
+  let contactAttributes: PodiumContactAttributeDefinition[] = [];
+
+  while (pending.length > 0) {
+    const identifier = pending.shift() || '';
+    if (!identifier || seen.has(identifier)) continue;
+    seen.add(identifier);
+    try {
+      const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
+      if (!result.ok) continue;
+      const payload = asRecord(result.json.data);
+      const source = Object.keys(payload).length > 0 ? payload : result.json;
+      const mapped = contactFromUnknown(source);
+      if (linkedUid && mapped.uid && mapped.uid !== linkedUid) continue;
+      if (linkedUid && !mapped.uid && identifier !== linkedUid) continue;
+      identifiers.push(identifier);
+      if (contactAttributes.length === 0) {
+        contactAttributes = asArray(source.attributes)
+          .map(contactAttributeFromUnknown)
+          .filter((item): item is PodiumContactAttributeDefinition => Boolean(item));
+      }
+      const conversationUid = conversationUidFromContact(source);
+      if (conversationUid && !seen.has(conversationUid)) {
+        pending.unshift(conversationUid);
+      }
+    } catch (err) {
+      console.warn(
+        'Podium contact write identifier lookup skipped:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  return { identifiers, contactAttributes };
 }
 
 async function setPodiumContactAttributeValue(
@@ -2419,6 +3079,42 @@ async function setPodiumContactAttributeValue(
   throw new Error(lastError);
 }
 
+async function clearPodiumContactAttributeValue(identifiers: string[], attributeUid: string): Promise<void> {
+  let lastError = 'Unable to clear the Podium contact attribute.';
+  for (const identifier of identifiers) {
+    const path = `/contacts/${encodeURIComponent(identifier)}/attributes/${encodeURIComponent(attributeUid)}`;
+    const removed = await podiumApi(path, { method: 'DELETE' });
+    if (removed.ok || removed.status === 202 || removed.status === 404) return;
+    lastError = podiumApiErrorMessage(removed, path);
+  }
+  throw new Error(lastError);
+}
+
+async function syncApprovedEstimatePriceBestEffort(
+  identifiers: string[],
+  attributeUid: string,
+  value: string
+): Promise<void> {
+  if (!attributeUid) {
+    console.warn('Podium Approved Estimate Price field was not available; other estimate fields were still written.');
+    return;
+  }
+  try {
+    if (value) {
+      // Podium write endpoints document FLOAT values as strings, e.g. "14500.00".
+      await setPodiumContactAttributeValue(identifiers, attributeUid, value);
+      return;
+    }
+    // Empty string is not a documented FLOAT value, so unsell removes the attribute from the contact.
+    await clearPodiumContactAttributeValue(identifiers, attributeUid);
+  } catch (err) {
+    console.warn(
+      'Podium Approved Estimate Price sync skipped:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
 export async function updatePodiumContactEstimateAttributes(input: {
   contactUid?: string;
   conversationUid?: string;
@@ -2427,28 +3123,125 @@ export async function updatePodiumContactEstimateAttributes(input: {
   latestEstimateNumber: string;
   estimateStatus: string;
   estimateLink: string;
+  approvedEstimatePrice: string;
 }): Promise<void> {
   podiumWriteGuard();
   const locationUid = await resolvePodiumLocationUid();
   assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
-  const identifiers = contactIdentifiers(input);
-  if (identifiers.length === 0) {
-    throw new Error('A Podium contact identifier is required to update estimate attributes.');
+  const linkedUid = String(input.contactUid || '').trim();
+  let targets = linkedUid
+    ? await resolveLinkedContactWriteTargets(input)
+    : { identifiers: contactIdentifiers(input), contactAttributes: [] as PodiumContactAttributeDefinition[] };
+  if (targets.identifiers.length === 0) {
+    throw new Error(
+      linkedUid
+        ? 'The linked Podium contact could not be reached with a conversation uid, email, or phone. DispatchFlow will not write this estimate onto a different contact.'
+        : 'A Podium contact identifier is required to update estimate attributes.'
+    );
   }
-  const attributes = await ensurePodiumEstimateContactAttributes(identifiers);
-  await setPodiumContactAttributeValue(identifiers, attributes.latestEstimateNumber, input.latestEstimateNumber);
-  await setPodiumContactAttributeValue(identifiers, attributes.estimateStatus, input.estimateStatus);
-  if (!attributes.estimateLink) {
-    throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
-  }
+
+  const writeAll = async (attributes: PodiumEstimateContactAttributes) => {
+    if (isPodiumEstimateAttributeEnabled('latestEstimateNumber') && attributes.latestEstimateNumber) {
+      await setPodiumContactAttributeValue(
+        targets.identifiers,
+        attributes.latestEstimateNumber,
+        input.latestEstimateNumber
+      );
+    }
+    if (isPodiumEstimateAttributeEnabled('estimateStatus') && attributes.estimateStatus) {
+      await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateStatus, input.estimateStatus);
+    }
+    if (!attributes.estimateLink) {
+      throw new Error(PODIUM_ESTIMATE_LINK_MISSING_ERROR);
+    }
+    try {
+      await setPodiumContactAttributeValue(targets.identifiers, attributes.estimateLink, input.estimateLink);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
+      throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
+    }
+    if (isPodiumEstimateAttributeEnabled('approvedEstimatePrice')) {
+      await syncApprovedEstimatePriceBestEffort(
+        targets.identifiers,
+        attributes.approvedEstimatePrice,
+        input.approvedEstimatePrice
+      );
+    }
+  };
+
   try {
-    await setPodiumContactAttributeValue(identifiers, attributes.estimateLink, input.estimateLink);
+    await writeAll(
+      await ensurePodiumEstimateContactAttributes(targets.identifiers, {
+        contactAttributes: targets.contactAttributes,
+      })
+    );
   } catch (err) {
-    resetPodiumEstimateAttributeCache();
-    setMeta(PODIUM_ESTIMATE_ATTRIBUTE_META_KEY, '');
-    const message = err instanceof Error ? err.message : PODIUM_ESTIMATE_LINK_MISSING_ERROR;
-    throw new Error(`${PODIUM_ESTIMATE_LINK_MISSING_ERROR} ${message}`);
+    const message = err instanceof Error ? err.message : '';
+    if (!isMissingPodiumAttributeError(message)) {
+      throw err instanceof Error ? err : new Error(message || 'Unable to update Podium estimate attributes.');
+    }
+    clearPodiumEstimateAttributeCache();
+    if (linkedUid) {
+      targets = await resolveLinkedContactWriteTargets(input);
+    }
+    await writeAll(
+      await ensurePodiumEstimateContactAttributes(targets.identifiers, {
+        forceRefresh: true,
+        contactAttributes: targets.contactAttributes,
+      })
+    );
   }
+}
+
+function isExactDisabledEstimateFieldLabel(label: string): boolean {
+  return (PODIUM_DISABLED_ESTIMATE_FIELD_LABELS as readonly string[]).includes(label);
+}
+
+export async function listPodiumContactAttributeDefinitions(): Promise<PodiumContactAttributeDefinition[]> {
+  return mergeContactAttributes(
+    await listPodiumContactAttributes(),
+    await listOrganizationPodiumContactAttributes()
+  );
+}
+
+export interface PodiumDisabledEstimateFieldRemoval {
+  dryRun: boolean;
+  locationUid: string;
+  matched: Array<{ uid: string; label: string; dataType: string }>;
+  deleted: Array<{ uid: string; label: string }>;
+}
+
+export async function removeDisabledPodiumEstimateFieldDefinitions(
+  options: { dryRun?: boolean } = {}
+): Promise<PodiumDisabledEstimateFieldRemoval> {
+  podiumWriteGuard();
+  const locationUid = await resolvePodiumLocationUid();
+  assertPodiumLocationAllowed(locationUid, locationNameForUid(locationUid));
+  if (locationUid !== PREFERRED_PODIUM_LOCATION_UID) {
+    throw new Error(
+      'Disabled estimate field deletion is only allowed for the Monomoy Mechanical Podium location.'
+    );
+  }
+  const listed = await listPodiumContactAttributeDefinitions();
+  const matched = listed
+    .filter((item) => isExactDisabledEstimateFieldLabel(item.label))
+    .map((item) => ({ uid: item.uid, label: item.label, dataType: item.dataType }));
+  if (options.dryRun) {
+    return { dryRun: true, locationUid, matched, deleted: [] };
+  }
+  const deleted: Array<{ uid: string; label: string }> = [];
+  for (const item of matched) {
+    const path = `/contact_attributes/${encodeURIComponent(item.uid)}`;
+    const result = await podiumApi(path, { method: 'DELETE' });
+    if (!result.ok && result.status !== 404) {
+      throw new Error(podiumApiErrorMessage(result, path));
+    }
+    deleted.push({ uid: item.uid, label: item.label });
+  }
+  if (deleted.length > 0) {
+    clearPodiumEstimateAttributeCache();
+  }
+  return { dryRun: false, locationUid, matched, deleted };
 }
 
 export interface PodiumContactSnapshot {
@@ -2476,7 +3269,17 @@ export async function fetchPodiumContactSnapshot(input: {
   phone?: string;
   email?: string;
 }): Promise<PodiumContactSnapshot | null> {
-  const identifiers = contactIdentifiers(input);
+  const contactUid = String(input.contactUid || '').trim();
+  const storedHints = contactUid ? contactLookupHints(contactUid) : { phone: '', email: '', conversationUid: '' };
+  const lookupInput = {
+    contactUid,
+    conversationUid: String(input.conversationUid || storedHints.conversationUid || '').trim(),
+    phone: String(input.phone || storedHints.phone || '').trim(),
+    email: String(input.email || storedHints.email || '').trim(),
+  };
+  const identifiers = contactUid
+    ? contactLookupIdentifiers(lookupInput)
+    : contactIdentifiers(lookupInput);
   for (const identifier of identifiers) {
     try {
       const result = await podiumApi(`/contacts/${encodeURIComponent(identifier)}`);
@@ -2485,8 +3288,9 @@ export async function fetchPodiumContactSnapshot(input: {
       const source = Object.keys(payload).length > 0 ? payload : result.json;
       const mapped = contactFromUnknown(source);
       if (!mapped.uid && !mapped.phone && !mapped.email && !mapped.name) continue;
+      if (contactUid && mapped.uid && mapped.uid !== contactUid) continue;
       return {
-        uid: mapped.uid || String(input.contactUid || '').trim(),
+        uid: mapped.uid || contactUid,
         name: mapped.name,
         phone: mapped.phone,
         email: mapped.email,
@@ -2631,6 +3435,7 @@ export function buildPodiumStatus(req: Request) {
     scopes: [...PODIUM_OAUTH_SCOPES],
     grantedScopes: parseScopeList(connection?.scopes),
     hasReadProducts: parseScopeList(connection?.scopes).includes('read_products'),
+    hasReadFsmCustomers: parseScopeList(connection?.scopes).includes('read_fsm_customers'),
     eventTypes: webhookEventsForScopes(
       parseScopeList(connection?.scopes).length > 0
         ? parseScopeList(connection?.scopes)
@@ -2640,7 +3445,9 @@ export function buildPodiumStatus(req: Request) {
     pricebookCount: countPricebookItems(false),
     pricebookLastSyncAt: getMeta('pricebook_last_sync_at') || null,
     pricebookLastSyncError: getMeta('pricebook_last_sync_error') || null,
+    estimateContactFields: enabledPodiumEstimateFieldLabels(),
     ...getPodiumSyncProgress(),
+    ...podiumLeadIntakeStatus(),
     recentEvents,
     syncedLeads,
   };
@@ -2675,6 +3482,44 @@ function sendError(res: Response, status: number, message: string): void {
 }
 
 export function registerPodiumRoutes(app: Express): void {
+  app.get('/api/podium/lead-intake', (_req, res) => {
+    res.json(podiumLeadIntakeStatus());
+  });
+
+  app.post('/api/podium/lead-intake', (req, res) => {
+    const body = asRecord(req.body);
+    let paused: boolean | null = null;
+    if (typeof body.paused === 'boolean') paused = body.paused;
+    else if (typeof body.bringPodiumLeadsIntoSalesCrm === 'boolean') {
+      paused = !body.bringPodiumLeadsIntoSalesCrm;
+    } else if (typeof body.podiumLeadIntakePaused === 'boolean') {
+      paused = body.podiumLeadIntakePaused;
+    }
+    if (paused === null) {
+      sendError(res, 400, 'Provide paused or bringPodiumLeadsIntoSalesCrm as a boolean.');
+      return;
+    }
+    setPodiumLeadIntakePaused(paused);
+    res.json({ ok: true, ...podiumLeadIntakeStatus() });
+  });
+
+  app.post('/api/podium/custom-fields/remove-disabled', async (req, res) => {
+    const body = asRecord(req.body);
+    if (firstString(body.confirm) !== PODIUM_REMOVE_DISABLED_FIELDS_CONFIRM) {
+      sendError(res, 400, 'Provide confirm: "DELETE_PODIUM_ESTIMATE_FIELDS".');
+      return;
+    }
+    const dryRun = body.dryRun === true;
+    try {
+      const result = await removeDisabledPodiumEstimateFieldDefinitions({ dryRun });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to remove disabled Podium estimate fields.';
+      const status = message === BLOCKED_PODIUM_RECONNECT_ERROR ? 409 : 502;
+      sendError(res, status, message);
+    }
+  });
+
   app.get('/api/podium/status', async (req, res) => {
     try {
       if (getPodiumConnection()?.refreshToken || getPodiumConnection()?.accessToken) {
@@ -3048,6 +3893,71 @@ export function registerPodiumRoutes(app: Express): void {
         });
         return;
       }
+      if (eventType === 'contact.deleted' || eventType === 'contact.merged') {
+        const deletedUid = contactUidFromDeletedEvent(payload) || extracted.contactUid;
+        const survivingUid =
+          eventType === 'contact.merged' ? firstString(asRecord(asRecord(payload.data).after).uid) : '';
+        if (!isPodiumLeadIntakePaused()) {
+          if (deletedUid && deletedUid !== survivingUid) {
+            removeDeletedPodiumContact(deletedUid);
+          }
+          if (survivingUid) {
+            rememberCurrentPodiumContactUid(survivingUid);
+            const after = contactFromUnknown(asRecord(payload.data).after || payload.data);
+            upsertLeadFromPodium({
+              contactUid: survivingUid,
+              name: after.name,
+              phone: after.phone,
+              email: after.email,
+              address: after.address,
+              properties: after.properties,
+              note: `Podium ${eventType}${after.name ? ` for ${after.name}` : ''}.`,
+              podiumRecencyMs: extracted.podiumRecencyMs,
+            });
+          }
+        }
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: isPodiumLeadIntakePaused(),
+          paused: isPodiumLeadIntakePaused(),
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
+      if (isPodiumLeadIntakePaused()) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          paused: true,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
+      if (eventType === 'contact.created' || eventType === 'contact.updated') {
+        rememberCurrentPodiumContactUid(extracted.contactUid);
+      } else if (extracted.contactUid && shouldSkipDeletedPodiumUpsert(extracted.contactUid)) {
+        markPodiumWebhookEventProcessed(eventId, '', '');
+        res.json({
+          ok: true,
+          duplicate: false,
+          skipped: true,
+          eventId,
+          eventType,
+          leadId: null,
+          created: false,
+        });
+        return;
+      }
       const upserted = upsertLeadFromPodium(extracted);
       markPodiumWebhookEventProcessed(eventId, upserted.leadId, upserted.collection);
       res.json({
@@ -3056,7 +3966,7 @@ export function registerPodiumRoutes(app: Express): void {
         skipped: false,
         eventId,
         eventType,
-        leadId: upserted.leadId,
+        leadId: upserted.leadId || null,
         created: upserted.created,
       });
     } catch (err) {

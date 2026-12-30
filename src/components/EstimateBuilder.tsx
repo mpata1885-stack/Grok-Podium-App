@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Loader2,
@@ -8,11 +10,13 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Trash2,
 } from 'lucide-react';
 import {
+  checkEstimatePodiumContact,
   fetchPricebook,
   hydrateEstimateCustomer,
   hydratePodiumContact,
@@ -21,8 +25,11 @@ import {
   PodiumEstimateSendError,
   requestWorkspaceRefresh,
   sendEstimateViaPodium,
+  syncEstimatePodiumProfile,
   syncPodiumNow,
+  unsellEstimate,
   updateEstimate,
+  type PodiumContactCheckResult,
 } from '../dataClient';
 import type {
   CustomerSearchHit,
@@ -32,8 +39,22 @@ import type {
   HvacEstimate,
   PricebookItem,
 } from '../types/estimates';
-import { ESTIMATE_STATUSES, ESTIMATE_TIER_KEYS } from '../types/estimates';
+import { ESTIMATE_STATUSES } from '../types/estimates';
+import { newDiscountLineDefaults } from '../utils/estimateDiscounts';
 import { formatMoney, makeLineId, tierDiscountTotal, tierSubtotal, tierTotal } from '../utils/estimateMath';
+import {
+  addEstimateOption,
+  canAddEstimateOption,
+  canDeleteEstimateOption,
+  estimateOptionsLabel,
+  removeEstimateOption,
+} from '../utils/estimateTiers';
+import {
+  defaultEstimateTierCollapseState,
+  estimateTierGridTemplateColumns,
+  pruneEstimateTierCollapseState,
+  toggleEstimateTierCollapsed,
+} from '../utils/estimateTierLayout';
 import {
   isValidEmailAddress,
   normalizePhoneForPodium,
@@ -41,9 +62,11 @@ import {
   sanitizePhoneDisplay,
   type PodiumSendChannel,
 } from '../utils/phone';
+import { publicEstimateUrl } from '../utils/estimateUrls';
 import { podiumContactUrl } from '../utils/podium';
+import { AutoGrowTextarea } from './AutoGrowTextarea';
 import { EmailEstimateModal, emailedBadgeLabel } from './EmailEstimateModal';
-import { SortableLineItems } from './SortableLineItems';
+import { SortableEstimateLineItems } from './SortableEstimateLineItems';
 
 interface EstimateBuilderProps {
   estimate: HvacEstimate;
@@ -51,10 +74,6 @@ interface EstimateBuilderProps {
   onSaved: (estimate: HvacEstimate) => void;
   onToast: (message: string) => void;
   onOpenIntegrations?: () => void;
-}
-
-function shareUrl(token: string): string {
-  return `${window.location.origin}/estimate/${token}`;
 }
 
 function podiumSyncLabel(estimate: HvacEstimate): string {
@@ -85,6 +104,8 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
 }) => {
   const [draft, setDraft] = useState<HvacEstimate>(estimate);
   const [saving, setSaving] = useState(false);
+  const [unselling, setUnselling] = useState(false);
+  const [syncingPodiumProfile, setSyncingPodiumProfile] = useState(false);
   const [customerQuery, setCustomerQuery] = useState(estimate.customerName);
   const [customerHits, setCustomerHits] = useState<CustomerSearchHit[]>([]);
   const [customerOpen, setCustomerOpen] = useState(false);
@@ -103,6 +124,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
   const [sendError, setSendError] = useState('');
   const [sendOptedOut, setSendOptedOut] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [contactCheck, setContactCheck] = useState<PodiumContactCheckResult | null>(null);
+  const [mismatchOpen, setMismatchOpen] = useState(false);
+  const [pendingSave, setPendingSave] = useState<HvacEstimate | null>(null);
+  const [propertyChoices, setPropertyChoices] = useState<Array<{ uid: string; name: string; address: string }>>([]);
+  const [collapsedTiers, setCollapsedTiers] = useState(() => defaultEstimateTierCollapseState(estimate.tiers));
 
   const normalizedPhone = normalizePhoneForPodium(draft.customerPhone);
   const emailReady = isValidEmailAddress(draft.customerEmail);
@@ -112,6 +138,39 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     setDraft(estimate);
     setCustomerQuery(estimate.customerName);
   }, [estimate]);
+
+  useEffect(() => {
+    setCollapsedTiers(defaultEstimateTierCollapseState(estimate.tiers));
+  }, [estimate.id]);
+
+  useEffect(() => {
+    setCollapsedTiers((prev) => pruneEstimateTierCollapseState(prev, draft.tiers));
+  }, [draft.tiers]);
+
+  useEffect(() => {
+    if (!draft.podiumContactUid.trim()) {
+      setContactCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      void checkEstimatePodiumContact({
+        customerName: draft.customerName,
+        customerPhone: draft.customerPhone,
+        podiumContactUid: draft.podiumContactUid,
+      })
+        .then((result) => {
+          if (!cancelled) setContactCheck(result);
+        })
+        .catch(() => {
+          if (!cancelled) setContactCheck(null);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [draft.customerName, draft.customerPhone, draft.podiumContactUid]);
 
   useEffect(() => {
     if (!customerOpen) return;
@@ -176,7 +235,10 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     return () => window.clearTimeout(handle);
   }, [pickerTier, pricebookQuery, pricebookOffset]);
 
-  const publicLink = useMemo(() => shareUrl(draft.shareToken), [draft.shareToken]);
+  const publicLink = useMemo(
+    () => publicEstimateUrl(window.location.origin, draft.shareToken),
+    [draft.shareToken]
+  );
 
   const patchTier = (key: EstimateTierKey, updates: Partial<EstimateTier>) => {
     setDraft((prev) => ({
@@ -219,10 +281,10 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     }));
   };
 
-  const save = async (next = draft) => {
+  const persistEstimate = async (next: HvacEstimate, confirmPodiumContactMismatch = false) => {
     setSaving(true);
     try {
-      const saved = await updateEstimate(next.id, next);
+      const saved = await updateEstimate(next.id, next, { confirmPodiumContactMismatch });
       setDraft(saved);
       onSaved(saved);
       onToast(`Saved ${saved.estimateNumber}.`);
@@ -235,31 +297,156 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
     }
   };
 
+  const save = async (next = draft) => {
+    if (next.podiumContactUid.trim()) {
+      try {
+        const check = await checkEstimatePodiumContact({
+          customerName: next.customerName,
+          customerPhone: next.customerPhone,
+          podiumContactUid: next.podiumContactUid,
+        });
+        setContactCheck(check);
+        const alreadyConfirmed = next.podiumContactMismatchConfirmedUid === next.podiumContactUid;
+        if (check.selected && !check.bothMatch && !alreadyConfirmed) {
+          setPendingSave(next);
+          setMismatchOpen(true);
+          return null;
+        }
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Could not check the selected Podium contact.');
+        return null;
+      }
+    }
+    return persistEstimate(next);
+  };
+
+  const canUnsell = draft.status === 'Accepted' || Boolean(draft.acceptedTier || draft.acceptedAt || draft.acceptedNote);
+
+  const syncPodiumProfile = async () => {
+    if (!draft.podiumContactUid) {
+      onToast('Link a Podium contact before syncing this estimate.');
+      return;
+    }
+    setSyncingPodiumProfile(true);
+    try {
+      const saved = await syncEstimatePodiumProfile(draft.id);
+      setDraft(saved);
+      onSaved(saved);
+      if (saved.podiumSyncStatus === 'error' || saved.podiumSyncStatus === 'skipped') {
+        onToast(saved.podiumSyncError || 'Podium profile sync failed.');
+        return;
+      }
+      onToast(`Synced ${saved.estimateNumber} to the linked Podium contact.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not sync this estimate to Podium.');
+    } finally {
+      setSyncingPodiumProfile(false);
+    }
+  };
+
+  const unsell = async () => {
+    if (!canUnsell) return;
+    if (
+      !window.confirm(
+        `Unsell ${draft.estimateNumber}? This clears the customer signature and accepted option so they can sign again.`
+      )
+    ) {
+      return;
+    }
+    setUnselling(true);
+    try {
+      if (draft.status === 'Accepted') {
+        const savedDraft = await save();
+        if (!savedDraft) return;
+      }
+      const saved = await unsellEstimate(draft.id);
+      setDraft(saved);
+      onSaved(saved);
+      onToast(`Unsold ${saved.estimateNumber}. The customer can sign again from the same link.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not unsell estimate.');
+    } finally {
+      setUnselling(false);
+    }
+  };
+
+  const applyCustomerProperties = (
+    properties: Array<{ uid: string; name: string; address: string }> | undefined,
+    fallbackAddress: string
+  ) => {
+    const choices = (properties || []).filter((property) => property.address.trim());
+    setPropertyChoices(choices);
+    if (choices.length === 1) return choices[0]?.address || fallbackAddress;
+    if (choices.length > 1) {
+      const current = fallbackAddress.trim();
+      return choices.some((property) => property.address === current) ? current : '';
+    }
+    return fallbackAddress;
+  };
+
+  useEffect(() => {
+    const contactUid = estimate.podiumContactUid.trim();
+    if (!contactUid) return;
+    let cancelled = false;
+    void hydratePodiumContact(contactUid)
+      .then((hydrated) => {
+        if (cancelled) return;
+        const hydratedAddress = applyCustomerProperties(
+          hydrated.properties,
+          hydrated.customerAddress || estimate.customerAddress || ''
+        );
+        setDraft((prev) => {
+          if (prev.id !== estimate.id) return prev;
+          const nextAddress = prev.customerAddress.trim()
+            ? prev.customerAddress
+            : hydratedAddress || prev.customerAddress;
+          return {
+            ...prev,
+            customerAddress: nextAddress,
+            customerPhone: prev.customerPhone || hydrated.customerPhone,
+            customerEmail: prev.customerEmail || hydrated.customerEmail,
+          };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [estimate.id, estimate.podiumContactUid, estimate.customerAddress]);
+
   const applyCustomer = (hit: CustomerSearchHit) => {
+    const nextAddress = applyCustomerProperties(hit.properties, hit.customerAddress || '');
     setDraft((prev) => ({
       ...prev,
       customerName: hit.customerName || prev.customerName,
       customerPhone: hit.customerPhone || '',
       customerEmail: hit.customerEmail || '',
-      customerAddress: hit.customerAddress || '',
+      customerAddress: nextAddress,
       podiumContactUid: hit.podiumContactUid || '',
       podiumUrl: hit.podiumUrl || podiumContactUrl(hit.podiumContactUid),
     }));
     setCustomerQuery(hit.customerName);
     setCustomerOpen(false);
     const applyHydrated = (hydrated: CustomerSearchHit) => {
+      const hydratedAddress = applyCustomerProperties(
+        hydrated.properties,
+        hydrated.customerAddress || hit.customerAddress || ''
+      );
       setDraft((prev) => ({
         ...prev,
         customerName: hydrated.customerName || prev.customerName,
         customerPhone: hydrated.customerPhone || prev.customerPhone,
         customerEmail: hydrated.customerEmail || prev.customerEmail,
-        customerAddress: hydrated.customerAddress || prev.customerAddress,
+        customerAddress:
+          (hydrated.properties || []).length > 1
+            ? hydratedAddress
+            : hydratedAddress || prev.customerAddress,
         podiumContactUid: hydrated.podiumContactUid || prev.podiumContactUid,
         podiumUrl: hydrated.podiumUrl || prev.podiumUrl || podiumContactUrl(hydrated.podiumContactUid),
       }));
       setCustomerQuery(hydrated.customerName || hit.customerName);
     };
-    if (hit.podiumContactUid && (!hit.customerEmail || !hit.customerAddress || !hit.customerPhone)) {
+    if (hit.podiumContactUid) {
       void hydratePodiumContact(hit.podiumContactUid)
         .then(applyHydrated)
         .catch(() => {
@@ -284,7 +471,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </button>
           <div className="min-w-0">
             <div className="text-sm font-bold text-blue-950 truncate">{draft.estimateNumber}</div>
-            <div className="text-[11px] text-slate-500">Good / Better / Best builder</div>
+            <div className="text-[11px] text-slate-500">{estimateOptionsLabel(draft.tiers)} builder</div>
             {emailedBadgeLabel(draft) ? (
               <div className="mt-1 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
                 {emailedBadgeLabel(draft)}
@@ -298,6 +485,11 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 title={draft.podiumSyncError || undefined}
               >
                 {podiumSyncLabel(draft)}
+              </div>
+            ) : null}
+            {contactCheck?.selected && !contactCheck.bothMatch ? (
+              <div className="mt-1 text-[10px] font-semibold text-amber-800">
+                Podium contact name or phone does not match this estimate.
               </div>
             ) : null}
           </div>
@@ -350,9 +542,31 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             <Send className="w-3.5 h-3.5" />
             Send via Podium
           </button>
+          {canUnsell ? (
+            <button
+              type="button"
+              disabled={saving || unselling || syncingPodiumProfile}
+              onClick={() => void unsell()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer"
+            >
+              {unselling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              Unsell
+            </button>
+          ) : null}
+          {draft.podiumContactUid ? (
+            <button
+              type="button"
+              disabled={saving || unselling || syncingPodiumProfile}
+              onClick={() => void syncPodiumProfile()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer"
+            >
+              {syncingPodiumProfile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              Sync to Podium
+            </button>
+          ) : null}
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || unselling || syncingPodiumProfile}
             onClick={() => void save()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
           >
@@ -415,7 +629,9 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                       {hit.customerEmail || 'No email on file'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {hit.customerAddress || 'No street address on file'}
+                      {(hit.properties || []).length > 1
+                        ? `${hit.properties?.length} property addresses`
+                        : hit.customerAddress || hit.properties?.[0]?.address || 'No street address on file'}
                     </div>
                   </button>
                 ))}
@@ -444,7 +660,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </button>
         </div>
 
-        <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-2 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start">
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Customer name</span>
             <input
@@ -480,6 +696,24 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
           </label>
           <label className="block md:col-span-2">
             <span className="mb-1 block text-[11px] font-semibold text-slate-600">Street address</span>
+            {propertyChoices.length > 1 ? (
+              <select
+                value={
+                  propertyChoices.some((property) => property.address === draft.customerAddress)
+                    ? draft.customerAddress
+                    : ''
+                }
+                onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
+                className="mb-2 w-full text-xs border border-slate-300 rounded-md px-3 py-2 bg-white"
+              >
+                <option value="">Choose a Podium property address</option>
+                {propertyChoices.map((property) => (
+                  <option key={property.uid || property.address} value={property.address}>
+                    {property.name ? `${property.name}: ${property.address}` : property.address}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               value={draft.customerAddress}
               onChange={(e) => setDraft((prev) => ({ ...prev, customerAddress: e.target.value }))}
@@ -523,6 +757,25 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             ))}
           </select>
         </div>
+        {canUnsell ? (
+          <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] text-blue-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              Accepted
+              {draft.acceptedTier ? ` ${draft.acceptedTier}` : ''}
+              {draft.acceptedNote ? ` · ${draft.acceptedNote}` : ''}
+              . Unsell to clear the signature and let the customer sign again.
+            </div>
+            <button
+              type="button"
+              disabled={saving || unselling}
+              onClick={() => void unsell()}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-blue-900 bg-white border border-blue-300 rounded-md disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              {unselling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              Unsell
+            </button>
+          </div>
+        ) : null}
         {draft.podiumUrl ? (
           <a
             href={draft.podiumUrl}
@@ -534,19 +787,104 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
             Open Podium
           </a>
         ) : null}
-        <textarea
+        {contactCheck?.selected && !contactCheck.bothMatch ? (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+            <div className="font-semibold">Podium contact mismatch</div>
+            <div className="mt-1">
+              Selected contact: {contactCheck.contact?.name || 'Unknown'} ({contactCheck.contact?.uid || draft.podiumContactUid})
+            </div>
+            {contactCheck.details.map((line) => (
+              <div key={line} className="mt-1">
+                {line}
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <AutoGrowTextarea
           value={draft.notes}
-          onChange={(e) => setDraft((prev) => ({ ...prev, notes: e.target.value }))}
+          onValueChange={(notes) => setDraft((prev) => ({ ...prev, notes }))}
           placeholder="General estimate notes, Mass Save rebate notes, or install details"
-          rows={3}
+          minHeight={72}
           className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
         />
       </div>
 
-      <div className="grid gap-3 grid-cols-1 xl:grid-cols-3">
-        {ESTIMATE_TIER_KEYS.map((key) => {
-          const tier = draft.tiers.find((item) => item.key === key) || draft.tiers[0];
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-blue-950">Estimate options</h3>
+          <p className="text-[11px] text-slate-500">
+            Edit each option title, collapse columns for more room, or add and remove options.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!canAddEstimateOption(draft.tiers)}
+          onClick={() =>
+            setDraft((prev) => ({
+              ...prev,
+              tiers: addEstimateOption(prev.tiers),
+            }))
+          }
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Add Option
+        </button>
+      </div>
+
+      <div
+        className="estimate-option-grid"
+        style={{ ['--estimate-option-cols' as string]: estimateTierGridTemplateColumns(draft.tiers, collapsedTiers) }}
+      >
+        {draft.tiers.map((tier) => {
+          const key = tier.key;
           const recommended = draft.recommendedTier === key;
+          const collapsed = Boolean(collapsedTiers[key]);
+          const optionTitle = tier.title.trim() || 'Option';
+          if (collapsed) {
+            return (
+              <section
+                key={key}
+                className={`rounded-xl border bg-white ${
+                  recommended ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                  className="xl:hidden w-full flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+                  aria-label={`Expand ${optionTitle}`}
+                >
+                  <span className="text-sm font-bold text-blue-950 truncate">{optionTitle}</span>
+                  <span className="flex items-center gap-2 text-[11px] text-slate-600">
+                    {recommended ? (
+                      <span className="rounded-full bg-blue-700 text-white px-2 py-0.5 text-[10px] font-semibold">
+                        Recommended
+                      </span>
+                    ) : null}
+                    <span className="font-mono tabular-nums">{formatMoney(tierTotal(tier))}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                  className="hidden xl:flex w-full min-h-[28rem] flex-col items-center gap-3 px-1.5 py-3 cursor-pointer"
+                  aria-label={`Expand ${optionTitle}`}
+                  title={`Expand ${optionTitle}`}
+                >
+                  <ChevronRight className="w-4 h-4 text-blue-800" />
+                  {recommended ? <span className="h-2 w-2 rounded-full bg-blue-700" title="Recommended" /> : null}
+                  <span className="estimate-option-rail-label text-xs font-bold text-blue-950 tracking-wide">
+                    {optionTitle}
+                  </span>
+                  <span className="estimate-option-rail-label text-[10px] font-mono text-slate-600">
+                    {formatMoney(tierTotal(tier))}
+                  </span>
+                </button>
+              </section>
+            );
+          }
           return (
             <section
               key={key}
@@ -555,123 +893,98 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
               }`}
             >
               <div className="flex items-start justify-between gap-2">
-                <input
-                  value={tier.title}
-                  onChange={(e) => patchTier(key, { title: e.target.value })}
-                  className="text-sm font-bold text-blue-950 border-0 p-0 w-full focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      recommendedTier: key,
-                      tiers: prev.tiers.map((item) => ({ ...item, recommended: item.key === key })),
-                    }))
-                  }
-                  className={`shrink-0 px-2 py-1 text-[10px] font-semibold rounded-full border cursor-pointer ${
-                    recommended
-                      ? 'bg-blue-700 text-white border-blue-700'
-                      : 'bg-white text-slate-600 border-slate-300'
-                  }`}
-                >
-                  {recommended ? 'Recommended' : 'Mark recommended'}
-                </button>
+                <label className="min-w-0 flex-1">
+                  <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Option title
+                  </span>
+                  <input
+                    value={tier.title}
+                    onChange={(e) => patchTier(key, { title: e.target.value })}
+                    placeholder="Good, Better, Best, or a custom title"
+                    aria-label={`${optionTitle} title`}
+                    className="w-full text-sm font-bold text-blue-950 border border-slate-300 rounded-md px-2.5 py-1.5"
+                  />
+                </label>
+                <div className="flex items-center gap-1 shrink-0 pt-5">
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedTiers((prev) => toggleEstimateTierCollapsed(prev, key))}
+                    className="p-1.5 text-slate-500 hover:text-blue-800 border border-slate-200 rounded-md cursor-pointer"
+                    aria-label={`Collapse ${optionTitle}`}
+                    title={`Collapse ${optionTitle}`}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canDeleteEstimateOption(draft.tiers)}
+                    onClick={() => {
+                      if (!canDeleteEstimateOption(draft.tiers)) return;
+                      if (
+                        tier.lineItems.length > 0 &&
+                        !window.confirm(`Delete the ${optionTitle} option and its line items?`)
+                      ) {
+                        return;
+                      }
+                      setDraft((prev) => {
+                        const next = removeEstimateOption(prev.tiers, key, prev.recommendedTier);
+                        return { ...prev, tiers: next.tiers, recommendedTier: next.recommendedTier };
+                      });
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-red-700 border border-slate-200 rounded-md disabled:opacity-40 cursor-pointer"
+                    aria-label={`Delete ${optionTitle}`}
+                    title={
+                      canDeleteEstimateOption(draft.tiers)
+                        ? `Delete ${optionTitle}`
+                        : 'An estimate needs at least one option'
+                    }
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <input
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    recommendedTier: key,
+                    tiers: prev.tiers.map((item) => ({ ...item, recommended: item.key === key })),
+                  }))
+                }
+                className={`px-2 py-1 text-[10px] font-semibold rounded-full border cursor-pointer ${
+                  recommended
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {recommended ? 'Recommended' : 'Mark recommended'}
+              </button>
+              <AutoGrowTextarea
                 value={tier.subtitle}
-                onChange={(e) => patchTier(key, { subtitle: e.target.value })}
+                onValueChange={(subtitle) => patchTier(key, { subtitle })}
                 placeholder="Subtitle, model, SEER/AFUE"
+                minHeight={36}
+                aria-label={`${optionTitle} subtitle`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
-              <textarea
+              <AutoGrowTextarea
                 value={tier.summary}
-                onChange={(e) => patchTier(key, { summary: e.target.value })}
+                onValueChange={(summary) => patchTier(key, { summary })}
                 placeholder="Warranty, rebate, and scope summary"
-                rows={2}
+                minHeight={56}
+                aria-label={`${optionTitle} summary`}
                 className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
               />
 
-              <div className="space-y-2">
-                {tier.lineItems.length > 1 ? (
-                  <p className="text-[10px] text-blue-800">Drag a card or its handle up or down to change the order.</p>
-                ) : null}
-                <SortableLineItems
-                  items={tier.lineItems}
-                  onReorder={(lineItems) => patchTier(key, { lineItems })}
-                  renderItem={(item) => (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <input
-                          value={item.name}
-                          onChange={(e) => patchLine(key, item.id, { name: e.target.value })}
-                          placeholder="Line item"
-                          className="flex-1 text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            patchTier(key, { lineItems: tier.lineItems.filter((line) => line.id !== item.id) })
-                          }
-                          className="p-1 text-slate-400 hover:text-red-700 cursor-pointer"
-                          aria-label="Remove line item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <input
-                        value={item.description}
-                        onChange={(e) => patchLine(key, item.id, { description: e.target.value })}
-                        placeholder="Description"
-                        className="w-full text-[11px] border border-slate-300 rounded-md px-2 py-1 bg-white"
-                      />
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <input
-                          type="number"
-                          value={item.quantity}
-                          onChange={(e) => patchLine(key, item.id, { quantity: Number(e.target.value) })}
-                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
-                        />
-                        <input
-                          type="number"
-                          value={item.unitPrice}
-                          onChange={(e) => patchLine(key, item.id, { unitPrice: Number(e.target.value) })}
-                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
-                        />
-                        <select
-                          value={item.kind}
-                          onChange={(e) =>
-                            patchLine(key, item.id, { kind: e.target.value as EstimateLineItem['kind'] })
-                          }
-                          className="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white"
-                        >
-                          <option value="item">Item</option>
-                          <option value="addon">Add-on</option>
-                          <option value="discount">Discount</option>
-                        </select>
-                      </div>
-                      <label className="flex items-center gap-2 text-[11px] text-slate-600">
-                        <input
-                          type="checkbox"
-                          checked={item.optional}
-                          onChange={(e) => patchLine(key, item.id, { optional: e.target.checked })}
-                        />
-                        Optional
-                        {item.optional ? (
-                          <>
-                            <input
-                              type="checkbox"
-                              checked={item.selected}
-                              onChange={(e) => patchLine(key, item.id, { selected: e.target.checked })}
-                            />
-                            Included
-                          </>
-                        ) : null}
-                      </label>
-                    </div>
-                  )}
-                />
-              </div>
+              {tier.lineItems.length > 1 ? (
+                <p className="text-[10px] text-blue-800">Drag a card or its handle up or down to change the order.</p>
+              ) : null}
+              <SortableEstimateLineItems
+                items={tier.lineItems}
+                onChange={(lineItems) => patchTier(key, { lineItems })}
+                onPatch={(lineId, updates) => patchLine(key, lineId, updates)}
+              />
 
               <div className="flex flex-wrap gap-2">
                 <button
@@ -696,7 +1009,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => addLine(key, { name: 'Discount / rebate', kind: 'discount', unitPrice: 0 })}
+                  onClick={() => addLine(key, newDiscountLineDefaults())}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
                 >
                   Discount
@@ -708,6 +1021,16 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                   <span>Subtotal</span>
                   <span className="font-mono tabular-nums">{formatMoney(tierSubtotal(tier))}</span>
                 </div>
+                {tier.lineItems
+                  .filter((item) => item.kind === 'discount')
+                  .map((item) => (
+                    <div key={item.id} className="flex justify-between text-emerald-800">
+                      <span className="truncate pr-2">{item.name.trim() || 'Discount / rebate'}</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatMoney(Math.abs(item.quantity * item.unitPrice))}
+                      </span>
+                    </div>
+                  ))}
                 <div className="flex justify-between text-slate-600">
                   <span>Discounts / rebates</span>
                   <span className="font-mono tabular-nums">-{formatMoney(tierDiscountTotal(tier))}</span>
@@ -793,6 +1116,63 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                     Next
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {mismatchOpen && contactCheck ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 p-3 sm:p-8">
+          <div className="w-full max-w-lg rounded-xl border border-amber-200 bg-white shadow-xl">
+            <div className="px-4 py-3 border-b border-amber-200 bg-amber-50">
+              <h3 className="text-sm font-bold text-amber-950">Podium contact mismatch</h3>
+              <p className="text-[11px] text-amber-900 mt-1">
+                This estimate will not sync to Podium until you confirm the selected contact.
+              </p>
+            </div>
+            <div className="p-4 space-y-3 text-xs text-slate-700">
+              <div>
+                <div className="font-semibold text-slate-900">Podium contact found</div>
+                <div className="mt-1">{contactCheck.contact?.name || 'Unknown contact'}</div>
+                <div>Phone: {contactCheck.contact?.phone || 'No phone on file'}</div>
+                <div>Email: {contactCheck.contact?.email || 'No email on file'}</div>
+                <div className="text-[11px] text-slate-500">UID: {contactCheck.contact?.uid || draft.podiumContactUid}</div>
+              </div>
+              <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950 space-y-1">
+                {contactCheck.details.map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </div>
+              <p>
+                Continue with the contact selected on this estimate, or stop and pick the right contact. The estimate
+                will not be reassigned automatically.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMismatchOpen(false);
+                    setPendingSave(null);
+                    onToast('Stopped. Pick the matching Podium contact before saving.');
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md cursor-pointer"
+                >
+                  Stop and pick the right contact
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    const next = pendingSave || draft;
+                    setMismatchOpen(false);
+                    setPendingSave(null);
+                    void persistEstimate(next, true);
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-60 cursor-pointer"
+                >
+                  Continue with selected contact
+                </button>
               </div>
             </div>
           </div>
@@ -917,7 +1297,10 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                     setSendOptedOut(false);
                     void save()
                       .then((saved) => {
-                        if (!saved) throw new Error('Save the estimate before sending.');
+                        if (!saved) {
+                          setSending(false);
+                          return null;
+                        }
                         return sendEstimateViaPodium(saved.id, {
                           message: sendMessage,
                           phone: saved.customerPhone,
@@ -926,6 +1309,7 @@ export const EstimateBuilder: React.FC<EstimateBuilderProps> = ({
                         });
                       })
                       .then((sent) => {
+                        if (!sent) return;
                         setDraft(sent);
                         onSaved(sent);
                         setSendOpen(false);
