@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { registerPwaInstall } from './pwaInstall.ts';
 import './index.css';
+
+registerPwaInstall();
 
 // Tier 1 Google Maps Platform Quota Defense (module root before React render)
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
