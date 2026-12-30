@@ -25,8 +25,6 @@ const CONTACT_QUERY_KEYS = [
 const LOCATION_QUERY_KEYS = ['locationUid', 'locationuid', 'location_uid'];
 
 const JOB_QUERY_KEYS = [
-  '_sid',
-  'sid',
   'jobUid',
   'jobuid',
   'job_uid',
@@ -34,6 +32,10 @@ const JOB_QUERY_KEYS = [
   'jobid',
   'job_id',
 ];
+
+// `_sid` on Podium HVAC job pages is often a selected-row/session id, not the job uid.
+// Use it only when the URL has no path uid and no explicit jobUid/jobId.
+const JOB_SID_QUERY_KEYS = ['_sid', 'sid'];
 
 export type PodiumLinkKind = 'conversation' | 'contact' | 'job' | 'unknown';
 
@@ -196,7 +198,9 @@ export function parsePodiumLink(raw: string | undefined | null): ParsedPodiumLin
     uidAfter(segments, ['contacts', 'contact']);
   parsed.locationUid = firstQueryUid(url.searchParams, LOCATION_QUERY_KEYS);
   parsed.jobUid =
-    firstQueryUid(url.searchParams, JOB_QUERY_KEYS) || uidAfter(segments, ['jobs', 'job']);
+    uidAfter(segments, ['jobs', 'job']) ||
+    firstQueryUid(url.searchParams, JOB_QUERY_KEYS) ||
+    firstQueryUid(url.searchParams, JOB_SID_QUERY_KEYS);
 
   const leftoverUid =
     extractedUid && extractedUid !== parsed.locationUid ? extractedUid : '';

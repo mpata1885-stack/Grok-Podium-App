@@ -3677,6 +3677,9 @@ export interface PodiumJobReadResult {
   notes: string;
   createdAt: string;
   endpoint: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
 }
 
 async function podiumGetProbe(path: string): Promise<{ ok: boolean; status: number; record: JsonRecord | null }> {
@@ -3737,32 +3740,199 @@ async function readJobScheduledDate(jobUid: string, locationUid: string): Promis
   }
 }
 
-function jobFromUnknown(record: JsonRecord, endpoint: string): PodiumJobReadResult | null {
-  const uid = firstString(record.uid, record.id, record.jobUid);
-  const contactUid = firstString(
+function objectKeys(value: unknown): string[] {
+  return Object.keys(asRecord(value));
+}
+
+function logPodiumJobShape(path: string, payload: JsonRecord): void {
+  const unwrapped = unwrapPodiumRecord(payload);
+  const nestedContact = asRecord(unwrapped.contact);
+  const nestedCustomer = asRecord(unwrapped.customer);
+  const nestedClient = asRecord(unwrapped.client);
+  const firstContact = asRecord(asArray(unwrapped.contacts)[0]);
+  console.log('Podium job response keys', {
+    path,
+    topLevel: Object.keys(payload),
+    data: objectKeys(payload.data),
+    unwrapped: Object.keys(unwrapped),
+    contact: Object.keys(nestedContact),
+    customer: Object.keys(nestedCustomer),
+    client: Object.keys(nestedClient),
+    contacts0: Object.keys(firstContact),
+  });
+}
+
+function personNameFromRecord(record: JsonRecord): string {
+  const first = firstString(record.firstName, record.first_name, record.givenName, record.given_name);
+  const last = firstString(record.lastName, record.last_name, record.familyName, record.family_name);
+  return firstString(
+    record.name,
+    record.fullName,
+    record.full_name,
+    record.contactName,
+    record.customerName,
+    record.displayName,
+    [first, last].filter(Boolean).join(' ')
+  );
+}
+
+function nestedJobPeople(record: JsonRecord): JsonRecord[] {
+  const people: JsonRecord[] = [];
+  const push = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) push(item);
+      return;
+    }
+    const rec = asRecord(value);
+    if (Object.keys(rec).length === 0) return;
+    people.push(rec);
+    push(rec.contact);
+    push(rec.customer);
+    push(rec.client);
+  };
+  const data = asRecord(record.data);
+  for (const source of [record, data]) {
+    if (Object.keys(source).length === 0) continue;
+    push(source.contact);
+    push(source.customer);
+    push(source.client);
+    push(source.contacts);
+    push(source.customers);
+    push(source.clients);
+  }
+  return people;
+}
+
+function contactFieldsFromJobRecord(record: JsonRecord): {
+  contactUid: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+} {
+  const mappedSelf = contactFromUnknown(record);
+  let contactUid = firstString(
     record.contactUid,
     record.contact_uid,
-    asRecord(record.contact).uid,
-    asRecord(record.customer).uid
+    record.customerUid,
+    record.customer_uid,
+    mappedSelf.uid && mappedSelf.uid !== firstString(record.uid, record.jobUid) ? mappedSelf.uid : ''
   );
-  if (!uid && !contactUid && !jobAddressFromRecord(record) && !firstString(record.description, record.title)) {
+  let customerName = firstString(
+    record.contactName,
+    record.customerName,
+    record.clientName
+  );
+  let customerPhone = firstString(record.contactPhone, record.customerPhone, record.phoneNumber, record.phone);
+  let customerEmail = firstString(record.contactEmail, record.customerEmail, record.email);
+
+  for (const person of nestedJobPeople(record)) {
+    const mapped = contactFromUnknown(person);
+    contactUid = contactUid || firstString(person.contactUid, person.uid, mapped.uid);
+    customerName = customerName || personNameFromRecord(person) || mapped.name;
+    customerPhone =
+      customerPhone ||
+      mapped.phone ||
+      firstString(person.phoneNumber, person.phone, asArray(person.phoneNumbers)[0]);
+    customerEmail = customerEmail || mapped.email || firstString(person.email, asArray(person.emails)[0]);
+    const identifiers = asArray(person.identifiers).concat(asArray(person.channels));
+    for (const item of identifiers) {
+      const value = contactChannelValue(item);
+      if (!customerPhone && /\d{7,}/.test(value)) customerPhone = value;
+      if (!customerEmail && value.includes('@')) customerEmail = value;
+    }
+  }
+
+  return { contactUid, customerName, customerPhone, customerEmail };
+}
+
+function jobFromUnknown(record: JsonRecord, endpoint: string): PodiumJobReadResult | null {
+  const source = Object.keys(asRecord(record.data)).length > 0 && !record.uid ? asRecord(record.data) : record;
+  const uid = firstString(source.uid, source.id, source.jobUid, record.uid, record.jobUid);
+  const contact = contactFieldsFromJobRecord(source);
+  if (
+    !uid &&
+    !contact.contactUid &&
+    !jobAddressFromRecord(source) &&
+    !firstString(source.description, source.title)
+  ) {
     return null;
   }
   return {
     uid,
-    contactUid,
-    locationUid: locationUidFromRecord(record),
-    address: jobAddressFromRecord(record),
-    title: firstString(record.title, record.name),
-    description: firstString(record.description, record.jobDescription, record.summary),
-    jobType: firstString(record.jobType, asRecord(record.jobType).name, record.jobTypeName),
-    scheduledDate: dateOnlyFromUnknown(
-      firstString(record.scheduledDate, record.startAt, record.startsAt, record.appointmentAt)
+    contactUid: contact.contactUid,
+    locationUid: locationUidFromRecord(source) || locationUidFromRecord(record),
+    address: jobAddressFromRecord(source) || jobAddressFromRecord(record),
+    title: firstString(source.title, record.title),
+    description: firstString(source.description, source.jobDescription, source.summary, record.description),
+    jobType: firstString(
+      source.jobType,
+      asRecord(source.jobType).name,
+      source.jobTypeName,
+      record.jobTypeName
     ),
-    notes: firstString(record.notes, record.note),
-    createdAt: firstString(record.createdAt, record.created_at),
+    scheduledDate: dateOnlyFromUnknown(
+      firstString(source.scheduledDate, source.startAt, source.startsAt, source.appointmentAt)
+    ),
+    notes: firstString(source.notes, source.note, record.notes, record.note),
+    createdAt: firstString(source.createdAt, source.created_at, record.createdAt),
     endpoint,
+    customerName: contact.customerName,
+    customerPhone: contact.customerPhone,
+    customerEmail: contact.customerEmail,
   };
+}
+
+async function hydrateJobCustomerFields(job: PodiumJobReadResult): Promise<PodiumJobReadResult> {
+  if (job.customerName && job.customerPhone && job.customerEmail) return job;
+  const uid = job.contactUid.trim();
+  if (!uid) return job;
+
+  const applyMapped = (mapped: ReturnType<typeof contactFromUnknown>, fallbackUid = '') => {
+    if (mapped.name && !job.customerName) job.customerName = mapped.name;
+    if (mapped.phone && !job.customerPhone) job.customerPhone = mapped.phone;
+    if (mapped.email && !job.customerEmail) job.customerEmail = mapped.email;
+    if (mapped.uid) job.contactUid = mapped.uid;
+    else if (fallbackUid && !job.contactUid) job.contactUid = fallbackUid;
+  };
+
+  const probes = [
+    `/contacts/${encodeURIComponent(uid)}`,
+    `/fsm/customers/${encodeURIComponent(uid)}`,
+    `/fsm/accounts/${encodeURIComponent(uid)}`,
+  ];
+  for (const path of probes) {
+    if (job.customerName && job.customerPhone && job.customerEmail) break;
+    try {
+      const probe = await podiumGetProbe(path);
+      if (!probe.ok || !probe.record) continue;
+      console.log('Podium job customer lookup keys', { path, keys: Object.keys(probe.record) });
+      const mapped = contactFromUnknown(probe.record);
+      applyMapped(
+        {
+          ...mapped,
+          name: mapped.name || personNameFromRecord(probe.record),
+        },
+        uid
+      );
+      const nested = contactFieldsFromJobRecord(probe.record);
+      if (nested.customerName && !job.customerName) job.customerName = nested.customerName;
+      if (nested.customerPhone && !job.customerPhone) job.customerPhone = nested.customerPhone;
+      if (nested.customerEmail && !job.customerEmail) job.customerEmail = nested.customerEmail;
+      const linkedContactUid = firstString(
+        nested.contactUid !== uid ? nested.contactUid : '',
+        asRecord(asArray(probe.record.contacts)[0]).contactUid
+      );
+      if (linkedContactUid && (!job.customerName || !job.customerPhone || !job.customerEmail)) {
+        const contactProbe = await podiumGetProbe(`/contacts/${encodeURIComponent(linkedContactUid)}`);
+        if (contactProbe.ok && contactProbe.record) {
+          applyMapped(contactFromUnknown(contactProbe.record), linkedContactUid);
+        }
+      }
+    } catch (err) {
+      console.warn(`Podium job customer lookup skipped for GET ${path}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return job;
 }
 
 /**
@@ -3794,9 +3964,11 @@ export async function readPodiumJobForPlumbing(jobUid: string): Promise<PodiumJo
   let job: PodiumJobReadResult | null = null;
   for (const path of candidates) {
     try {
-      const probe = await podiumGetProbe(path);
-      if (!probe.ok || !probe.record) continue;
-      const mapped = jobFromUnknown(probe.record, path);
+      const result = await podiumApi(path);
+      if (!result.ok) continue;
+      logPodiumJobShape(path, result.json);
+      const record = unwrapPodiumRecord(result.json);
+      const mapped = jobFromUnknown(Object.keys(record).length > 0 ? record : result.json, path);
       if (!mapped) continue;
       job = mapped;
       console.log(`Podium job lookup succeeded with GET ${path}`);
@@ -3813,12 +3985,13 @@ export async function readPodiumJobForPlumbing(jobUid: string): Promise<PodiumJo
 
   const extraNotes = await readJobNotes(job.uid || uid, job.locationUid || connectedLocationUid);
   const visitDate = job.scheduledDate || (await readJobScheduledDate(job.uid || uid, job.locationUid || connectedLocationUid));
-  return {
+  const hydrated = await hydrateJobCustomerFields({
     ...job,
     uid: job.uid || uid,
     notes: [job.notes, extraNotes].filter(Boolean).join('\n'),
     scheduledDate: visitDate,
-  };
+  });
+  return hydrated;
 }
 
 export async function createPodiumConversationNote(

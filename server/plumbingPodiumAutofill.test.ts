@@ -48,8 +48,12 @@ putDoc('salesLeads', 'lead-keep', {
 const CONTACT_UID = '01a0f376-61e5-7646-b631-bbbbbbbbbbbb';
 const CONVERSATION_UID = '01a0f376-61e5-7646-b631-aaaaaaaaaaaa';
 const JOB_UID = '01a2a848-d175-7200-96bc-b1c71468e37c';
+const LIVE_JOB_UID = '01a2c81b-0de8-780a-97ee-4eea3a360c14';
+const LIVE_CONTACT_UID = '01a2c818-e910-72c2-ae82-d4d4a2e3e417';
 const OWNER_JOB_LINK =
   'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&viewAllLocations=false&_s=hv_jb_e&_sid=01a2a848-d175-7200-96bc-b1c71468e37c';
+const LIVE_JOB_LINK =
+  'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&viewAllLocations=false&_s=hv_jb_e&_sid=01a2c81b-0de8-780a-97ee-4eea3a360c14';
 
 const sampleSource: PodiumPlumbingReadResult = {
   contactUid: CONTACT_UID,
@@ -187,6 +191,47 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes(`/contacts/${CONTACT_UID}`) || url.includes(`/contacts/${CONVERSATION_UID}`)) {
     return jsonResponse({ data: liveContact });
   }
+  if (url.includes(`/contacts/${LIVE_CONTACT_UID}`)) {
+    return jsonResponse({ data: { uid: LIVE_CONTACT_UID } });
+  }
+  if (url.includes(`/fsm/accounts/${LIVE_CONTACT_UID}`) || url.includes(`/fsm/customers/${LIVE_CONTACT_UID}`)) {
+    return jsonResponse({
+      data: {
+        uid: LIVE_CONTACT_UID,
+        name: 'West Warwick Customer',
+        contacts: [{ role: 'owner', contactUid: '01a2c818-e910-72c2-ae82-d4d4a2e3e418' }],
+      },
+    });
+  }
+  if (url.includes('/contacts/01a2c818-e910-72c2-ae82-d4d4a2e3e418')) {
+    return jsonResponse({
+      data: {
+        uid: '01a2c818-e910-72c2-ae82-d4d4a2e3e418',
+        name: 'West Warwick Customer',
+        phoneNumbers: ['+14015550123'],
+        emails: ['west.warwick@example.com'],
+      },
+    });
+  }
+  if (url.includes(`/fsm/jobs/${LIVE_JOB_UID}`)) {
+    return jsonResponse({
+      data: {
+        uid: LIVE_JOB_UID,
+        contactUid: LIVE_CONTACT_UID,
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        title: 'Fixture Repair',
+        description: '',
+        notes: 'Fix the thing',
+        address: {
+          line1: '20 Pike Street',
+          city: 'West Warwick',
+          state: 'RI',
+          postalCode: '02893',
+        },
+        createdAt: '2026-12-30T12:00:00.000Z',
+      },
+    });
+  }
   if (url.includes(`/fsm/jobs/${JOB_UID}`)) {
     return jsonResponse({
       data: {
@@ -314,8 +359,35 @@ try {
     assert.equal(jobPayload.draft?.customerName, 'Pat Example');
     assert.equal(String(jobPayload.draft?.address || '').includes('42 Main St'), true);
     assert.equal(String(jobPayload.draft?.jobSummary || '').toLowerCase().includes('water heater'), true);
+    assert.equal(String(jobPayload.draft?.jobSummary || '').includes('Leave me alone'), false);
     assert.equal(jobPayload.draft?.neededByDate, '2026-12-31');
     assert.equal(String(jobPayload.draft?.notes || '').includes('morning visit'), true);
+
+    const liveJob = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: LIVE_JOB_LINK }),
+    });
+    const livePayload = (await liveJob.json()) as {
+      draft?: {
+        customerName?: string;
+        customerPhone?: string;
+        customerEmail?: string;
+        address?: string;
+        jobSummary?: string;
+        notes?: string;
+        podiumContactUid?: string;
+      };
+      error?: string;
+    };
+    assert.equal(liveJob.status, 200, livePayload.error || 'live-shaped job autofill failed');
+    assert.equal(livePayload.draft?.customerName, 'West Warwick Customer');
+    assert.equal(String(livePayload.draft?.customerPhone || '').includes('401'), true);
+    assert.equal(livePayload.draft?.customerEmail, 'west.warwick@example.com');
+    assert.equal(livePayload.draft?.address, '20 Pike Street, West Warwick, RI, 02893');
+    assert.equal(livePayload.draft?.jobSummary, 'Fixture Repair');
+    assert.equal(String(livePayload.draft?.notes || '').includes('Fix the thing'), true);
+    assert.equal(Boolean(livePayload.draft?.podiumContactUid), true);
     assert.equal(listDocs('salesLeads').length, beforeSales);
     assert.equal(podiumWrites.length, 0);
 
