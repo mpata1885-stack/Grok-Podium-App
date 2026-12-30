@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
+import { getIdentity } from '../cursor/identity.ts';
 import { normalizePhoneForPodium } from '../src/utils/phone.ts';
 import {
   ANGI_LEAD_SENDER,
@@ -29,9 +30,11 @@ import {
   countImportedAngiLeads,
   countImportedScorpionLeads,
   getAngiProcessedMessage,
+  getAngiProcessedMessageByInternetMessageId,
   getMeta,
   getMicrosoftTokens,
   getScorpionProcessedMessage,
+  getScorpionProcessedMessageByInternetMessageId,
   listDocs,
   migrateAngiLeadsToThirdParty,
   patchDoc,
@@ -58,7 +61,9 @@ const META_SCORPION_LAST_SUCCESS = 'scorpion_leads_last_success_at';
 const META_SCORPION_WATERMARK = 'scorpion_leads_watermark';
 const META_SCORPION_LAST_ERROR = 'scorpion_leads_last_error';
 const META_SCORPION_BACKFILL_DONE = 'scorpion_leads_backfill_done';
+const META_LAST_EMAIL_IMPORT = 'third_party_leads_last_email_import_at';
 const GRAPH_MESSAGES_URL = 'https://graph.microsoft.com/v1.0/me/messages';
+const MAX_PUSHED_EMAILS = 50;
 
 export interface AngiGraphMessage {
   id: string;
@@ -67,6 +72,26 @@ export interface AngiGraphMessage {
   fromAddress: string;
   html: string;
   text: string;
+  internetMessageId?: string;
+}
+
+export interface PushedLeadEmailInput {
+  id?: unknown;
+  internetMessageId?: unknown;
+  subject?: unknown;
+  receivedDateTime?: unknown;
+  fromAddress?: unknown;
+  fromName?: unknown;
+  html?: unknown;
+  text?: unknown;
+}
+
+export interface PushedLeadEmailResult {
+  id: string;
+  source: 'angi' | 'scorpion' | null;
+  status: 'created' | 'duplicate' | 'ignored' | 'error';
+  leadId?: string;
+  reason?: string;
 }
 
 export interface SourceImportStatus {
@@ -86,6 +111,7 @@ export interface AngiLeadImportStatus {
   importedCount: number;
   lastError: string | null;
   checking: boolean;
+  lastEmailImportAt: string | null;
   sources: {
     angi: SourceImportStatus;
     scorpion: SourceImportStatus;
@@ -401,7 +427,11 @@ function findCrossSourceAngiLead(parsed: NonNullable<ReturnType<typeof parseScor
   return null;
 }
 
-function insertAngiLead(parsed: NonNullable<ReturnType<typeof parseAngiLeadEmail>['lead']>, graphMessageId: string): string {
+function insertAngiLead(
+  parsed: NonNullable<ReturnType<typeof parseAngiLeadEmail>['lead']>,
+  graphMessageId: string,
+  internetMessageId = ''
+): string {
   const id = makeDocId('lead');
   const ts = nowIso();
   putDoc('salesLeads', id, {
@@ -432,6 +462,7 @@ function insertAngiLead(parsed: NonNullable<ReturnType<typeof parseAngiLeadEmail
     angiLeadType: parsed.leadType,
     angiUrl: parsed.angiUrl,
     angiGraphMessageId: graphMessageId,
+    internetMessageId: internetMessageId || undefined,
     receivedAt: parsed.receivedAt,
     createdAt: ts,
     updatedAt: ts,
@@ -441,7 +472,8 @@ function insertAngiLead(parsed: NonNullable<ReturnType<typeof parseAngiLeadEmail
 
 function insertScorpionLead(
   parsed: NonNullable<ReturnType<typeof parseScorpionLeadEmail>['lead']>,
-  graphMessageId: string
+  graphMessageId: string,
+  internetMessageId = ''
 ): string {
   const id = makeDocId('lead');
   const ts = nowIso();
@@ -476,6 +508,7 @@ function insertScorpionLead(
     scorpionCampaign: parsed.campaign,
     requestedAppointment: parsed.requestedAppointment,
     scorpionGraphMessageId: graphMessageId,
+    internetMessageId: internetMessageId || undefined,
     receivedAt: parsed.receivedAt,
     createdAt: ts,
     updatedAt: ts,
@@ -491,15 +524,26 @@ function attachScorpionNote(leadId: string, existingNotes: string, parsed: NonNu
   patchDoc('salesLeads', leadId, { notes: nextNotes });
 }
 
+function processedOutcomeAsDuplicate(
+  outcome: string
+): 'duplicate' | 'ignored' | 'invalid' {
+  if (outcome === 'imported' || outcome === 'attached' || outcome === 'duplicate') return 'duplicate';
+  if (outcome === 'invalid') return 'invalid';
+  return 'ignored';
+}
+
 export function importAngiLeadMessage(message: AngiGraphMessage): {
   outcome: 'imported' | 'duplicate' | 'ignored' | 'invalid';
   leadId: string;
   jobNumber: string;
 } {
-  const existingMessage = getAngiProcessedMessage(message.id);
+  const internetMessageId = String(message.internetMessageId || '').trim();
+  const existingMessage =
+    getAngiProcessedMessage(message.id) ||
+    (internetMessageId ? getAngiProcessedMessageByInternetMessageId(internetMessageId) : null);
   if (existingMessage) {
     return {
-      outcome: existingMessage.outcome === 'imported' ? 'duplicate' : (existingMessage.outcome as 'duplicate' | 'ignored' | 'invalid'),
+      outcome: processedOutcomeAsDuplicate(existingMessage.outcome),
       leadId: existingMessage.leadId,
       jobNumber: existingMessage.jobNumber,
     };
@@ -521,6 +565,7 @@ export function importAngiLeadMessage(message: AngiGraphMessage): {
       leadId: '',
       outcome: parsed.kind === 'invalid' ? 'invalid' : 'ignored',
       processedAt: Date.now(),
+      internetMessageId,
     });
     return { outcome: parsed.kind === 'invalid' ? 'invalid' : 'ignored', leadId: '', jobNumber: '' };
   }
@@ -536,17 +581,19 @@ export function importAngiLeadMessage(message: AngiGraphMessage): {
       leadId: existingLead.id,
       outcome: 'duplicate',
       processedAt: Date.now(),
+      internetMessageId,
     });
     return { outcome: 'duplicate', leadId: existingLead.id, jobNumber: parsed.lead.jobNumber };
   }
 
-  const leadId = insertAngiLead(parsed.lead, message.id);
+  const leadId = insertAngiLead(parsed.lead, message.id, internetMessageId);
   saveAngiProcessedMessage({
     graphMessageId: message.id,
     jobNumber: parsed.lead.jobNumber,
     leadId,
     outcome: 'imported',
     processedAt: Date.now(),
+    internetMessageId,
   });
   return { outcome: 'imported', leadId, jobNumber: parsed.lead.jobNumber };
 }
@@ -556,13 +603,13 @@ export function importScorpionLeadMessage(message: AngiGraphMessage): {
   leadId: string;
   dedupeKey: string;
 } {
-  const existingMessage = getScorpionProcessedMessage(message.id);
+  const internetMessageId = String(message.internetMessageId || '').trim();
+  const existingMessage =
+    getScorpionProcessedMessage(message.id) ||
+    (internetMessageId ? getScorpionProcessedMessageByInternetMessageId(internetMessageId) : null);
   if (existingMessage) {
     return {
-      outcome:
-        existingMessage.outcome === 'imported' || existingMessage.outcome === 'attached'
-          ? 'duplicate'
-          : (existingMessage.outcome as 'duplicate' | 'ignored' | 'invalid'),
+      outcome: processedOutcomeAsDuplicate(existingMessage.outcome),
       leadId: existingMessage.leadId,
       dedupeKey: existingMessage.dedupeKey,
     };
@@ -584,6 +631,7 @@ export function importScorpionLeadMessage(message: AngiGraphMessage): {
       leadId: '',
       outcome: parsed.kind === 'invalid' ? 'invalid' : 'ignored',
       processedAt: Date.now(),
+      internetMessageId,
     });
     return { outcome: parsed.kind === 'invalid' ? 'invalid' : 'ignored', leadId: '', dedupeKey: '' };
   }
@@ -596,6 +644,7 @@ export function importScorpionLeadMessage(message: AngiGraphMessage): {
       leadId: existingLead.id,
       outcome: 'duplicate',
       processedAt: Date.now(),
+      internetMessageId,
     });
     return { outcome: 'duplicate', leadId: existingLead.id, dedupeKey: parsed.lead.dedupeKey };
   }
@@ -609,17 +658,19 @@ export function importScorpionLeadMessage(message: AngiGraphMessage): {
       leadId: angiMatch.id,
       outcome: 'attached',
       processedAt: Date.now(),
+      internetMessageId,
     });
     return { outcome: 'attached', leadId: angiMatch.id, dedupeKey: parsed.lead.dedupeKey };
   }
 
-  const leadId = insertScorpionLead(parsed.lead, message.id);
+  const leadId = insertScorpionLead(parsed.lead, message.id, internetMessageId);
   saveScorpionProcessedMessage({
     graphMessageId: message.id,
     dedupeKey: parsed.lead.dedupeKey,
     leadId,
     outcome: 'imported',
     processedAt: Date.now(),
+    internetMessageId,
   });
   return { outcome: 'imported', leadId, dedupeKey: parsed.lead.dedupeKey };
 }
@@ -652,28 +703,37 @@ export function buildAngiLeadImportStatus(): AngiLeadImportStatus {
     connected,
     configured: isMicrosoftConfigured() || graphMockEnabled(),
     mailReadGranted,
-    needsReconnect: connected && !mailReadGranted,
+    needsReconnect: false,
     lastCheckedAt: angi.lastCheckedAt || scorpion.lastCheckedAt,
     lastSuccessAt: angi.lastSuccessAt || scorpion.lastSuccessAt,
     importedCount: angi.importedCount + scorpion.importedCount,
     lastError: angi.lastError || scorpion.lastError,
     checking: Boolean(checkInFlight),
+    lastEmailImportAt: isoOrNull(getMeta(META_LAST_EMAIL_IMPORT)),
     sources: { angi, scorpion },
   };
 }
 
+function graphLeadPollerCanRun(): boolean {
+  if (graphMockEnabled()) return true;
+  return isMicrosoftConnected() && microsoftTokenHasMailRead();
+}
+
 async function runThirdPartyLeadCheck(): Promise<AngiLeadCheckResult> {
+  migrateAngiLeadsToThirdParty();
+  if (!graphLeadPollerCanRun()) {
+    return { ok: true, imported: 0, skipped: 0, ignored: 0, error: null };
+  }
   const started = Date.now();
   setMeta(META_LAST_CHECKED, String(started));
   setMeta(META_SCORPION_LAST_CHECKED, String(started));
-  migrateAngiLeadsToThirdParty();
   try {
     if (!graphMockEnabled()) {
       if (!isMicrosoftConnected()) {
         throw new Error('Microsoft 365 is not connected.');
       }
       if (!microsoftTokenHasMailRead()) {
-        throw new Error('Reconnect Microsoft 365 to import 3rd party leads.');
+        return { ok: true, imported: 0, skipped: 0, ignored: 0, error: null };
       }
     }
     const messages = await listThirdPartyGraphMessages();
@@ -774,14 +834,196 @@ export function registerAngiLeadRoutes(app: Express): void {
   const checkHandler = async (_req: Request, res: Response) => {
     const result = await checkAngiLeadEmails();
     if (!result.ok) {
-      sendError(res, result.error?.includes('Reconnect') ? 409 : 400, result.error || '3rd party lead check failed.');
+      sendError(res, 400, result.error || '3rd party lead check failed.');
       return;
     }
     res.json({ ...result, status: buildAngiLeadImportStatus() });
+  };
+  const importHandler = async (req: Request, res: Response) => {
+    if (!(await authorizeLeadEmailImport(req))) {
+      sendError(res, 401, 'Sign in or send the lead import secret to import lead emails.');
+      return;
+    }
+    const parsed = parsePushedLeadEmailBody(req.body);
+    if (!parsed.ok) {
+      sendError(res, 400, parsed.error);
+      return;
+    }
+    migrateAngiLeadsToThirdParty();
+    const results = parsed.emails.map((email) => importPushedLeadEmail(email));
+    if (results.length) setMeta(META_LAST_EMAIL_IMPORT, String(Date.now()));
+    res.json({ results, status: buildAngiLeadImportStatus() });
   };
 
   app.get('/api/angi-leads/status', statusHandler);
   app.post('/api/angi-leads/check', checkHandler);
   app.get('/api/third-party-leads/status', statusHandler);
   app.post('/api/third-party-leads/check', checkHandler);
+  app.post('/api/third-party-leads/import-email', importHandler);
+}
+
+export function isPublicThirdPartyLeadImportPath(pathname: string): boolean {
+  return pathname === '/third-party-leads/import-email';
+}
+
+function leadImportSecret(): string {
+  return String(process.env.THIRD_PARTY_LEAD_IMPORT_SECRET || '').trim();
+}
+
+function requestBearerToken(req: Request): string {
+  const header = String(req.headers.authorization || '').trim();
+  if (!/^bearer\s+/i.test(header)) return '';
+  return header.replace(/^bearer\s+/i, '').trim();
+}
+
+async function authorizeLeadEmailImport(req: Request): Promise<boolean> {
+  const secret = leadImportSecret();
+  const bearer = requestBearerToken(req);
+  if (secret && bearer && bearer === secret) return true;
+  try {
+    const identity = await getIdentity(req);
+    return Boolean(identity.verified && identity.kind === 'person');
+  } catch {
+    return false;
+  }
+}
+
+function asOptionalString(value: unknown): string {
+  return typeof value === 'string' ? value : value == null ? '' : String(value);
+}
+
+function parsePushedLeadEmailBody(
+  body: unknown
+): { ok: true; emails: AngiGraphMessage[] } | { ok: false; error: string } {
+  const rows = Array.isArray(body) ? body : body && typeof body === 'object' ? [body] : null;
+  if (!rows) {
+    return { ok: false, error: 'Send one lead email object or an array of up to 50 emails.' };
+  }
+  if (!rows.length) {
+    return { ok: false, error: 'Send at least one lead email.' };
+  }
+  if (rows.length > MAX_PUSHED_EMAILS) {
+    return { ok: false, error: `Send at most ${MAX_PUSHED_EMAILS} emails per request.` };
+  }
+  const emails: AngiGraphMessage[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return { ok: false, error: 'Each email must be an object with id, subject, receivedDateTime, and fromAddress.' };
+    }
+    const record = row as PushedLeadEmailInput;
+    const id = asOptionalString(record.id).trim();
+    const subject = asOptionalString(record.subject);
+    const receivedDateTime = asOptionalString(record.receivedDateTime).trim();
+    const fromAddress = parseMailboxAddress(asOptionalString(record.fromAddress) || asOptionalString(record.fromName));
+    if (!id || !fromAddress || !receivedDateTime) {
+      return { ok: false, error: 'Each email needs id, subject, receivedDateTime, and fromAddress.' };
+    }
+    emails.push({
+      id,
+      internetMessageId: asOptionalString(record.internetMessageId).trim() || undefined,
+      subject,
+      receivedDateTime,
+      fromAddress,
+      html: asOptionalString(record.html),
+      text: asOptionalString(record.text),
+    });
+  }
+  return { ok: true, emails };
+}
+
+function findLeadByInternetMessageId(internetMessageId: string): { id: string; data: Record<string, unknown> } | null {
+  const needle = String(internetMessageId || '').trim();
+  if (!needle) return null;
+  for (const row of listDocs('salesLeads')) {
+    if (String(row.data.internetMessageId || '') === needle) return row;
+  }
+  return null;
+}
+
+function mapImportOutcome(
+  id: string,
+  source: 'angi' | 'scorpion' | null,
+  outcome: string,
+  leadId: string,
+  reason?: string
+): PushedLeadEmailResult {
+  if (outcome === 'imported') {
+    return { id, source, status: 'created', leadId: leadId || undefined };
+  }
+  if (outcome === 'duplicate' || outcome === 'attached') {
+    return {
+      id,
+      source,
+      status: 'duplicate',
+      leadId: leadId || undefined,
+      reason: outcome === 'attached' ? 'attached_to_existing_lead' : reason,
+    };
+  }
+  if (outcome === 'invalid') {
+    return { id, source, status: 'error', leadId: leadId || undefined, reason: reason || 'invalid_lead_email' };
+  }
+  return { id, source, status: 'ignored', leadId: leadId || undefined, reason: reason || 'not_a_lead' };
+}
+
+export function importPushedLeadEmail(message: AngiGraphMessage): PushedLeadEmailResult {
+  const id = String(message.id || '').trim();
+  try {
+    const internetMessageId = String(message.internetMessageId || '').trim();
+    if (internetMessageId) {
+      const existingLead = findLeadByInternetMessageId(internetMessageId);
+      if (existingLead) {
+        const source = String(existingLead.data.source || '').toLowerCase() === 'scorpion' ? 'scorpion' : 'angi';
+        return {
+          id,
+          source,
+          status: 'duplicate',
+          leadId: existingLead.id,
+          reason: 'internet_message_id',
+        };
+      }
+      const angiProcessed = getAngiProcessedMessageByInternetMessageId(internetMessageId);
+      if (angiProcessed) {
+        return mapImportOutcome(
+          id,
+          'angi',
+          processedOutcomeAsDuplicate(angiProcessed.outcome),
+          angiProcessed.leadId,
+          'internet_message_id'
+        );
+      }
+      const scorpionProcessed = getScorpionProcessedMessageByInternetMessageId(internetMessageId);
+      if (scorpionProcessed) {
+        return mapImportOutcome(
+          id,
+          'scorpion',
+          processedOutcomeAsDuplicate(scorpionProcessed.outcome),
+          scorpionProcessed.leadId,
+          'internet_message_id'
+        );
+      }
+    }
+
+    const fromAddress = parseMailboxAddress(message.fromAddress);
+    const subject = String(message.subject || '');
+    if (fromAddress === 'newlead@homeadvisor.com' || /^New Opportunity:/i.test(subject.trim())) {
+      importAngiLeadMessage({ ...message, fromAddress });
+      return { id, source: null, status: 'ignored', reason: 'homeadvisor_opportunity' };
+    }
+    if (isAngiCandidate(fromAddress)) {
+      const result = importAngiLeadMessage({ ...message, fromAddress });
+      return mapImportOutcome(id, 'angi', result.outcome, result.leadId);
+    }
+    if (isScorpionCandidate(fromAddress, subject)) {
+      const result = importScorpionLeadMessage({ ...message, fromAddress });
+      return mapImportOutcome(id, 'scorpion', result.outcome, result.leadId);
+    }
+    return { id, source: null, status: 'ignored', reason: 'not_a_lead' };
+  } catch (err) {
+    return {
+      id,
+      source: null,
+      status: 'error',
+      reason: err instanceof Error ? err.message.slice(0, 180) : 'import_failed',
+    };
+  }
 }

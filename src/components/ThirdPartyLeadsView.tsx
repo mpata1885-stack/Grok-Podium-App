@@ -182,7 +182,7 @@ export const ThirdPartyLeadsView: React.FC<ThirdPartyLeadsViewProps> = ({
                 : 'No leads match your current filter or search.'}
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Angi and Scorpion lead emails are imported from the connected Microsoft 365 mailbox.
+              Angi and Scorpion leads come in through the email import endpoint.
             </p>
           </div>
         ) : (

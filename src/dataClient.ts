@@ -745,6 +745,7 @@ export interface Microsoft365Status {
   scopes: string[];
   grantedScopes?: string[];
   mailReadGranted?: boolean;
+  mailReadRequested?: boolean;
   needsReconnectForMailRead?: boolean;
   connectedAt: string | null;
 }
@@ -769,6 +770,7 @@ export interface ThirdPartySourceImportStatus {
 }
 
 export interface ThirdPartyLeadImportStatus extends AngiLeadImportStatus {
+  lastEmailImportAt?: string | null;
   sources: {
     angi: ThirdPartySourceImportStatus;
     scorpion: ThirdPartySourceImportStatus;
