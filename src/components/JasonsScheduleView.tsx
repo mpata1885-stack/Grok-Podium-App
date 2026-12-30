@@ -188,6 +188,7 @@ export const JasonsScheduleView: React.FC = () => {
                   className="w-full text-left px-1 py-0.5 rounded-sm bg-emerald-600 text-white text-[10px] leading-tight cursor-pointer"
                 >
                   {event.customerName}
+                  {event.address ? ` · ${event.address}` : ''}
                 </button>
               ))}
             </div>
@@ -243,6 +244,8 @@ export const JasonsScheduleView: React.FC = () => {
                       {formatJasonScheduleEventTime(event.start)} – {formatJasonScheduleEventTime(event.end)}
                     </div>
                     <div className="text-[10px] leading-tight truncate">{event.customerName}</div>
+                    {event.phone ? <div className="text-[10px] leading-tight truncate opacity-90">{event.phone}</div> : null}
+                    {event.address ? <div className="text-[10px] leading-tight truncate opacity-90">{event.address}</div> : null}
                     <div className="text-[10px] leading-tight truncate opacity-90">{event.jobType || event.title}</div>
                   </button>
                 );
@@ -261,12 +264,12 @@ export const JasonsScheduleView: React.FC = () => {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="text-sm font-bold text-slate-900">{selected.customerName}</div>
+            {selected.phone ? <div className="text-xs text-slate-700">{selected.phone}</div> : null}
             <div className="text-xs text-slate-600">
               {formatJasonScheduleEventTime(selected.start)} – {formatJasonScheduleEventTime(selected.end)}
               {selected.jobType || selected.title ? ` · ${selected.jobType || selected.title}` : ''}
             </div>
             {selected.address ? <div className="text-xs text-slate-700">{selected.address}</div> : null}
-            {selected.phone ? <div className="text-xs text-slate-700">{selected.phone}</div> : null}
             {selected.notes ? <div className="text-xs text-slate-600 whitespace-pre-wrap">{selected.notes}</div> : null}
             {selected.jobNumber ? <div className="text-xs text-slate-500">Job {selected.jobNumber}</div> : null}
             {selected.podiumUrl ? (

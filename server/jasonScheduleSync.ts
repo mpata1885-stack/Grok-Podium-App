@@ -86,6 +86,18 @@ let podiumQueue: Promise<void> = Promise.resolve();
 const jobCache = new Map<string, LookupCacheEntry>();
 const propertyCache = new Map<string, LookupCacheEntry>();
 const notesCache = new Map<string, LookupCacheEntry>();
+const contactCache = new Map<string, LookupCacheEntry>();
+const JASON_SCHEDULE_CONTACT_PAGE_CAP = 10;
+
+interface ContactListScan {
+  updatedAt: string;
+  rows: JsonRecord[];
+  cursor: string;
+  done: boolean;
+  failed: boolean;
+}
+
+let contactListScan: ContactListScan | null = null;
 
 function asRecord(value: unknown): JsonRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : {};
@@ -332,24 +344,61 @@ async function paginateGet(path: string, maxPages = 20): Promise<{ rows: JsonRec
 
 function contactName(record: JsonRecord): string {
   return (
-    firstString(record.name, record.fullName, record.displayName) ||
-    [firstString(record.firstName), firstString(record.lastName)].filter(Boolean).join(' ')
+    firstString(record.name, record.fullName, record.displayName, record.contactName) ||
+    [firstString(record.firstName, record.first_name), firstString(record.lastName, record.last_name)]
+      .filter(Boolean)
+      .join(' ')
   );
 }
 
 function contactPhone(record: JsonRecord): string {
   const phones = asArray(record.phoneNumbers || record.phones);
   const firstPhone = asRecord(phones[0]);
-  return firstString(record.phone, record.phoneNumber, record.mobile, firstPhone.number, firstPhone.phone, phones[0]);
+  const channelPhone = asArray(record.channels)
+    .map(asRecord)
+    .find((channel) => {
+      const type = firstString(channel.type).toLowerCase();
+      return type === 'phone' || type === 'sms' || type === 'text';
+    });
+  return firstString(
+    record.phone,
+    record.phoneNumber,
+    record.mobile,
+    firstPhone.number,
+    firstPhone.phone,
+    phones[0],
+    channelPhone?.identifier,
+    channelPhone?.phone
+  );
+}
+
+function contactUidOf(value: unknown): string {
+  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  const record = asRecord(value);
+  return firstString(record.contactUid, record.uid, record.id);
 }
 
 function pickContact(contacts: unknown[], contactUid: string): JsonRecord {
-  const records = contacts.map((item) => (typeof item === 'string' ? { uid: item } : asRecord(item)));
+  const records = contacts.map((item) => (typeof item === 'string' ? { contactUid: item, uid: item } : asRecord(item)));
   if (contactUid) {
-    const matched = records.find((item) => firstString(item.uid, item.contactUid, item.id) === contactUid);
+    const matched = records.find((item) => contactUidOf(item) === contactUid);
     if (matched) return matched;
   }
-  return records[0] || {};
+  const owner = records.find((item) => firstString(item.relationship, item.role).toLowerCase() === 'owner');
+  return owner || records[0] || {};
+}
+
+function usableCustomerName(name: string, title: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return '';
+  if (title && cleaned.toLowerCase() === title.trim().toLowerCase()) return '';
+  return cleaned;
+}
+
+function recentContactsUpdatedAt(createdAt: string): string {
+  const parsed = Date.parse(createdAt);
+  const base = Number.isFinite(parsed) ? parsed : Date.now();
+  return new Date(base - 2 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 async function resolveJasonUser(locationUid: string): Promise<{
@@ -428,35 +477,37 @@ async function listVisits(locationUid: string, window: { start: Date; end: Date 
   return { rows: [], endpoint: attempts[attempts.length - 1], error: lastError };
 }
 
-async function readJob(jobUid: string, updatedAt = ''): Promise<JsonRecord> {
+async function readJob(jobUid: string, updatedAt = ''): Promise<{ record: JsonRecord; ok: boolean }> {
   const cached = readLookupCache(jobCache, jobUid, updatedAt);
-  if (cached && typeof cached !== 'string') return cached;
+  if (cached && typeof cached !== 'string' && Object.keys(cached).length > 0) return { record: cached, ok: true };
   const path = `/fsm/jobs/${encodeURIComponent(jobUid)}`;
   const result = await podiumGet(path);
   if (!result.ok) {
     console.warn(`Jason schedule job lookup skipped for GET ${path}: ${result.status}`);
-    return {};
+    return { record: {}, ok: false };
   }
   const record = asRecord(result.json.data);
   const value = Object.keys(record).length > 0 ? record : result.json;
+  if (Object.keys(value).length === 0) return { record: {}, ok: false };
   writeLookupCache(jobCache, jobUid, updatedAt, value);
-  return value;
+  return { record: value, ok: true };
 }
 
-async function readProperty(propertyUid: string, updatedAt = ''): Promise<JsonRecord> {
-  if (!propertyUid) return {};
+async function readProperty(propertyUid: string, updatedAt = ''): Promise<{ record: JsonRecord; ok: boolean }> {
+  if (!propertyUid) return { record: {}, ok: true };
   const cached = readLookupCache(propertyCache, propertyUid, updatedAt);
-  if (cached && typeof cached !== 'string') return cached;
+  if (cached && typeof cached !== 'string' && Object.keys(cached).length > 0) return { record: cached, ok: true };
   const path = `/fsm/properties/${encodeURIComponent(propertyUid)}`;
   const result = await podiumGet(path);
   if (!result.ok) {
     console.warn(`Jason schedule property lookup skipped for GET ${path}: ${result.status}`);
-    return {};
+    return { record: {}, ok: false };
   }
   const record = asRecord(result.json.data);
   const value = Object.keys(record).length > 0 ? record : result.json;
+  if (Object.keys(value).length === 0) return { record: {}, ok: false };
   writeLookupCache(propertyCache, propertyUid, updatedAt, value);
-  return value;
+  return { record: value, ok: true };
 }
 
 async function readJobNotes(jobUid: string, locationUid: string, updatedAt = ''): Promise<string> {
@@ -465,13 +516,82 @@ async function readJobNotes(jobUid: string, locationUid: string, updatedAt = '')
   const params = new URLSearchParams({ jobUid, limit: '20', locationUid });
   const path = `/fsm/job_notes?${params.toString()}`;
   const result = await podiumGet(path);
-  if (!result.ok) return '';
+  if (!result.ok) {
+    console.warn(`Jason schedule notes lookup skipped for GET ${path}: ${result.status}`);
+    return '';
+  }
   const notes = extractRows(result.json)
     .map((row) => firstString(row.body, row.note, row.text, row.content, row.description))
     .filter(Boolean)
     .join('\n');
   writeLookupCache(notesCache, jobUid, updatedAt, notes);
   return notes;
+}
+
+async function readContactByUid(contactUid: string): Promise<JsonRecord> {
+  if (!contactUid) return {};
+  const cached = readLookupCache(contactCache, contactUid, '');
+  if (cached && typeof cached !== 'string' && (contactName(cached) || contactPhone(cached))) return cached;
+  const path = `/contacts/${encodeURIComponent(contactUid)}`;
+  const result = await podiumGet(path);
+  if (!result.ok) {
+    console.warn(`Jason schedule contact lookup skipped for GET ${path}: ${result.status}`);
+    return {};
+  }
+  const record = asRecord(result.json.data);
+  const value = Object.keys(record).length > 0 ? record : result.json;
+  if (!contactName(value) && !contactPhone(value)) return {};
+  writeLookupCache(contactCache, contactUid, '', value);
+  return value;
+}
+
+async function findContactInRecentList(contactUid: string, createdAt: string): Promise<JsonRecord> {
+  if (!contactUid) return {};
+  const updatedAt = recentContactsUpdatedAt(createdAt);
+  if (!contactListScan || contactListScan.updatedAt > updatedAt) {
+    contactListScan = { updatedAt, rows: [], cursor: '', done: false, failed: false };
+  }
+  const scan = contactListScan;
+  const matchInRows = () => scan.rows.find((row) => contactUidOf(row) === contactUid) || null;
+  const cachedMatch = matchInRows();
+  if (cachedMatch) return cachedMatch;
+
+  while (!scan.done && !scan.failed && scan.rows.length < JASON_SCHEDULE_CONTACT_PAGE_CAP * 100) {
+    const params = new URLSearchParams({ limit: '100', updated_at: scan.updatedAt });
+    if (scan.cursor) params.set('cursor', scan.cursor);
+    const path = `/contacts?${params.toString()}`;
+    const result = await podiumGet(path);
+    if (!result.ok) {
+      console.warn(`Jason schedule contact list skipped for GET ${path}: ${result.status}`);
+      scan.failed = true;
+      break;
+    }
+    const rows = extractRows(result.json);
+    scan.rows.push(...rows);
+    const next = nextCursor(result.json);
+    if (!next || rows.length === 0) scan.done = true;
+    else scan.cursor = next;
+    const matched = matchInRows();
+    if (matched) {
+      if (contactName(matched) || contactPhone(matched)) writeLookupCache(contactCache, contactUid, '', matched);
+      return matched;
+    }
+    if (scan.rows.length >= JASON_SCHEDULE_CONTACT_PAGE_CAP * 100) break;
+  }
+  return matchInRows() || {};
+}
+
+async function resolveScheduleContact(
+  property: JsonRecord,
+  job: JsonRecord,
+  visit: JsonRecord
+): Promise<JsonRecord> {
+  const contactUid = firstString(job.contactUid, visit.contactUid, contactUidOf(pickContact(asArray(property.contacts), firstString(job.contactUid, visit.contactUid))));
+  const propertyContact = pickContact(asArray(property.contacts), contactUid);
+  if (contactName(propertyContact) || contactPhone(propertyContact)) return propertyContact;
+  const byUid = await readContactByUid(contactUid);
+  if (contactName(byUid) || contactPhone(byUid)) return byUid;
+  return findContactInRecentList(contactUid, firstString(job.createdAt, visit.createdAt, job.updatedAt));
 }
 
 export async function refreshJasonSchedule(reason = 'manual'): Promise<JasonScheduleSnapshot> {
@@ -539,11 +659,16 @@ export async function refreshJasonSchedule(reason = 'manual'): Promise<JasonSche
         return visitMatchesJasonWindow(visit, jason.uid, window);
       });
 
+      const previousEvents = readStoredSnapshot()?.events || [];
       const events: JasonScheduleEvent[] = [];
+      contactListScan = null;
       for (const visit of matchedVisits) {
         const jobUid = firstString(visit.jobUid, visit.job_uid, asRecord(visit.job).uid);
+        const visitUid = firstString(visit.uid, visit.id);
+        const previous = previousEvents.find((event) => event.visitUid === visitUid || (jobUid && event.jobUid === jobUid));
         const visitUpdatedAt = firstString(visit.updatedAt, visit.updated_at);
-        const job = jobUid ? await readJob(jobUid, visitUpdatedAt) : {};
+        const jobLookup = jobUid ? await readJob(jobUid, visitUpdatedAt) : { record: {}, ok: true };
+        const job = jobLookup.record;
         if (jobUid && !endpointsUsed.includes('/fsm/jobs/{uid}')) endpointsUsed.push('/fsm/jobs/{uid}');
         for (const field of technicianFieldsOnRecord(job)) technicianFields.add(`job.${field}`);
 
@@ -551,35 +676,45 @@ export async function refreshJasonSchedule(reason = 'manual'): Promise<JasonSche
         if (jobLocation && (isBlockedPodiumLocation(jobLocation) || jobLocation !== PREFERRED_PODIUM_LOCATION_UID)) {
           continue;
         }
-        if (isCanceledOrDeleted(job)) continue;
+        if (jobLookup.ok && isCanceledOrDeleted(job)) continue;
 
         const start = visitStart(visit);
         if (!start) continue;
         const end = visitEnd(visit, start);
 
         const propertyUid = firstString(job.propertyUid, visit.propertyUid);
-        const property = propertyUid ? await readProperty(propertyUid, visitUpdatedAt) : {};
+        const propertyLookup = propertyUid ? await readProperty(propertyUid, visitUpdatedAt) : { record: {}, ok: true };
+        const property = propertyLookup.record;
         if (propertyUid && !endpointsUsed.includes('/fsm/properties/{uid}')) endpointsUsed.push('/fsm/properties/{uid}');
-        const contact = pickContact(asArray(property.contacts), firstString(job.contactUid, visit.contactUid));
-        const notes = [firstString(job.description, visit.description, visit.notes, visit.title), await readJobNotes(jobUid, locationUid, visitUpdatedAt)]
+        const contact = await resolveScheduleContact(property, job, visit);
+        if (contactUidOf(contact) && !endpointsUsed.includes('/contacts')) endpointsUsed.push('/contacts');
+        const title = firstString(job.title, visit.title, previous?.title);
+        const notes = [firstString(job.description, visit.description, visit.notes), jobUid ? await readJobNotes(jobUid, locationUid, visitUpdatedAt) : '']
           .filter(Boolean)
           .join('\n');
         if (jobUid && !endpointsUsed.includes('/fsm/job_notes')) endpointsUsed.push('/fsm/job_notes');
 
+        const resolvedName = usableCustomerName(contactName(contact), title);
+        const previousName = usableCustomerName(previous?.customerName || '', title);
         events.push({
           id: firstString(visit.uid, visit.id, `${jobUid}-${start.toISOString()}`),
           start: start.toISOString(),
           end: end.toISOString(),
-          customerName: contactName(contact) || firstString(job.title) || 'Customer',
-          phone: contactPhone(contact),
-          address: formatPodiumAddress(job.address) || formatPodiumAddress(property.address) || firstString(job.address),
-          jobType: firstString(job.title, job.jobType, visit.title),
-          title: firstString(job.title, visit.title),
-          jobNumber: firstString(job.number, job.jobNumber),
+          customerName: resolvedName || previousName || 'Customer',
+          phone: contactPhone(contact) || previous?.phone || '',
+          address:
+            formatPodiumAddress(job.address) ||
+            formatPodiumAddress(property.address) ||
+            firstString(job.address) ||
+            previous?.address ||
+            '',
+          jobType: firstString(job.title, job.jobType, visit.title, previous?.jobType),
+          title,
+          jobNumber: firstString(job.number, job.jobNumber, previous?.jobNumber),
           status: firstString(visit.status, job.status),
-          notes,
+          notes: notes || previous?.notes || '',
           jobUid,
-          visitUid: firstString(visit.uid, visit.id),
+          visitUid,
           podiumUrl: jobUid ? jasonScheduleJobUrl(jobUid, locationUid) : '',
         });
       }
@@ -706,6 +841,8 @@ export function resetJasonScheduleCacheForTests(): void {
   jobCache.clear();
   propertyCache.clear();
   notesCache.clear();
+  contactCache.clear();
+  contactListScan = null;
 }
 
 export function connectedLocationUidForTests(): string {
