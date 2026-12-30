@@ -344,16 +344,22 @@ function overlayJobFields(
   sourceUrl: string
 ): PlumbingPodiumAutofillResult {
   const draft = { ...mapped.draft };
+  if (job.customerName && !draft.customerName) {
+    draft.customerName = clampStr(job.customerName, VALIDATION_LIMITS.nameMax);
+  }
+  if (job.customerPhone && !draft.customerPhone) {
+    draft.customerPhone = clampStr(job.customerPhone, VALIDATION_LIMITS.phoneMax);
+  }
+  if (job.customerEmail && !draft.customerEmail) {
+    draft.customerEmail = clampStr(job.customerEmail, VALIDATION_LIMITS.emailMax);
+  }
   if (job.address) draft.address = clampStr(job.address, VALIDATION_LIMITS.addressMax);
   const jobSummary = [job.title, job.description, job.jobType ? `Job type: ${job.jobType}` : '']
     .filter(Boolean)
     .join('\n')
     .trim();
   if (jobSummary) {
-    draft.jobSummary = clampStr(
-      draft.jobSummary ? `${jobSummary}\n${draft.jobSummary}` : jobSummary,
-      VALIDATION_LIMITS.jobSummaryMax
-    );
+    draft.jobSummary = clampStr(jobSummary, VALIDATION_LIMITS.jobSummaryMax);
   }
   if (job.notes) {
     draft.notes = clampStr(
@@ -398,19 +404,45 @@ export async function autofillPlumbingFromPodiumLink(link: string): Promise<Plum
     }
     let mapped: PlumbingPodiumAutofillResult;
     if (job.contactUid) {
-      const source = await readPodiumPlumbingSource({
-        contactUid: job.contactUid,
-        locationUid: parsed.locationUid || job.locationUid,
-      });
-      mapped = mapPodiumDataToPlumbingFields(source);
+      try {
+        const source = await readPodiumPlumbingSource({
+          contactUid: job.contactUid,
+          locationUid: parsed.locationUid || job.locationUid,
+        });
+        mapped = mapPodiumDataToPlumbingFields({
+          ...source,
+          messages: [],
+        });
+      } catch (err) {
+        console.warn(
+          'Podium job contact conversation lookup skipped:',
+          err instanceof Error ? err.message : err
+        );
+        mapped = mapPodiumDataToPlumbingFields({
+          contactUid: job.contactUid,
+          conversationUid: '',
+          locationUid: job.locationUid,
+          name: job.customerName,
+          phone: job.customerPhone,
+          email: job.customerEmail,
+          extraPhones: [],
+          extraEmails: [],
+          address: job.address,
+          properties: [],
+          customFields: [],
+          createdAt: job.createdAt,
+          messages: [],
+          podiumUrl: parsed.sourceUrl,
+        });
+      }
     } else {
       mapped = mapPodiumDataToPlumbingFields({
         contactUid: '',
         conversationUid: '',
         locationUid: job.locationUid,
-        name: '',
-        phone: '',
-        email: '',
+        name: job.customerName,
+        phone: job.customerPhone,
+        email: job.customerEmail,
         extraPhones: [],
         extraEmails: [],
         address: job.address,

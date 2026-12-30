@@ -124,6 +124,26 @@ const OWNER_JOB_LINK =
 
 {
   const parsed = parsePodiumLink(
+    'https://app.podium.com/hvac/jobs/01a2c81b-0de8-780a-97ee-4eea3a360c14?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&_sid=01a2a848-d175-7200-96bc-b1c71468e37c'
+  );
+  assert.equal(parsed.jobUid, '01a2c81b-0de8-780a-97ee-4eea3a360c14');
+  assert.equal(parsed.kind, 'job');
+}
+
+{
+  const parsed = parsePodiumLink(
+    'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&jobUid=01a2c81b-0de8-780a-97ee-4eea3a360c14&_sid=01a2a848-d175-7200-96bc-b1c71468e37c'
+  );
+  assert.equal(parsed.jobUid, '01a2c81b-0de8-780a-97ee-4eea3a360c14');
+}
+
+{
+  const parsed = parsePodiumLink(OWNER_JOB_LINK);
+  assert.equal(parsed.jobUid, '01a2a848-d175-7200-96bc-b1c71468e37c');
+}
+
+{
+  const parsed = parsePodiumLink(
     'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e'
   );
   assert.equal(parsed.isJobLink, true);
