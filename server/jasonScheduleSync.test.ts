@@ -14,6 +14,7 @@ process.env.PODIUM_CLIENT_ID = 'test-client-id';
 process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
 process.env.PODIUM_API_BASE = 'https://api.podium.com/v4';
 delete process.env.JASON_PODIUM_USER_UID;
+process.env.JASON_SCHEDULE_PODIUM_DELAY_MS = '0';
 
 const { openStore, savePodiumConnection, listDocs } = await import('./store.ts');
 const {
@@ -22,8 +23,11 @@ const {
   resetJasonScheduleCacheForTests,
   isJasonScheduleWebhookEvent,
   jasonScheduleJobUrl,
+  jasonScheduleWindow,
   recordAssignedToUser,
+  startOfTodayInNewYork,
   technicianFieldsOnRecord,
+  visitMatchesJasonWindow,
 } = await import('./jasonScheduleSync.ts');
 
 openStore();
@@ -67,8 +71,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       metadata: {},
     });
   }
-  if (url.includes('/v4/fsm/visits') && url.includes('startAt=')) {
-    return json({ message: 'Unexpected field' }, 400);
+  if (url.includes('/v4/fsm/visits') && url.includes('endAt=')) {
+    return json({ message: "'/endAt has Unexpected field: endAt'" }, 400);
   }
   if (url.includes('/v4/fsm/visits')) {
     return json({
@@ -79,7 +83,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           locationUid: PREFERRED_PODIUM_LOCATION_UID,
           startAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
           endAt: new Date(Date.now() + 3.5 * 60 * 60 * 1000).toISOString(),
-          assignedUserUids: [JASON_UID],
+          updatedAt: '2026-12-30T12:00:00.000Z',
+          employeeUids: [JASON_UID],
           status: 'scheduled',
         },
         {
@@ -88,7 +93,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           locationUid: PREFERRED_PODIUM_LOCATION_UID,
           startAt: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
           endAt: new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString(),
-          assignedUserUids: [OTHER_UID],
+          employeeUids: [OTHER_UID],
           status: 'scheduled',
         },
         {
@@ -96,8 +101,17 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           jobUid: CANCELED_JOB_UID,
           locationUid: PREFERRED_PODIUM_LOCATION_UID,
           startAt: new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString(),
-          assignedUserUids: [JASON_UID],
+          employeeUids: [JASON_UID],
+          canceledAt: '2026-12-30T11:00:00.000Z',
           status: 'canceled',
+        },
+        {
+          uid: 'visit-old',
+          jobUid: 'job-old',
+          locationUid: PREFERRED_PODIUM_LOCATION_UID,
+          startAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString(),
+          employeeUids: [JASON_UID],
+          status: 'scheduled',
         },
       ],
       metadata: {},
@@ -120,7 +134,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
         propertyUid: PROPERTY_UID,
         contactUid: 'contact-1',
-        assignedUserUids: [JASON_UID],
+        employeeUids: [JASON_UID],
       },
       metadata: {},
     });
@@ -160,9 +174,35 @@ assert.equal(jasonScheduleJobUrl(JOB_UID), `https://app.podium.com/hvac/jobs?loc
 assert.equal(isJasonScheduleWebhookEvent('job.updated'), true);
 assert.equal(isJasonScheduleWebhookEvent('visit.created'), true);
 assert.equal(isJasonScheduleWebhookEvent('contact.updated'), false);
-assert.deepEqual(technicianFieldsOnRecord({ assignedUserUids: [JASON_UID], title: 'No Heat' }), ['assignedUserUids']);
-assert.equal(recordAssignedToUser({ technicianUids: [JASON_UID] }, JASON_UID), true);
-assert.equal(recordAssignedToUser({ assignedUserUids: [OTHER_UID] }, JASON_UID), false);
+assert.deepEqual(technicianFieldsOnRecord({ employeeUids: [JASON_UID], title: 'No Heat' }), ['employeeUids']);
+assert.equal(recordAssignedToUser({ employeeUids: [JASON_UID] }, JASON_UID), true);
+assert.equal(recordAssignedToUser({ employeeUids: [OTHER_UID] }, JASON_UID), false);
+const window = jasonScheduleWindow(new Date('2026-12-30T15:00:00.000Z'));
+assert.equal(window.start.toISOString(), startOfTodayInNewYork(new Date('2026-12-30T15:00:00.000Z')).toISOString());
+assert.equal(
+  visitMatchesJasonWindow(
+    {
+      employeeUids: [JASON_UID],
+      startAt: window.start.toISOString(),
+      status: 'scheduled',
+    },
+    JASON_UID,
+    window
+  ),
+  true
+);
+assert.equal(
+  visitMatchesJasonWindow(
+    {
+      employeeUids: [JASON_UID],
+      startAt: new Date(window.start.getTime() - 60 * 1000).toISOString(),
+      status: 'scheduled',
+    },
+    JASON_UID,
+    window
+  ),
+  false
+);
 
 const layout = layoutJasonScheduleEvent('2026-12-30T14:00:00', '2026-12-30T15:00:00');
 assert.equal(layout.allDay, false);
@@ -182,10 +222,17 @@ assert.match(snapshot.events[0].address, /12 Main Street/);
 assert.match(snapshot.events[0].notes, /Furnace not igniting/);
 assert.match(snapshot.events[0].notes, /Call on arrival/);
 assert.equal(snapshot.events[0].podiumUrl, jasonScheduleJobUrl(JOB_UID));
-assert.equal(snapshot.technicianFields.includes('visit.assignedUserUids'), true);
-assert.equal(requested.some((url) => url.includes('/fsm/visits')), true);
+assert.equal(snapshot.technicianFields.includes('visit.employeeUids'), true);
+assert.equal(requested.some((url) => url.includes('/fsm/visits') && url.includes('startAt=') && !url.includes('endAt=')), true);
 assert.equal(requested.some((url) => url.includes(`/fsm/jobs/${JOB_UID}`)), true);
+assert.equal(requested.some((url) => url.includes('/fsm/jobs/job-other')), false);
+assert.equal(requested.some((url) => url.includes(`/fsm/jobs/${CANCELED_JOB_UID}`)), false);
+assert.equal(requested.some((url) => url.includes('/fsm/jobs/job-old')), false);
 assert.equal(requested.some((url) => url.includes(`/fsm/properties/${PROPERTY_UID}`)), true);
+const callsAfterFirstSync = requested.length;
+await refreshJasonSchedule('test-cache');
+assert.equal(requested.filter((url) => url.includes(`/fsm/jobs/${JOB_UID}`)).length, 1);
+assert.equal(requested.filter((url) => url.includes(`/fsm/properties/${PROPERTY_UID}`)).length, 1);
 assert.equal(requested.some((url) => url.includes(BLOCKED_PODIUM_LOCATION_UID)), false);
 assert.equal(requested.every((url) => !url.includes('method=POST')), true);
 assert.equal(listDocs('salesLeads').length, 0);
@@ -203,6 +250,14 @@ assert.equal(overridden.jasonUserUid, OTHER_UID);
 assert.equal(overridden.matchSource, 'env');
 assert.equal(overridden.events.length, 1);
 assert.equal(overridden.events[0].id, 'visit-other');
+
+const pageCallsBefore = requested.length;
+await refreshJasonSchedule('page');
+const pageCallsAfterFirst = requested.length;
+await refreshJasonSchedule('page');
+assert.equal(requested.length, pageCallsAfterFirst);
+assert.equal(pageCallsAfterFirst >= pageCallsBefore, true);
+void callsAfterFirstSync;
 
 globalThis.fetch = originalFetch;
 console.log('jasonScheduleSync tests passed');
