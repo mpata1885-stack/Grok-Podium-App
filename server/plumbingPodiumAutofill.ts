@@ -378,6 +378,9 @@ function overlayJobFields(
   if (job.contactUid && !draft.podiumContactUid) {
     draft.podiumContactUid = clampStr(job.contactUid, 80);
   }
+  if (job.conversationUid && !draft.podiumConversationUid) {
+    draft.podiumConversationUid = clampStr(job.conversationUid, 80);
+  }
   if (job.jobType && !draft.requestedServiceType) draft.requestedServiceType = job.jobType;
   return summarizeDraft(draft);
 }
@@ -407,6 +410,7 @@ export async function autofillPlumbingFromPodiumLink(link: string): Promise<Plum
       try {
         const source = await readPodiumPlumbingSource({
           contactUid: job.contactUid,
+          conversationUid: job.conversationUid,
           locationUid: parsed.locationUid || job.locationUid,
         });
         mapped = mapPodiumDataToPlumbingFields({
