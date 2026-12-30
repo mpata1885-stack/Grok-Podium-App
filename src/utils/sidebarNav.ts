@@ -9,12 +9,13 @@ export type SidebarNavSection =
   | 'plumbing'
   | 'mass_save'
   | 'jasons_sales'
+  | 'jasons_schedule'
   | 'third_party'
   | 'intake'
   | 'chat'
   | 'settings';
 
-export const ESTIMATES_NAV_IDS: SidebarNavSection[] = ['sales', 'third_party', 'jasons_sales'];
+export const ESTIMATES_NAV_IDS: SidebarNavSection[] = ['sales', 'third_party', 'jasons_sales', 'jasons_schedule'];
 export const INSTALLS_NAV_IDS: SidebarNavSection[] = ['overview', 'installs', 'install_schedule'];
 export const MORE_NAV_IDS: SidebarNavSection[] = ['estimates', 'pricebook', 'mass_save', 'settings', 'podium'];
 

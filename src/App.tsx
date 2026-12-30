@@ -3,6 +3,7 @@ import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   BadgeDollarSign,
   BookOpen,
+  Calendar,
   CalendarRange,
   ChevronDown,
   ClipboardList,
@@ -78,6 +79,7 @@ import { ThirdPartyLeadsView } from './components/ThirdPartyLeadsView';
 import { PlumbingView } from './components/PlumbingView';
 import { MassSaveView } from './components/MassSaveView';
 import { isJasonsCompletedSale, JasonsSalesView } from './components/JasonsSalesView';
+import { JasonsScheduleView } from './components/JasonsScheduleView';
 import { SettingsView, ThemeMode } from './components/SettingsView';
 import { PodiumIntakeView } from './components/ServiceTitanIntakeView';
 import { DispatchChatView } from './components/DispatchChatView';
@@ -924,6 +926,11 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           icon: <BadgeDollarSign className="w-4 h-4" />,
           count: installJobs.filter(isJasonsCompletedSale).length,
         },
+        {
+          id: 'jasons_schedule',
+          label: "Jason's Schedule",
+          icon: <Calendar className="w-4 h-4" />,
+        },
       ],
     },
     {
@@ -1082,6 +1089,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
     plumbing: 'Plumbing — Podium Intake & Jobs',
     mass_save: 'Mass Save Discounts & Rebates',
     jasons_sales: "Jason's Sales",
+    jasons_schedule: "Jason's Schedule",
     intake: 'Podium Sold-Estimate Intake',
     chat: 'Mary Jane',
     settings: 'Settings, Theme & Crew Roster',
@@ -1475,7 +1483,13 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
         </header>
 
         {/* Active View Canvas */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main
+          className={`flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto ${
+            activeNav === 'jasons_schedule'
+              ? 'overflow-hidden flex flex-col min-h-0'
+              : 'overflow-y-auto'
+          }`}
+        >
           {workspaceError && (
             <div
               role="alert"
@@ -1691,6 +1705,8 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
                   onEditInstall={(job) => setDrawerMode({ job })}
                 />
               )}
+
+              {activeNav === 'jasons_schedule' && <JasonsScheduleView />}
 
               {activeNav === 'intake' && (
                 <PodiumIntakeView

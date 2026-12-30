@@ -23,16 +23,17 @@ const moreGroup = appSource.slice(
   appSource.indexOf('const isEstimatesSection')
 );
 
-assert.match(estimatesGroup, /id: 'sales'[\s\S]*id: 'third_party'[\s\S]*id: 'jasons_sales'/);
+assert.match(estimatesGroup, /id: 'sales'[\s\S]*id: 'third_party'[\s\S]*id: 'jasons_sales'[\s\S]*id: 'jasons_schedule'/);
 assert.equal(estimatesGroup.includes("label: 'Estimates'"), true);
 assert.equal(/id: 'estimates',\n          label: 'Estimates'/.test(estimatesGroup), false);
 assert.equal(estimatesGroup.includes("id: 'pricebook'"), false);
 assert.match(moreGroup, /id: 'estimates'[\s\S]*id: 'pricebook'[\s\S]*id: 'mass_save'[\s\S]*id: 'settings'[\s\S]*id: 'podium'/);
 assert.equal(moreGroup.includes("id: 'sales'"), false);
 assert.equal(moreGroup.includes("id: 'jasons_sales'"), false);
+assert.equal(moreGroup.includes("id: 'jasons_schedule'"), false);
 
-assert.deepEqual([...ESTIMATES_NAV_IDS], ['sales', 'third_party', 'jasons_sales']);
-assert.deepEqual([...SIDEBAR_GROUP_ITEMS.estimates], ['sales', 'third_party', 'jasons_sales']);
+assert.deepEqual([...ESTIMATES_NAV_IDS], ['sales', 'third_party', 'jasons_sales', 'jasons_schedule']);
+assert.deepEqual([...SIDEBAR_GROUP_ITEMS.estimates], ['sales', 'third_party', 'jasons_sales', 'jasons_schedule']);
 assert.equal(SIDEBAR_GROUP_ITEMS.estimates.includes('estimates'), false);
 assert.equal(SIDEBAR_GROUP_ITEMS.estimates.includes('pricebook'), false);
 
@@ -46,6 +47,7 @@ assert.deepEqual([...SIDEBAR_GROUP_ITEMS.workspace], ['plumbing', 'chat']);
 assert.equal(isEstimatesNavActive('pricebook'), false);
 assert.equal(isEstimatesNavActive('estimates'), false);
 assert.equal(isEstimatesNavActive('jasons_sales'), true);
+assert.equal(isEstimatesNavActive('jasons_schedule'), true);
 assert.equal(isEstimatesNavActive('sales'), true);
 assert.equal(isEstimatesNavActive('third_party'), true);
 
@@ -60,6 +62,7 @@ assert.equal(isMoreNavActive('sales'), false);
 assert.equal(isMoreGroupOpen(false, 'sales'), false);
 assert.equal(isMoreGroupOpen(false, 'third_party'), false);
 assert.equal(isMoreGroupOpen(false, 'jasons_sales'), false);
+assert.equal(isMoreGroupOpen(false, 'jasons_schedule'), false);
 assert.equal(isMoreGroupOpen(false, 'overview'), false);
 assert.equal(isMoreGroupOpen(false, 'plumbing'), false);
 assert.equal(isMoreGroupOpen(false, 'chat'), false);
@@ -72,12 +75,13 @@ assert.equal(isMoreGroupOpen(false, 'settings'), true);
 assert.equal(isMoreGroupOpen(false, 'podium'), true);
 assert.equal(isMoreGroupOpen(true, 'sales'), true);
 
-// Estimates stays expanded by default and auto-expands for Sales CRM, 3rd Party, and Jason's Sales.
+// Estimates stays expanded by default and auto-expands for Sales CRM, 3rd Party, Jason's Sales, and Jason's Schedule.
 assert.equal(isEstimatesGroupOpen(false, 'pricebook'), false);
 assert.equal(isEstimatesGroupOpen(false, 'estimates'), false);
 assert.equal(isEstimatesGroupOpen(true, 'estimates'), true);
 assert.equal(isEstimatesGroupOpen(false, 'sales'), true);
 assert.equal(isEstimatesGroupOpen(false, 'third_party'), true);
 assert.equal(isEstimatesGroupOpen(false, 'jasons_sales'), true);
+assert.equal(isEstimatesGroupOpen(false, 'jasons_schedule'), true);
 
 console.log('sidebarNav tests passed');
