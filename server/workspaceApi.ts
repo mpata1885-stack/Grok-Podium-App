@@ -251,6 +251,11 @@ function mapSalesLead(id: string, d: Record<string, unknown>, fallbackOwner: str
     scorpionCampaign: d.scorpionCampaign ? String(d.scorpionCampaign) : undefined,
     requestedAppointment: d.requestedAppointment ? String(d.requestedAppointment) : undefined,
     podiumContactUid: d.podiumContactUid ? String(d.podiumContactUid) : undefined,
+    podiumJobUid: d.podiumJobUid ? String(d.podiumJobUid) : undefined,
+    podiumVisitUid: d.podiumVisitUid ? String(d.podiumVisitUid) : undefined,
+    jasonFuture: d.jasonFuture === true,
+    jasonJobDate: d.jasonJobDate ? String(d.jasonJobDate) : undefined,
+    jasonJobStart: d.jasonJobStart ? String(d.jasonJobStart) : undefined,
     serviceTitanCustomerId: d.serviceTitanCustomerId ? String(d.serviceTitanCustomerId) : undefined,
     serviceTitanJobId: d.serviceTitanJobId ? String(d.serviceTitanJobId) : undefined,
     serviceTitanEstimateId: d.serviceTitanEstimateId ? String(d.serviceTitanEstimateId) : undefined,
@@ -501,9 +506,11 @@ export function registerWorkspaceRoutes(app: Express): void {
     res.json(ensureWorkspaceAndRoster(actor));
   });
 
-  app.get('/api/workspace/snapshot', (req, res) => {
+  app.get('/api/workspace/snapshot', async (req, res) => {
     const actor = actorFrom(req);
     ensureWorkspaceAndRoster(actor);
+    const { promoteDueJasonFutureLeads } = await import('./jasonFutureCrm.ts');
+    promoteDueJasonFutureLeads();
     res.json(snapshot(actor));
   });
 

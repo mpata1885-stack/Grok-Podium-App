@@ -1224,6 +1224,12 @@ ${contextSummary ? `LIVE DISPATCH WORKSPACE SNAPSHOT (JSON):\n${contextSummary}`
 async function startServer() {
   openStore();
   try {
+    const { promoteDueJasonFutureLeads } = await import('./server/jasonFutureCrm.ts');
+    promoteDueJasonFutureLeads();
+  } catch (err) {
+    console.warn('Jason Future CRM promotion skipped:', err instanceof Error ? err.message : err);
+  }
+  try {
     const repaired = repairPlaceholderPodiumLeadNames();
     if (repaired > 0) {
       console.log(`Repaired ${repaired} Podium lead name${repaired === 1 ? '' : 's'} from contact.updated notes.`);

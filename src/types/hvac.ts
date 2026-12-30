@@ -286,6 +286,11 @@ export interface SalesLead {
   scorpionCampaign?: string;
   requestedAppointment?: string;
   podiumContactUid?: string;
+  podiumJobUid?: string;
+  podiumVisitUid?: string;
+  jasonFuture?: boolean;
+  jasonJobDate?: string;
+  jasonJobStart?: string;
   serviceTitanCustomerId?: string;
   serviceTitanJobId?: string;
   serviceTitanEstimateId?: string;
