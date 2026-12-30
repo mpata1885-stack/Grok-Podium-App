@@ -106,6 +106,7 @@ export const PODIUM_OAUTH_SCOPES = [
   'write_appointments',
   'read_products',
   'read_fsm_customers',
+  'read_fsm_jobs',
 ] as const;
 
 const WEBHOOK_EVENT_SCOPES: Record<string, string[]> = {
@@ -3658,6 +3659,165 @@ export async function readPodiumPlumbingSource(input: {
     createdAt,
     messages,
     podiumUrl,
+  };
+}
+
+export const PODIUM_JOB_LINK_UNAVAILABLE_ERROR =
+  "This is a Podium job link. Podium's API doesn't expose jobs to the app yet. Open the customer's conversation in Podium and paste that link instead.";
+
+export interface PodiumJobReadResult {
+  uid: string;
+  contactUid: string;
+  locationUid: string;
+  address: string;
+  title: string;
+  description: string;
+  jobType: string;
+  scheduledDate: string;
+  notes: string;
+  createdAt: string;
+  endpoint: string;
+}
+
+async function podiumGetProbe(path: string): Promise<{ ok: boolean; status: number; record: JsonRecord | null }> {
+  const result = await podiumApi(path);
+  if (!result.ok) return { ok: false, status: result.status, record: null };
+  const record = unwrapPodiumRecord(result.json);
+  return { ok: true, status: result.status, record: Object.keys(record).length > 0 ? record : result.json };
+}
+
+function jobAddressFromRecord(record: JsonRecord): string {
+  return (
+    formatPodiumAddress(record.address) ||
+    firstString(record.serviceAddress, record.propertyAddress, record.streetAddress)
+  );
+}
+
+function dateOnlyFromUnknown(value: unknown): string {
+  const raw = firstString(value);
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+async function readJobNotes(jobUid: string, locationUid: string): Promise<string> {
+  const params = new URLSearchParams({ jobUid, limit: '20' });
+  if (locationUid) params.set('locationUid', locationUid);
+  try {
+    const probe = await podiumGetProbe(`/fsm/job_notes?${params.toString()}`);
+    if (!probe.ok) return '';
+    const rows = extractDataArray(probe.record || {});
+    const notes = (rows.length > 0 ? rows : extractDataArray({ data: asArray((probe.record || {}).data) }))
+      .map((row) => firstString(row.body, row.note, row.text, row.content, row.description))
+      .filter(Boolean);
+    if (notes.length > 0) return notes.join('\n');
+    const single = firstString(probe.record?.body, probe.record?.note, probe.record?.text);
+    return single;
+  } catch (err) {
+    console.warn('Podium job notes lookup skipped:', err instanceof Error ? err.message : err);
+    return '';
+  }
+}
+
+async function readJobScheduledDate(jobUid: string, locationUid: string): Promise<string> {
+  const params = new URLSearchParams({ jobUid, limit: '20', order: 'asc' });
+  if (locationUid) params.set('locationUid', locationUid);
+  try {
+    const probe = await podiumGetProbe(`/fsm/visits?${params.toString()}`);
+    if (!probe.ok) return '';
+    const rows = extractDataArray({ data: asArray((probe.record || {}).data) });
+    const visitRows = rows.length > 0 ? rows : extractDataArray(probe.record || {});
+    for (const row of visitRows) {
+      const date = dateOnlyFromUnknown(firstString(row.startAt, row.startsAt, row.scheduledAt, row.start));
+      if (date) return date;
+    }
+    return '';
+  } catch (err) {
+    console.warn('Podium job visit lookup skipped:', err instanceof Error ? err.message : err);
+    return '';
+  }
+}
+
+function jobFromUnknown(record: JsonRecord, endpoint: string): PodiumJobReadResult | null {
+  const uid = firstString(record.uid, record.id, record.jobUid);
+  const contactUid = firstString(
+    record.contactUid,
+    record.contact_uid,
+    asRecord(record.contact).uid,
+    asRecord(record.customer).uid
+  );
+  if (!uid && !contactUid && !jobAddressFromRecord(record) && !firstString(record.description, record.title)) {
+    return null;
+  }
+  return {
+    uid,
+    contactUid,
+    locationUid: locationUidFromRecord(record),
+    address: jobAddressFromRecord(record),
+    title: firstString(record.title, record.name),
+    description: firstString(record.description, record.jobDescription, record.summary),
+    jobType: firstString(record.jobType, asRecord(record.jobType).name, record.jobTypeName),
+    scheduledDate: dateOnlyFromUnknown(
+      firstString(record.scheduledDate, record.startAt, record.startsAt, record.appointmentAt)
+    ),
+    notes: firstString(record.notes, record.note),
+    createdAt: firstString(record.createdAt, record.created_at),
+    endpoint,
+  };
+}
+
+/**
+ * Read-only Podium job lookup for plumbing autofill.
+ * Tries the documented FSM job endpoint first, then other GET candidates.
+ */
+export async function readPodiumJobForPlumbing(jobUid: string): Promise<PodiumJobReadResult> {
+  const uid = jobUid.trim();
+  if (!uid) {
+    throw new PodiumReadError(400, PODIUM_JOB_LINK_UNAVAILABLE_ERROR);
+  }
+  if (!isPodiumConnected()) {
+    throw new PodiumReadError(409, 'Podium is not connected.');
+  }
+  if (isCurrentPodiumLocationBlocked()) {
+    throw new PodiumReadError(409, BLOCKED_PODIUM_RECONNECT_ERROR);
+  }
+  const connectedLocationUid = await resolvePodiumLocationUid();
+  assertPreferredPodiumReadLocation(connectedLocationUid);
+
+  const candidates = [
+    `/fsm/jobs/${encodeURIComponent(uid)}`,
+    `/jobs/${encodeURIComponent(uid)}`,
+    `/hvac/jobs/${encodeURIComponent(uid)}`,
+    `/service_jobs/${encodeURIComponent(uid)}`,
+    `/appointments/${encodeURIComponent(uid)}`,
+  ];
+
+  let job: PodiumJobReadResult | null = null;
+  for (const path of candidates) {
+    try {
+      const probe = await podiumGetProbe(path);
+      if (!probe.ok || !probe.record) continue;
+      const mapped = jobFromUnknown(probe.record, path);
+      if (!mapped) continue;
+      job = mapped;
+      console.log(`Podium job lookup succeeded with GET ${path}`);
+      break;
+    } catch (err) {
+      console.warn(`Podium job lookup skipped for GET ${path}:`, err instanceof Error ? err.message : err);
+    }
+  }
+
+  if (!job) {
+    throw new PodiumReadError(404, PODIUM_JOB_LINK_UNAVAILABLE_ERROR);
+  }
+  if (job.locationUid) assertPreferredPodiumReadLocation(job.locationUid);
+
+  const extraNotes = await readJobNotes(job.uid || uid, job.locationUid || connectedLocationUid);
+  const visitDate = job.scheduledDate || (await readJobScheduledDate(job.uid || uid, job.locationUid || connectedLocationUid));
+  return {
+    ...job,
+    uid: job.uid || uid,
+    notes: [job.notes, extraNotes].filter(Boolean).join('\n'),
+    scheduledDate: visitDate,
   };
 }
 

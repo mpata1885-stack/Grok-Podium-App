@@ -47,6 +47,9 @@ putDoc('salesLeads', 'lead-keep', {
 
 const CONTACT_UID = '01a0f376-61e5-7646-b631-bbbbbbbbbbbb';
 const CONVERSATION_UID = '01a0f376-61e5-7646-b631-aaaaaaaaaaaa';
+const JOB_UID = '01a2a848-d175-7200-96bc-b1c71468e37c';
+const OWNER_JOB_LINK =
+  'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&viewAllLocations=false&_s=hv_jb_e&_sid=01a2a848-d175-7200-96bc-b1c71468e37c';
 
 const sampleSource: PodiumPlumbingReadResult = {
   contactUid: CONTACT_UID,
@@ -184,6 +187,37 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes(`/contacts/${CONTACT_UID}`) || url.includes(`/contacts/${CONVERSATION_UID}`)) {
     return jsonResponse({ data: liveContact });
   }
+  if (url.includes(`/fsm/jobs/${JOB_UID}`)) {
+    return jsonResponse({
+      data: {
+        uid: JOB_UID,
+        contactUid: CONTACT_UID,
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        title: 'Replace leaking water heater',
+        description: '50-gal water heater leaking in basement',
+        address: {
+          line1: '42 Main St',
+          city: 'Chatham',
+          state: 'MA',
+          postalCode: '02633',
+        },
+        createdAt: '2026-12-20T15:04:00.000Z',
+      },
+    });
+  }
+  if (url.includes('/fsm/job_notes')) {
+    return jsonResponse({
+      data: [{ uid: 'note-1', body: 'Customer asked for a morning visit.' }],
+    });
+  }
+  if (url.includes('/fsm/visits')) {
+    return jsonResponse({
+      data: [{ uid: 'visit-1', jobUid: JOB_UID, startAt: '2026-12-31T13:00:00.000Z' }],
+    });
+  }
+  if (url.includes('/fsm/jobs/') || url.includes('/jobs/') || url.includes('/hvac/jobs/') || url.includes('/service_jobs/') || url.includes('/appointments/')) {
+    return jsonResponse({ error: 'not found' }, 404);
+  }
   if (url.includes('/fsm/')) {
     return jsonResponse({ data: [] });
   }
@@ -257,6 +291,47 @@ try {
     });
     assert.equal(contactResponse.status, 200);
     assert.equal(listDocs('salesLeads').length, beforeSales);
+
+    const unrecognized = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: 'https://example.com/not-podium' }),
+    });
+    assert.equal(unrecognized.status, 400);
+    const unrecognizedBody = (await unrecognized.json()) as { error?: string };
+    assert.equal(Boolean(unrecognizedBody.error), true);
+
+    const jobResponse = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ link: OWNER_JOB_LINK }),
+    });
+    const jobPayload = (await jobResponse.json()) as {
+      draft?: { customerName?: string; address?: string; jobSummary?: string; neededByDate?: string; notes?: string };
+      error?: string;
+    };
+    assert.equal(jobResponse.status, 200, jobPayload.error || 'job autofill failed');
+    assert.equal(jobPayload.draft?.customerName, 'Pat Example');
+    assert.equal(String(jobPayload.draft?.address || '').includes('42 Main St'), true);
+    assert.equal(String(jobPayload.draft?.jobSummary || '').toLowerCase().includes('water heater'), true);
+    assert.equal(jobPayload.draft?.neededByDate, '2026-12-31');
+    assert.equal(String(jobPayload.draft?.notes || '').includes('morning visit'), true);
+    assert.equal(listDocs('salesLeads').length, beforeSales);
+    assert.equal(podiumWrites.length, 0);
+
+    const missingJob = await fetch(`${baseUrl}/api/plumbing/podium-autofill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        link: 'https://app.podium.com/hvac/jobs?locationUid=01a0f376-61e5-7646-b631-fd52943ff46e&_sid=01a2a848-d175-7200-96bc-b1c71468e370',
+      }),
+    });
+    assert.equal(missingJob.status, 404);
+    const missingJobBody = (await missingJob.json()) as { error?: string };
+    assert.equal(
+      missingJobBody.error,
+      "This is a Podium job link. Podium's API doesn't expose jobs to the app yet. Open the customer's conversation in Podium and paste that link instead."
+    );
   });
 
   savePodiumConnection({ locationUid: BLOCKED_PODIUM_LOCATION_UID });

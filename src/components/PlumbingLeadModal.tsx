@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Compass,
@@ -27,6 +27,7 @@ interface PlumbingLeadModalProps {
   open: boolean;
   lead: PlumbingLead | null; // null = create new manually
   getIdToken: () => Promise<string>;
+  focusPodiumLink?: boolean;
   onClose: () => void;
   onSave: (data: Omit<PlumbingLead, 'id' | 'ownerId'>, existingId?: string) => Promise<void>;
   onDelete?: (leadId: string) => Promise<void>;
@@ -82,6 +83,7 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
   open,
   lead,
   getIdToken,
+  focusPodiumLink = false,
   onClose,
   onSave,
   onDelete,
@@ -105,7 +107,9 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
   const [podiumLinkInput, setPodiumLinkInput] = useState('');
   const [filling, setFilling] = useState(false);
   const [fillSummary, setFillSummary] = useState('');
+  const [fillError, setFillError] = useState('');
   const [highlightedFields, setHighlightedFields] = useState<Set<string>>(new Set());
+  const podiumLinkInputRef = useRef<HTMLInputElement>(null);
 
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -120,6 +124,7 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
     setDeleting(false);
     setFilling(false);
     setFillSummary('');
+    setFillError('');
     setHighlightedFields(new Set());
     setPodiumLinkInput('');
 
@@ -158,6 +163,12 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
       setPodiumConversationUid('');
     }
   }, [open, lead]);
+
+  useEffect(() => {
+    if (!open || !focusPodiumLink) return;
+    const timer = window.setTimeout(() => podiumLinkInputRef.current?.focus(), 30);
+    return () => window.clearTimeout(timer);
+  }, [open, focusPodiumLink]);
 
   if (!open) return null;
 
@@ -233,12 +244,13 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
     }
   };
 
-  const handleFillFromPodium = async () => {
+  const handleFillFromPodium = async (linkOverride?: string) => {
     setError('');
+    setFillError('');
     setFillSummary('');
-    const link = podiumLinkInput.trim() || serviceTitanUrl.trim();
+    const link = (linkOverride ?? podiumLinkInput).trim() || serviceTitanUrl.trim();
     if (!link) {
-      setError('Paste a Podium link first.');
+      setFillError('Paste a Podium link first.');
       return;
     }
 
@@ -254,7 +266,7 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
         credentials: 'include',
         body: JSON.stringify({ link }),
       });
-      const data = (await response.json()) as PlumbingAutofillResponse;
+      const data = (await response.json().catch(() => ({}))) as PlumbingAutofillResponse;
       if (!response.ok || !data.draft) {
         throw new Error(data.error || 'Could not fill plumbing fields from Podium.');
       }
@@ -310,16 +322,21 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
 
       if (draft.podiumContactUid) setPodiumContactUid(draft.podiumContactUid);
       if (draft.podiumConversationUid) setPodiumConversationUid(draft.podiumConversationUid);
-      if (draft.podiumUrl || draft.serviceTitanUrl) {
-        setPodiumLinkInput(draft.podiumUrl || draft.serviceTitanUrl);
-      }
       setHighlightedFields(nextHighlighted);
       setFillSummary(data.summary || 'Filled plumbing fields from Podium.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not fill plumbing fields from Podium.');
+      setFillError(err instanceof Error ? err.message : 'Could not fill plumbing fields from Podium.');
     } finally {
       setFilling(false);
     }
+  };
+
+  const handlePodiumLinkPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text/plain').trim();
+    if (!text) return;
+    e.preventDefault();
+    setPodiumLinkInput(text);
+    void handleFillFromPodium(text);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -433,10 +450,12 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
               <div className="relative flex-1 min-w-0">
                 <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  ref={podiumLinkInputRef}
                   type="text"
                   value={podiumLinkInput}
                   onChange={(e) => setPodiumLinkInput(e.target.value)}
-                  placeholder="https://app.podium.com/inbox/... or a contact link / uid"
+                  onPaste={handlePodiumLinkPaste}
+                  placeholder="https://app.podium.com/inbox/... job, contact link, or uid"
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
               </div>
@@ -457,8 +476,20 @@ export const PlumbingLeadModal: React.FC<PlumbingLeadModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-500">
-              Paste a Podium inbox, conversation, or contact link. Fill reads the customer and recent messages, then highlights the fields it completed.
+              Paste a Podium inbox, conversation, contact, or job link. Fill starts automatically and highlights the fields it completed.
             </p>
+            {filling && (
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-800">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Looking up that Podium link...
+              </div>
+            )}
+            {fillError && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{fillError}</span>
+              </div>
+            )}
             {fillSummary && (
               <div className="text-xs text-blue-900 bg-white/80 border border-blue-100 rounded-lg px-3 py-2">
                 {fillSummary}
