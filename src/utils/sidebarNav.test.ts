@@ -9,6 +9,7 @@ import {
   SIDEBAR_GROUP_ITEMS,
   isEstimatesGroupOpen,
   isEstimatesNavActive,
+  isInstallsNavActive,
   isMoreGroupOpen,
   isMoreNavActive,
 } from './sidebarNav.ts';
@@ -21,6 +22,10 @@ const estimatesGroup = appSource.slice(
 const moreGroup = appSource.slice(
   appSource.indexOf("id: 'more',\n      label: 'More'"),
   appSource.indexOf('const isEstimatesSection')
+);
+const installsGroup = appSource.slice(
+  appSource.indexOf("id: 'installs',\n      label: 'Installs'"),
+  appSource.indexOf("id: 'workspace'")
 );
 
 assert.match(estimatesGroup, /id: 'sales'[\s\S]*id: 'third_party'[\s\S]*id: 'jasons_sales'[\s\S]*id: 'jasons_schedule'/);
@@ -41,8 +46,16 @@ assert.deepEqual([...MORE_NAV_IDS], ['estimates', 'pricebook', 'mass_save', 'set
 assert.deepEqual([...SIDEBAR_GROUP_ITEMS.more], ['estimates', 'pricebook', 'mass_save', 'settings', 'podium']);
 assert.equal(SIDEBAR_GROUP_ITEMS.more[0], 'estimates');
 
-assert.deepEqual([...INSTALLS_NAV_IDS], ['overview', 'installs', 'install_schedule']);
+assert.deepEqual([...INSTALLS_NAV_IDS], ['installs', 'install_schedule']);
+assert.deepEqual([...SIDEBAR_GROUP_ITEMS.installs], ['installs', 'install_schedule']);
+assert.equal(installsGroup.includes("id: 'overview'"), false);
+assert.equal(installsGroup.includes("label: 'Install Overview'"), false);
+assert.equal(installsGroup.includes("id: 'installs'"), true);
+assert.equal(installsGroup.includes("id: 'install_schedule'"), true);
 assert.deepEqual([...SIDEBAR_GROUP_ITEMS.workspace], ['plumbing', 'chat']);
+assert.equal(appSource.includes("? 'estimates' : 'overview'"), true);
+assert.equal(appSource.includes('aria-label="Go to Install Overview"'), true);
+assert.equal(appSource.includes("onClick={() => openNav('overview')}"), true);
 
 assert.equal(isEstimatesNavActive('pricebook'), false);
 assert.equal(isEstimatesNavActive('estimates'), false);
@@ -64,6 +77,7 @@ assert.equal(isMoreGroupOpen(false, 'third_party'), false);
 assert.equal(isMoreGroupOpen(false, 'jasons_sales'), false);
 assert.equal(isMoreGroupOpen(false, 'jasons_schedule'), false);
 assert.equal(isMoreGroupOpen(false, 'overview'), false);
+assert.equal(isInstallsNavActive('overview'), false);
 assert.equal(isMoreGroupOpen(false, 'plumbing'), false);
 assert.equal(isMoreGroupOpen(false, 'chat'), false);
 
