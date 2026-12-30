@@ -19,6 +19,7 @@ import { registerWorkspaceRoutes, type AppActor } from './server/workspaceApi.ts
 import { isPodiumLeadIntakePaused } from './server/podiumLeadIntake.ts';
 import { registerSalesCrmAdminRoutes } from './server/salesCrmAdmin.ts';
 import { registerPlumbingPodiumAutofillRoutes } from './server/plumbingPodiumAutofill.ts';
+import { registerJasonScheduleRoutes, startJasonSchedulePoller } from './server/jasonScheduleSync.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -1268,6 +1269,7 @@ async function startServer() {
   registerSalesCrmAdminRoutes(app);
   registerPodiumRoutes(app);
   registerPlumbingPodiumAutofillRoutes(app);
+  registerJasonScheduleRoutes(app);
   registerMicrosoftRoutes(app);
   registerAngiLeadRoutes(app);
   registerEstimateRoutes(app);
@@ -1598,6 +1600,7 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Monomoy Mechanical server listening on http://0.0.0.0:${PORT}`);
     startAngiLeadPoller();
+    startJasonSchedulePoller();
   });
 }
 
