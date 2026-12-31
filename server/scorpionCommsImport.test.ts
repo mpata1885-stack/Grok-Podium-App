@@ -154,7 +154,7 @@ const before = await postImport({
     {
       scorpionId: 'old-1',
       type: 'call',
-      receivedAt: '2026-12-30T20:00:00.000Z',
+      receivedAt: '2026-12-29T20:00:00.000Z',
       name: 'Old Call',
       phone: '5085550199',
     },
@@ -162,6 +162,19 @@ const before = await postImport({
 });
 assert.equal(before.json.results?.[0]?.status, 'skipped');
 assert.equal(requested.some((row) => row.url.includes('/contacts/')), false);
+
+const dec30 = await postImport({
+  items: [
+    {
+      scorpionId: 'dec30-1',
+      type: 'call',
+      receivedAt: '2026-12-30T15:00:00.000Z',
+      name: 'Dec 30 Call',
+      phone: '5085550122',
+    },
+  ],
+});
+assert.equal(dec30.json.results?.[0]?.status, 'created');
 
 const created = await postImport({
   items: [
@@ -178,8 +191,10 @@ const created = await postImport({
   ],
 });
 assert.equal(created.json.results?.[0]?.status, 'created');
-assert.equal(created.json.results?.[0]?.podiumContactUid, 'contact-created-1');
-const createCall = requested.find((row) => row.method === 'POST' && row.url.endsWith('/v4/contacts'));
+assert.equal(created.json.results?.[0]?.podiumContactUid, createdUidByPhone.get('+15085550144'));
+const createCall = requested.find(
+  (row) => row.method === 'POST' && row.url.endsWith('/v4/contacts') && row.body.includes('+15085550144')
+);
 assert.ok(createCall);
 assert.deepEqual(JSON.parse(createCall!.body), {
   name: 'Pat Customer',
@@ -207,7 +222,7 @@ const again = await postImport({
   ],
 });
 assert.equal(again.json.results?.[0]?.status, 'duplicate');
-assert.equal(createCount, 1);
+assert.equal(createCount, 2);
 
 const existing = await postImport({
   items: [
@@ -228,7 +243,7 @@ assert.equal(
 );
 assert.equal(
   requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/contacts')).length,
-  1
+  2
 );
 assert.equal(
   requested.some((row) => row.method !== 'GET' && row.method !== 'POST' && row.url.includes('/v4/contacts')),
@@ -255,7 +270,7 @@ const batch = await postImport({
 });
 assert.equal(batch.json.results?.[0]?.status, 'created');
 assert.equal(batch.json.results?.[1]?.status, 'duplicate');
-assert.equal(createCount, 2);
+assert.equal(createCount, 3);
 
 const skipped = await postImport({
   items: [
@@ -456,6 +471,45 @@ assert.equal(
   ),
   true
 );
+
+openStore()
+  .prepare(
+    `INSERT INTO scorpion_comms (
+      scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, tag_error, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  .run(
+    'deleted-error-1',
+    'call',
+    '2026-12-31T18:38:00.000Z',
+    'Deleted Contact',
+    '+15085550999',
+    '',
+    '',
+    '',
+    'error',
+    '',
+    'Podium contact create did not return a uid.',
+    '',
+    Date.now()
+  );
+const unrelated = await postImport({
+  items: [
+    {
+      scorpionId: 'unrelated-1',
+      type: 'form',
+      receivedAt: '2026-12-31T22:00:00.000Z',
+      name: 'Unrelated',
+      phone: '5085550140',
+    },
+  ],
+});
+assert.equal(unrelated.json.results?.[0]?.status, 'created');
+const leftover = openStore()
+  .prepare('SELECT status, error FROM scorpion_comms WHERE scorpion_id = ?')
+  .get('deleted-error-1') as { status: string; error: string };
+assert.equal(leftover.status, 'error');
+assert.equal(leftover.error, 'Podium contact create did not return a uid.');
 
 server.close();
 console.log('scorpionCommsImport tests passed');
