@@ -944,7 +944,7 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'jasons_sales',
           label: "Jason's Sales",
           icon: <BadgeDollarSign className="w-4 h-4" />,
-          count: installJobs.filter(isJasonsCompletedSale).length,
+          count: installJobs.filter((job) => isJasonsCompletedSale(job) && !job.jasonPaidInFull).length,
         },
         {
           id: 'jasons_schedule',
@@ -973,7 +973,9 @@ const DispatchWorkspace: React.FC<DispatchWorkspaceProps> = ({
           id: 'install_schedule',
           label: 'Install Schedule',
           icon: <ClipboardList className="w-4 h-4" />,
-          count: installJobs.filter((j) => j.status !== 'cancelled').length,
+          count: installJobs.filter(
+            (j) => j.status !== 'completed' && j.status !== 'scheduled' && j.status !== 'cancelled'
+          ).length,
         },
       ],
     },

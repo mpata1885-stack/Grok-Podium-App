@@ -32,6 +32,10 @@ assert.match(estimatesGroup, /id: 'sales'[\s\S]*id: 'third_party'[\s\S]*id: 'jas
 assert.equal(estimatesGroup.includes("label: 'Estimates'"), true);
 assert.equal(/id: 'estimates',\n          label: 'Estimates'/.test(estimatesGroup), false);
 assert.equal(estimatesGroup.includes("id: 'pricebook'"), false);
+assert.match(
+  estimatesGroup,
+  /id: 'jasons_sales'[\s\S]*isJasonsCompletedSale\(job\) && !job\.jasonPaidInFull/
+);
 assert.match(moreGroup, /id: 'estimates'[\s\S]*id: 'pricebook'[\s\S]*id: 'mass_save'[\s\S]*id: 'settings'[\s\S]*id: 'podium'/);
 assert.equal(moreGroup.includes("id: 'sales'"), false);
 assert.equal(moreGroup.includes("id: 'jasons_sales'"), false);
@@ -52,6 +56,11 @@ assert.equal(installsGroup.includes("id: 'overview'"), false);
 assert.equal(installsGroup.includes("label: 'Install Overview'"), false);
 assert.equal(installsGroup.includes("id: 'installs'"), true);
 assert.equal(installsGroup.includes("id: 'install_schedule'"), true);
+assert.equal(installsGroup.includes("j.status !== 'cancelled').length"), false);
+assert.match(
+  installsGroup,
+  /id: 'install_schedule'[\s\S]*j\.status !== 'completed' && j\.status !== 'scheduled' && j\.status !== 'cancelled'/
+);
 assert.deepEqual([...SIDEBAR_GROUP_ITEMS.workspace], ['plumbing', 'chat']);
 assert.equal(appSource.includes("navFromPath(window.location.pathname)"), true);
 assert.equal(appSource.includes("typeof window !== 'undefined' ? navFromPath(window.location.pathname) : 'overview'"), true);
