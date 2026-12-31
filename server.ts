@@ -20,6 +20,7 @@ import { isPodiumLeadIntakePaused } from './server/podiumLeadIntake.ts';
 import { registerSalesCrmAdminRoutes } from './server/salesCrmAdmin.ts';
 import { registerPlumbingPodiumAutofillRoutes } from './server/plumbingPodiumAutofill.ts';
 import { registerJasonScheduleRoutes, startJasonSchedulePoller } from './server/jasonScheduleSync.ts';
+import { isPublicScorpionCommsPath, registerScorpionCommsRoutes } from './server/scorpionCommsImport.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -1264,7 +1265,8 @@ async function startServer() {
       isPublicPodiumPath(req.path) ||
       isPublicMicrosoftPath(req.path) ||
       isPublicEstimatePath(req.path) ||
-      isPublicThirdPartyLeadImportPath(req.path)
+      isPublicThirdPartyLeadImportPath(req.path) ||
+      isPublicScorpionCommsPath(req.path)
     ) {
       next();
       return;
@@ -1278,6 +1280,7 @@ async function startServer() {
   registerJasonScheduleRoutes(app);
   registerMicrosoftRoutes(app);
   registerAngiLeadRoutes(app);
+  registerScorpionCommsRoutes(app);
   registerEstimateRoutes(app);
 
   // Parse pasted Gemini notes, Podium screen copy, clipboard screenshot, or Estimate PDF (Authenticated)

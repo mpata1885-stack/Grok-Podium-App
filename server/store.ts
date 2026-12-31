@@ -116,6 +116,20 @@ export function openStore(): DatabaseSync {
       connected_at INTEGER,
       updated_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS scorpion_comms (
+      scorpion_id TEXT PRIMARY KEY,
+      type TEXT NOT NULL DEFAULT '',
+      received_at TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      podium_contact_uid TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS microsoft_oauth_states (
       state TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
