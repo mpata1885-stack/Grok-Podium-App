@@ -19,7 +19,9 @@ process.env.PODIUM_CLIENT_ID = 'test-client-id';
 process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
 
 const { openStore, savePodiumConnection } = await import('./store.ts');
-const { registerScorpionCommsRoutes, buildScorpionContactCreateBody } = await import('./scorpionCommsImport.ts');
+const { registerScorpionCommsRoutes, buildScorpionContactCreateBody, resetScorpionTagCacheForTests } = await import(
+  './scorpionCommsImport.ts'
+);
 const { isPodiumLeadIntakePaused } = await import('./podiumLeadIntake.ts');
 
 openStore();
@@ -38,6 +40,8 @@ const existingPhones = new Set(['+15085550100']);
 let createCount = 0;
 let failNextCreate = false;
 let rateLimitNextGet = false;
+let failNextTag = false;
+const TAG_UID = 'tag-scorpion-1';
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
@@ -52,6 +56,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
+  }
+  if (method === 'GET' && url.includes('/v4/contact_tags')) {
+    return new Response(
+      JSON.stringify({ data: [{ uid: TAG_UID, label: 'Scorpion' }, { uid: 'tag-other', label: 'Other' }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  if (method === 'POST' && url.includes('/tags/')) {
+    if (failNextTag) {
+      failNextTag = false;
+      return new Response(JSON.stringify({ message: 'tag failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    }
+    assert.equal(url.includes(`/tags/${TAG_UID}`), true);
+    return new Response(JSON.stringify({ data: { uid: TAG_UID } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
   }
   if (method === 'GET' && url.includes('/v4/contacts/')) {
     if (rateLimitNextGet) {
@@ -148,7 +166,13 @@ assert.deepEqual(JSON.parse(createCall!.body), {
   phoneNumber: '+15085550144',
   email: 'pat@example.com',
   address: { addressLine1: '12 Main Street, Hyannis, MA' },
+  tags: [TAG_UID],
 });
+assert.equal(requested.some((row) => row.method === 'GET' && row.url.includes('/v4/contact_tags')), true);
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.includes('/v4/contacts/') && row.url.includes(`/tags/${TAG_UID}`)),
+  true
+);
 
 const again = await postImport({
   items: [
@@ -177,6 +201,10 @@ const existing = await postImport({
 });
 assert.equal(existing.json.results?.[0]?.status, 'existing');
 assert.equal(existing.json.results?.[0]?.podiumContactUid, 'contact-existing');
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.includes('/contacts/') && row.url.includes('5085550100') && row.url.includes('/tags/')),
+  false
+);
 assert.equal(
   requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/contacts')).length,
   1
@@ -292,6 +320,42 @@ const disabled = await postImport({
 assert.equal(disabled.json.results?.[0]?.status, 'skipped');
 assert.equal(disabled.json.results?.[0]?.reason, 'create_disabled');
 
+process.env.PODIUM_CREATE_SCORPION_CONTACTS = 'true';
+failNextTag = true;
+const tagFailed = await postImport({
+  items: [
+    {
+      scorpionId: 'tag-retry-1',
+      type: 'form',
+      receivedAt: '2026-12-31T20:30:00.000Z',
+      name: 'Tag Retry',
+      phone: '5085550191',
+    },
+  ],
+});
+assert.equal(tagFailed.json.results?.[0]?.status, 'created');
+assert.ok(tagFailed.json.results?.[0]?.tagError);
+const createsBeforeTagRetry = createCount;
+const tagRetried = await postImport({
+  items: [
+    {
+      scorpionId: 'tag-retry-1',
+      type: 'form',
+      receivedAt: '2026-12-31T20:30:00.000Z',
+      name: 'Tag Retry',
+      phone: '5085550191',
+    },
+  ],
+});
+assert.equal(tagRetried.json.results?.[0]?.status, 'created');
+assert.equal(tagRetried.json.results?.[0]?.tagError, undefined);
+assert.equal(createCount, createsBeforeTagRetry);
+
+resetScorpionTagCacheForTests();
+process.env.PODIUM_SCORPION_TAG_UID = 'tag-override';
+assert.equal(process.env.PODIUM_SCORPION_TAG_UID, 'tag-override');
+delete process.env.PODIUM_SCORPION_TAG_UID;
+
 assert.deepEqual(
   buildScorpionContactCreateBody({
     scorpionId: 'x',
@@ -302,8 +366,8 @@ assert.deepEqual(
     email: 'pat@example.com',
     address: '12 Main Street',
     summary: '',
-  }).locations,
-  [PREFERRED_PODIUM_LOCATION_UID]
+  }, TAG_UID).tags,
+  [TAG_UID]
 );
 
 server.close();

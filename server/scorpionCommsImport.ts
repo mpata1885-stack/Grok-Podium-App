@@ -12,7 +12,7 @@ import {
   isPodiumSessionConnected,
   resolvePodiumLocationUid,
 } from './podium.ts';
-import { openStore } from './store.ts';
+import { getMeta, openStore, setMeta } from './store.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -38,13 +38,20 @@ export interface ScorpionCommResult {
   status: ScorpionCommStatus;
   podiumContactUid?: string;
   reason?: string;
+  tagError?: string;
 }
 
 interface StoredComm {
   scorpionId: string;
   status: string;
   podiumContactUid: string;
+  tagError: string;
+  phone: string;
+  email: string;
 }
+
+const SCORPION_TAG_META = 'podium_scorpion_tag_uid';
+let cachedScorpionTagUid = '';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -110,18 +117,33 @@ export function parseScorpionCommItem(value: unknown): ScorpionCommItem | null {
 
 function readStored(scorpionId: string): StoredComm | null {
   const row = openStore()
-    .prepare('SELECT scorpion_id, status, podium_contact_uid FROM scorpion_comms WHERE scorpion_id = ?')
-    .get(scorpionId) as { scorpion_id: string; status: string; podium_contact_uid: string } | undefined;
+    .prepare('SELECT scorpion_id, status, podium_contact_uid, tag_error, phone, email FROM scorpion_comms WHERE scorpion_id = ?')
+    .get(scorpionId) as
+    | { scorpion_id: string; status: string; podium_contact_uid: string; tag_error: string; phone: string; email: string }
+    | undefined;
   if (!row) return null;
-  return { scorpionId: row.scorpion_id, status: row.status, podiumContactUid: row.podium_contact_uid };
+  return {
+    scorpionId: row.scorpion_id,
+    status: row.status,
+    podiumContactUid: row.podium_contact_uid,
+    tagError: row.tag_error || '',
+    phone: row.phone || '',
+    email: row.email || '',
+  };
 }
 
-function writeStored(item: ScorpionCommItem, status: string, podiumContactUid: string, error: string): void {
+function writeStored(
+  item: ScorpionCommItem,
+  status: string,
+  podiumContactUid: string,
+  error: string,
+  tagError = ''
+): void {
   openStore()
     .prepare(
       `INSERT INTO scorpion_comms (
-        scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, tag_error, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(scorpion_id) DO UPDATE SET
         type = excluded.type,
         received_at = excluded.received_at,
@@ -133,6 +155,7 @@ function writeStored(item: ScorpionCommItem, status: string, podiumContactUid: s
         status = excluded.status,
         podium_contact_uid = excluded.podium_contact_uid,
         error = excluded.error,
+        tag_error = excluded.tag_error,
         updated_at = excluded.updated_at`
     )
     .run(
@@ -147,6 +170,7 @@ function writeStored(item: ScorpionCommItem, status: string, podiumContactUid: s
       status,
       podiumContactUid,
       error,
+      tagError,
       Date.now()
     );
 }
@@ -221,7 +245,7 @@ async function lookupContact(identifier: string): Promise<{ found: boolean; uid:
   return { found: Boolean(uid), uid, status: result.status };
 }
 
-export function buildScorpionContactCreateBody(item: ScorpionCommItem): JsonRecord {
+export function buildScorpionContactCreateBody(item: ScorpionCommItem, tagUid = ''): JsonRecord {
   const body: JsonRecord = {
     name: item.name || item.phone || item.email || 'Scorpion contact',
     locations: [PREFERRED_PODIUM_LOCATION_UID],
@@ -229,7 +253,66 @@ export function buildScorpionContactCreateBody(item: ScorpionCommItem): JsonReco
   if (item.phone) body.phoneNumber = item.phone;
   if (item.email && isValidEmailAddress(item.email)) body.email = item.email;
   if (item.address) body.address = { addressLine1: item.address };
+  if (tagUid) body.tags = [tagUid];
   return body;
+}
+
+function tagRows(payload: JsonRecord): JsonRecord[] {
+  if (Array.isArray(payload.data)) return payload.data.map(asRecord);
+  const data = asRecord(payload.data);
+  if (Array.isArray(data.tags)) return data.tags.map(asRecord);
+  return [];
+}
+
+function tagName(row: JsonRecord): string {
+  return text(row.label) || text(row.name) || text(row.description);
+}
+
+async function resolveScorpionTagUid(): Promise<string> {
+  const override = String(process.env.PODIUM_SCORPION_TAG_UID || '').trim();
+  if (override) return override;
+  if (cachedScorpionTagUid) return cachedScorpionTagUid;
+  const stored = getMeta(SCORPION_TAG_META).trim();
+  if (stored) {
+    cachedScorpionTagUid = stored;
+    return stored;
+  }
+  let cursor = '';
+  for (let page = 0; page < 5; page += 1) {
+    const path = cursor
+      ? `/contact_tags?limit=100&cursor=${encodeURIComponent(cursor)}`
+      : '/contact_tags?limit=100';
+    const result = await podiumRequest('GET', path);
+    if (!result.ok) throw new Error(`Podium tag lookup failed (${result.status}).`);
+    const match = tagRows(result.json).find((row) => tagName(row).toLowerCase() === 'scorpion');
+    const uid = match ? text(match.uid) || text(match.id) : '';
+    if (uid) {
+      cachedScorpionTagUid = uid;
+      setMeta(SCORPION_TAG_META, uid);
+      return uid;
+    }
+    const metadata = asRecord(result.json.metadata);
+    const next = text(metadata.nextCursor) || text(metadata.cursor) || text(result.json.nextCursor);
+    if (!next) break;
+    cursor = next;
+  }
+  throw new Error('Podium tag named Scorpion was not found.');
+}
+
+async function applyScorpionTag(item: Pick<ScorpionCommItem, 'phone' | 'email'>, contactUid: string): Promise<void> {
+  const tagUid = await resolveScorpionTagUid();
+  const identifier = item.phone || item.email || contactUid;
+  const result = await podiumRequest(
+    'POST',
+    `/contacts/${encodeURIComponent(identifier)}/tags/${encodeURIComponent(tagUid)}`
+  );
+  if (!result.ok && result.status !== 202) {
+    throw new Error(`Podium tag apply failed (${result.status}).`);
+  }
+}
+
+export function resetScorpionTagCacheForTests(): void {
+  cachedScorpionTagUid = '';
 }
 
 async function assertMonomoyLocation(): Promise<void> {
@@ -255,8 +338,8 @@ async function findExistingContact(item: ScorpionCommItem): Promise<string> {
   return '';
 }
 
-async function createContact(item: ScorpionCommItem): Promise<string> {
-  const body = buildScorpionContactCreateBody(item);
+async function createContact(item: ScorpionCommItem, tagUid: string): Promise<string> {
+  const body = buildScorpionContactCreateBody(item, tagUid);
   const result = await podiumRequest('POST', '/contacts', body);
   if (!result.ok && result.status !== 202) {
     throw new Error(`Podium contact create failed (${result.status}).`);
@@ -285,6 +368,41 @@ export async function importScorpionComms(
     }
 
     const stored = readStored(item.scorpionId);
+    if (stored && stored.status === 'created' && stored.tagError && stored.podiumContactUid) {
+      if (dryRun) {
+        results.push({
+          scorpionId: item.scorpionId,
+          status: 'created',
+          podiumContactUid: stored.podiumContactUid,
+          tagError: stored.tagError,
+          reason: 'dry_run',
+        });
+        continue;
+      }
+      try {
+        await assertMonomoyLocation();
+        await applyScorpionTag(
+          { phone: item.phone || stored.phone, email: item.email || stored.email },
+          stored.podiumContactUid
+        );
+        writeStored(item, 'created', stored.podiumContactUid, '', '');
+        results.push({
+          scorpionId: item.scorpionId,
+          status: 'created',
+          podiumContactUid: stored.podiumContactUid,
+        });
+      } catch (err) {
+        const tagError = err instanceof Error ? err.message : 'Podium tag apply failed.';
+        writeStored(item, 'created', stored.podiumContactUid, '', tagError.slice(0, 240));
+        results.push({
+          scorpionId: item.scorpionId,
+          status: 'created',
+          podiumContactUid: stored.podiumContactUid,
+          tagError,
+        });
+      }
+      continue;
+    }
     if (stored && stored.status !== 'error') {
       results.push({
         scorpionId: item.scorpionId,
@@ -340,9 +458,28 @@ export async function importScorpionComms(
         results.push(result);
         continue;
       }
-      const uid = await createContact(item);
-      writeStored(item, 'created', uid, '');
-      const result = { scorpionId: item.scorpionId, status: 'created' as const, podiumContactUid: uid };
+      let tagUid = '';
+      let tagError = '';
+      try {
+        tagUid = await resolveScorpionTagUid();
+      } catch (err) {
+        tagError = err instanceof Error ? err.message : 'Podium tag lookup failed.';
+      }
+      const uid = await createContact(item, tagUid);
+      if (!tagError) {
+        try {
+          await applyScorpionTag(item, uid);
+        } catch (err) {
+          tagError = err instanceof Error ? err.message : 'Podium tag apply failed.';
+        }
+      }
+      writeStored(item, 'created', uid, '', tagError.slice(0, 240));
+      const result = {
+        scorpionId: item.scorpionId,
+        status: 'created' as const,
+        podiumContactUid: uid,
+        ...(tagError ? { tagError } : {}),
+      };
       if (key) batchSeen.set(key, result);
       results.push(result);
     } catch (err) {
