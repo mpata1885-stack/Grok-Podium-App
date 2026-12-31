@@ -41,6 +41,8 @@ let createCount = 0;
 let failNextCreate = false;
 let rateLimitNextGet = false;
 let failNextTag = false;
+let createReturnsIdentifierOnly = false;
+const createdUidByPhone = new Map<string, string>();
 const TAG_UID = 'tag-scorpion-1';
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -80,6 +82,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       });
     }
     const identifier = decodeURIComponent(url.split('/v4/contacts/')[1] || '');
+    if (createdUidByPhone.has(identifier)) {
+      return new Response(JSON.stringify({ data: { uid: createdUidByPhone.get(identifier), name: 'Created Person' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (existingPhones.has(identifier) || identifier === 'existing@example.com') {
       return new Response(JSON.stringify({ data: { uid: 'contact-existing', name: 'Existing Person' } }), {
         status: 200,
@@ -96,8 +104,21 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     createCount += 1;
     const parsed = JSON.parse(body) as { phoneNumber?: string; locations?: string[] };
     assert.deepEqual(parsed.locations, [PREFERRED_PODIUM_LOCATION_UID]);
-    if (parsed.phoneNumber) existingPhones.add(parsed.phoneNumber);
-    return new Response(JSON.stringify({ data: { uid: `contact-created-${createCount}` } }), {
+    const uid = `contact-created-${createCount}`;
+    if (parsed.phoneNumber) {
+      existingPhones.add(parsed.phoneNumber);
+      createdUidByPhone.set(parsed.phoneNumber, uid);
+    }
+    if (createReturnsIdentifierOnly) {
+      return new Response(
+        JSON.stringify({
+          data: { identifier: parsed.phoneNumber || '' },
+          metadata: { url: 'https://api.podium.com/v4/contacts', version: '2021.04.01' },
+        }),
+        { status: 202, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ data: { uid } }), {
       status: 202,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -368,6 +389,72 @@ assert.deepEqual(
     summary: '',
   }, TAG_UID).tags,
   [TAG_UID]
+);
+
+createReturnsIdentifierOnly = true;
+const noUid = await postImport({
+  items: [
+    {
+      scorpionId: 'nouid-1',
+      type: 'call',
+      receivedAt: '2026-12-31T21:00:00.000Z',
+      name: 'No Uid',
+      phone: '5085550133',
+    },
+  ],
+});
+assert.equal(noUid.json.results?.[0]?.status, 'created');
+assert.equal(noUid.json.results?.[0]?.podiumContactUid, createdUidByPhone.get('+15085550133'));
+assert.equal(
+  requested.some(
+    (row) => row.method === 'POST' && row.url.includes('/v4/contacts/') && row.url.includes('5085550133') && row.url.includes(`/tags/${TAG_UID}`)
+  ),
+  true
+);
+
+openStore()
+  .prepare(
+    `INSERT INTO scorpion_comms (
+      scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, tag_error, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  .run(
+    'stuck-1',
+    'call',
+    '2026-12-31T18:38:00.000Z',
+    'Stuck Person',
+    '+15083613487',
+    '',
+    '',
+    '',
+    'error',
+    '',
+    'Podium contact create did not return a uid.',
+    '',
+    Date.now()
+  );
+existingPhones.add('+15083613487');
+createdUidByPhone.set('+15083613487', '01a2cd65-2825-recovered');
+const createsBeforeRecovery = createCount;
+const recovered = await postImport({
+  items: [
+    {
+      scorpionId: 'stuck-1',
+      type: 'call',
+      receivedAt: '2026-12-31T18:38:00.000Z',
+      name: 'Stuck Person',
+      phone: '5083613487',
+    },
+  ],
+});
+assert.equal(recovered.json.results?.[0]?.status, 'created');
+assert.equal(recovered.json.results?.[0]?.podiumContactUid, '01a2cd65-2825-recovered');
+assert.equal(createCount, createsBeforeRecovery);
+assert.equal(
+  requested.some(
+    (row) => row.method === 'POST' && row.url.includes('/v4/contacts/') && row.url.includes('5083613487') && row.url.includes(`/tags/${TAG_UID}`)
+  ),
+  true
 );
 
 server.close();
