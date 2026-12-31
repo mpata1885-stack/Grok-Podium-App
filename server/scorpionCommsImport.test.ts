@@ -83,18 +83,30 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     const identifier = decodeURIComponent(url.split('/v4/contacts/')[1] || '');
     if (createdUidByPhone.has(identifier)) {
-      return new Response(JSON.stringify({ data: { uid: createdUidByPhone.get(identifier), name: 'Created Person' } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      const uid = createdUidByPhone.get(identifier);
+      return new Response(
+        JSON.stringify({ data: { uid, name: 'Created Person', conversations: [{ uid: `conv-${uid}` }] } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     }
     if (existingPhones.has(identifier) || identifier === 'existing@example.com') {
-      return new Response(JSON.stringify({ data: { uid: 'contact-existing', name: 'Existing Person' } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          data: { uid: 'contact-existing', name: 'Existing Person', conversations: [{ uid: 'conv-existing' }] },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     }
     return new Response(JSON.stringify({ message: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (method === 'POST' && url.includes('/v4/conversations/') && url.endsWith('/notes')) {
+    const parsed = JSON.parse(body) as { body?: string; senderName?: string };
+    assert.equal(parsed.senderName, 'Monomoy Mechanical');
+    assert.match(String(parsed.body || ''), /^Scorpion message \(/);
+    return new Response(JSON.stringify({ data: { uid: 'note-1' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
   if (method === 'POST' && url.endsWith('/v4/contacts')) {
     if (failNextCreate) {
@@ -221,7 +233,8 @@ const again = await postImport({
     },
   ],
 });
-assert.equal(again.json.results?.[0]?.status, 'duplicate');
+assert.equal(again.json.results?.[0]?.status, 'created');
+assert.equal(again.json.results?.[0]?.noteStatus, 'already');
 assert.equal(createCount, 2);
 
 const existing = await postImport({
@@ -232,11 +245,13 @@ const existing = await postImport({
       receivedAt: '2026-12-31T16:00:00.000Z',
       name: 'Existing Person',
       phone: '5085550100',
+      message: 'Called about a furnace.',
     },
   ],
 });
 assert.equal(existing.json.results?.[0]?.status, 'existing');
 assert.equal(existing.json.results?.[0]?.podiumContactUid, 'contact-existing');
+assert.equal(existing.json.results?.[0]?.noteStatus, 'added');
 assert.equal(
   requested.some((row) => row.method === 'POST' && row.url.includes('/contacts/') && row.url.includes('5085550100') && row.url.includes('/tags/')),
   false
@@ -402,6 +417,7 @@ assert.deepEqual(
     email: 'pat@example.com',
     address: '12 Main Street',
     summary: '',
+    message: '',
   }, TAG_UID).tags,
   [TAG_UID]
 );
@@ -510,6 +526,39 @@ const leftover = openStore()
   .get('deleted-error-1') as { status: string; error: string };
 assert.equal(leftover.status, 'error');
 assert.equal(leftover.error, 'Podium contact create did not return a uid.');
+
+const notesBeforeBackfill = requested.filter((row) => row.method === 'POST' && row.url.includes('/notes')).length;
+const createsBeforeBackfill = createCount;
+const backfill = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-1',
+      type: 'form',
+      receivedAt: '2026-12-31T15:00:00.000Z',
+      name: 'Pat Customer',
+      phone: '5085550144',
+      message: 'Need a boiler quote this week.',
+      summary: 'form lead',
+    },
+  ],
+});
+assert.equal(backfill.json.results?.[0]?.status, 'created');
+assert.equal(backfill.json.results?.[0]?.noteStatus, 'already');
+assert.equal(createCount, createsBeforeBackfill);
+const storedMessage = openStore()
+  .prepare('SELECT message, note_added_at FROM scorpion_comms WHERE scorpion_id = ?')
+  .get('comm-1') as { message: string; note_added_at: string };
+assert.equal(storedMessage.message, 'Need a boiler quote this week.');
+assert.ok(storedMessage.note_added_at);
+assert.equal(
+  requested.filter((row) => row.method === 'POST' && row.url.includes('/notes')).length,
+  notesBeforeBackfill
+);
+
+const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
+assert.equal(listed.status, 200);
+const listedJson = (await listed.json()) as { items?: Array<{ scorpionId: string; message: string }> };
+assert.equal(listedJson.items?.some((row) => row.scorpionId === 'comm-1' && row.message === 'Need a boiler quote this week.'), true);
 
 server.close();
 console.log('scorpionCommsImport tests passed');

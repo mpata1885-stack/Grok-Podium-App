@@ -797,6 +797,27 @@ export async function checkAngiLeadsNow(): Promise<AngiLeadImportStatus> {
   return result.status;
 }
 
+export interface ScorpionCommDisplay {
+  scorpionId: string;
+  type: string;
+  receivedAt: string;
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+  summary: string;
+  message: string;
+  status: string;
+  podiumContactUid: string;
+  noteAddedAt: string;
+  noteError: string;
+}
+
+export async function fetchScorpionComms(): Promise<ScorpionCommDisplay[]> {
+  const result = await api<{ items: ScorpionCommDisplay[] }>('/api/scorpion-comms');
+  return result.items || [];
+}
+
 export async function fetchThirdPartyLeadImportStatus(): Promise<ThirdPartyLeadImportStatus> {
   return api<ThirdPartyLeadImportStatus>('/api/third-party-leads/status');
 }
