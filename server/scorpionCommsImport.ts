@@ -16,7 +16,7 @@ import { getMeta, openStore, setMeta } from './store.ts';
 
 type JsonRecord = Record<string, unknown>;
 
-export const SCORPION_COMMS_CUTOFF_ISO = '2026-12-31T05:00:00.000Z';
+export const SCORPION_COMMS_CUTOFF_ISO = '2026-12-30T00:00:00-05:00';
 const PODIUM_API_BASE = () => String(process.env.PODIUM_API_BASE || 'https://api.podium.com/v4').replace(/\/+$/, '');
 const CALL_DELAY_MS = Number(process.env.SCORPION_COMMS_PODIUM_DELAY_MS || 200);
 
@@ -67,7 +67,9 @@ function text(value: unknown): string {
 }
 
 export function scorpionCommsCutoffMs(): number {
-  return Date.parse(SCORPION_COMMS_CUTOFF_ISO);
+  const configured = String(process.env.SCORPION_IMPORT_CUTOFF || '').trim();
+  const parsed = Date.parse(configured || SCORPION_COMMS_CUTOFF_ISO);
+  return Number.isNaN(parsed) ? Date.parse(SCORPION_COMMS_CUTOFF_ISO) : parsed;
 }
 
 export function isScorpionContactCreateEnabled(): boolean {
