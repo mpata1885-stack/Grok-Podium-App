@@ -168,6 +168,7 @@ export function openStore(): DatabaseSync {
   ensureColumn(db, 'estimates', 'system_summary', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'angi_processed_messages', 'internet_message_id', 'TEXT');
   ensureColumn(db, 'scorpion_processed_messages', 'internet_message_id', 'TEXT');
+  ensureColumn(db, 'scorpion_comms', 'tag_error', "TEXT NOT NULL DEFAULT ''");
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_internet
       ON angi_processed_messages (internet_message_id);
