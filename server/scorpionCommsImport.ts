@@ -57,6 +57,10 @@ export interface ScorpionCommResult {
   importStatus?: 'imported' | 'partial' | 'skipped' | 'error';
   importReason?: string;
   messages?: Array<{ messageId: string; status: 'imported' | 'already' | 'skipped' | 'error'; reason?: string }>;
+  assignStatus?: 'assigned' | 'skipped' | 'error';
+  assignReason?: string;
+  openStatus?: 'opened' | 'skipped' | 'error';
+  openReason?: string;
 }
 
 interface StoredComm {
@@ -292,7 +296,7 @@ function retryAfterMs(response: globalThis.Response, attempt: number): number {
 let podiumQueue: Promise<void> = Promise.resolve();
 
 async function podiumRequest(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   path: string,
   body?: JsonRecord
 ): Promise<{ ok: boolean; status: number; json: JsonRecord }> {
@@ -851,10 +855,24 @@ async function importContactMessages(
   item: ScorpionCommItem,
   dryRun: boolean,
   backfillCreated: boolean
-): Promise<Pick<ScorpionCommResult, 'importStatus' | 'importReason' | 'messages' | 'noteStatus' | 'noteReason'>> {
+): Promise<
+  Pick<
+    ScorpionCommResult,
+    'importStatus' | 'importReason' | 'messages' | 'noteStatus' | 'noteReason' | 'assignStatus' | 'assignReason' | 'openStatus' | 'openReason'
+  >
+> {
   const stored = readStored(item.scorpionId);
   if (!stored || (stored.status !== 'created' && stored.status !== 'existing')) {
-    return { importStatus: 'skipped', importReason: 'not_imported_contact', noteStatus: 'skipped', noteReason: 'not_imported_contact' };
+    return {
+      importStatus: 'skipped',
+      importReason: 'not_imported_contact',
+      noteStatus: 'skipped',
+      noteReason: 'not_imported_contact',
+      assignStatus: 'skipped',
+      assignReason: 'not_imported_contact',
+      openStatus: 'skipped',
+      openReason: 'not_imported_contact',
+    };
   }
   const existingContact = stored.status === 'existing';
   const noteSkip = existingContact
@@ -865,6 +883,10 @@ async function importContactMessages(
       importStatus: 'skipped',
       importReason: 'held_for_explicit_backfill',
       ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'held_for_explicit_backfill' }),
+      assignStatus: 'skipped',
+      assignReason: 'held_for_explicit_backfill',
+      openStatus: 'skipped',
+      openReason: 'held_for_explicit_backfill',
     };
   }
   const results: NonNullable<ScorpionCommResult['messages']> = [];
@@ -889,6 +911,10 @@ async function importContactMessages(
       importReason: 'import_disabled',
       messages: results,
       ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'import_disabled' }),
+      assignStatus: 'skipped',
+      assignReason: 'import_disabled',
+      openStatus: 'skipped',
+      openReason: 'import_disabled',
     };
   }
   if (dryRun) {
@@ -904,6 +930,10 @@ async function importContactMessages(
       importReason: 'dry_run',
       messages: results,
       ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'dry_run' }),
+      assignStatus: 'skipped',
+      assignReason: 'dry_run',
+      openStatus: 'skipped',
+      openReason: 'dry_run',
     };
   }
 
@@ -962,7 +992,184 @@ async function importContactMessages(
       ? await addScorpionMessageNote(item, false)
       : { noteStatus: 'skipped' as const, noteReason: 'no_imported_messages' };
   const importStatus = failed > 0 ? (imported > 0 ? 'partial' : 'error') : imported > 0 ? 'imported' : 'skipped';
-  return { importStatus, messages: results, ...note };
+  const routed = imported > 0 ? await routeImportedConversation(item, false) : {
+    assignStatus: 'skipped' as const,
+    assignReason: 'no_new_messages',
+    openStatus: 'skipped' as const,
+    openReason: 'no_new_messages',
+  };
+  return { importStatus, messages: results, ...note, ...routed };
+}
+
+export function isScorpionAssignEnabled(): boolean {
+  const raw = String(process.env.PODIUM_SCORPION_ASSIGN ?? 'true').trim().toLowerCase();
+  return raw !== 'false' && raw !== '0' && raw !== 'off';
+}
+
+let cachedAssigneeUids: string[] = [];
+
+function userAtMonomoy(row: JsonRecord): boolean {
+  const locations = Array.isArray(row.locations) ? row.locations : [];
+  if (locations.length === 0) return true;
+  return locations.some((entry) => {
+    const uid = text(asRecord(entry).uid) || text(entry);
+    return uid === PREFERRED_PODIUM_LOCATION_UID;
+  });
+}
+
+async function resolveScorpionAssigneeUids(): Promise<string[]> {
+  const override = String(process.env.PODIUM_SCORPION_ASSIGNEE_UIDS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (override.length > 0) return override;
+  if (cachedAssigneeUids.length > 0) return cachedAssigneeUids;
+  const wanted = [
+    { first: 'matthew', last: 'patalano' },
+    { first: 'monica', last: 'houle' },
+  ];
+  const users: JsonRecord[] = [];
+  let cursor = '';
+  for (let page = 0; page < 5; page += 1) {
+    const path = cursor
+      ? `/users?cursor=${encodeURIComponent(cursor)}`
+      : '/users?limit=100&includeAgents=false';
+    const result = await podiumRequest('GET', path);
+    if (!result.ok) throw new Error(podiumWriteError('Podium user lookup failed', result));
+    const rows = Array.isArray(result.json.data) ? result.json.data.map(asRecord) : [];
+    users.push(...rows);
+    const metadata = asRecord(result.json.metadata);
+    const next = text(metadata.nextCursor) || text(metadata.cursor);
+    if (!next || rows.length === 0) break;
+    cursor = next;
+  }
+  const found = wanted.map((target) => {
+    const match = users.find(
+      (row) =>
+        text(row.firstName).toLowerCase() === target.first &&
+        text(row.lastName).toLowerCase() === target.last &&
+        userAtMonomoy(row) &&
+        row.archived !== true
+    );
+    return match ? text(match.uid) : '';
+  });
+  if (found.some((uid) => !uid)) {
+    throw new Error('Podium users Matthew Patalano and Monica Houle were not both found.');
+  }
+  cachedAssigneeUids = found;
+  return found;
+}
+
+function assigneeUidsFromPayload(payload: JsonRecord): string[] {
+  const data = asRecord(payload.data);
+  const rows = Array.isArray(payload.data)
+    ? payload.data
+    : Array.isArray(data.assignees)
+      ? data.assignees
+      : Array.isArray(payload.assignees)
+        ? payload.assignees
+        : [];
+  const uids: string[] = [];
+  for (const entry of rows) {
+    const row = asRecord(entry);
+    const uid = text(row.uid) || text(row.assigneeUid) || text(entry);
+    if (uid && !uids.includes(uid)) uids.push(uid);
+  }
+  const listed = Array.isArray(data.assigneeUids) ? data.assigneeUids : Array.isArray(payload.assigneeUids) ? payload.assigneeUids : [];
+  for (const entry of listed) {
+    const uid = text(entry);
+    if (uid && !uids.includes(uid)) uids.push(uid);
+  }
+  return uids;
+}
+
+async function routeImportedConversation(
+  item: ScorpionCommItem,
+  dryRun: boolean
+): Promise<Pick<ScorpionCommResult, 'assignStatus' | 'assignReason' | 'openStatus' | 'openReason'>> {
+  if (!isScorpionAssignEnabled()) {
+    return { assignStatus: 'skipped', assignReason: 'assign_disabled', openStatus: 'skipped', openReason: 'assign_disabled' };
+  }
+  if (dryRun) {
+    return { assignStatus: 'skipped', assignReason: 'dry_run', openStatus: 'skipped', openReason: 'dry_run' };
+  }
+  try {
+    await assertMonomoyLocation();
+    const stored = readStored(item.scorpionId);
+    if (!stored) throw new Error('No stored Scorpion contact exists to assign.');
+    const identity = await resolvePodiumImportIdentity(item, stored);
+    const conversationUid = await findConversationUid({
+      phone: identity.phone || item.phone || stored.phone,
+      email: identity.email || item.email || stored.email,
+      extraPhones: [item.phone, stored.phone].filter(Boolean),
+      extraEmails: [item.email, stored.email].filter(Boolean),
+    });
+    if (!conversationUid) throw new Error('No Podium conversation exists yet to assign.');
+    const wanted = await resolveScorpionAssigneeUids();
+    const current = await podiumRequest('GET', `/conversations/${encodeURIComponent(conversationUid)}/assignees`);
+    let existing = current.ok ? assigneeUidsFromPayload(current.json) : [];
+    if (!current.ok) {
+      const conversation = await podiumRequest('GET', `/conversations/${encodeURIComponent(conversationUid)}`);
+      if (!conversation.ok) throw new Error(podiumWriteError('Podium conversation assignee lookup failed', current));
+      existing = assigneeUidsFromPayload(conversation.json);
+    }
+    const merged = [...existing];
+    for (const uid of wanted) {
+      if (!merged.includes(uid)) merged.push(uid);
+    }
+    const assigned = await podiumRequest('PUT', `/conversations/${encodeURIComponent(conversationUid)}/assignees`, {
+      assigneeUids: merged,
+      name: 'Monomoy Mechanical',
+    });
+    if (!assigned.ok) throw new Error(podiumWriteError('Podium conversation assign failed', assigned));
+    const opened = await podiumRequest('PUT', `/conversations/${encodeURIComponent(conversationUid)}`, { closed: false });
+    if (!opened.ok) {
+      return {
+        assignStatus: 'assigned',
+        openStatus: 'error',
+        openReason: podiumWriteError('Podium conversation reopen failed', opened),
+      };
+    }
+    return { assignStatus: 'assigned', openStatus: 'opened' };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Podium conversation assign failed.';
+    return { assignStatus: 'error', assignReason: reason, openStatus: 'skipped', openReason: reason };
+  }
+}
+
+export async function assignScorpionConversations(
+  scorpionIds: string[],
+  dryRun = false
+): Promise<ScorpionCommResult[]> {
+  const results: ScorpionCommResult[] = [];
+  for (const scorpionId of scorpionIds) {
+    const stored = readStored(scorpionId);
+    if (!stored || (stored.status !== 'created' && stored.status !== 'existing')) {
+      results.push({ scorpionId, status: 'skipped', reason: 'not_imported_contact' });
+      continue;
+    }
+    const item: ScorpionCommItem = {
+      scorpionId,
+      type: stored.type,
+      receivedAt: stored.receivedAt,
+      name: '',
+      phone: stored.phone,
+      email: stored.email,
+      address: '',
+      summary: stored.summary,
+      message: stored.message,
+      messages: [],
+      explicitMessages: false,
+    };
+    const routed = await routeImportedConversation(item, dryRun);
+    results.push({
+      scorpionId,
+      status: stored.status as ScorpionCommStatus,
+      podiumContactUid: stored.podiumContactUid || undefined,
+      ...routed,
+    });
+  }
+  return results;
 }
 
 export function listScorpionComms(): Array<Record<string, unknown>> {
@@ -1196,13 +1403,28 @@ export function registerScorpionCommsRoutes(app: Express): void {
       return;
     }
     const body = asRecord(req.body);
-    if (!Array.isArray(body.items)) {
+    const assignOnly = body.assignOnly === true;
+    if (!assignOnly && !Array.isArray(body.items)) {
       res.status(400).json({ error: 'items must be an array.' });
       return;
     }
     try {
       const dryRun = body.dryRun === true;
-      const results = await importScorpionComms(body.items, dryRun, body.backfillCreated === true);
+      if (assignOnly) {
+        const ids = Array.isArray(body.scorpionIds)
+          ? body.scorpionIds.map((value) => String(value || '').trim()).filter(Boolean)
+          : Array.isArray(body.items)
+            ? body.items.map((value) => text(asRecord(value).scorpionId)).filter(Boolean)
+            : [];
+        if (ids.length === 0) {
+          res.status(400).json({ error: 'scorpionIds must be a non-empty array when assignOnly is true.' });
+          return;
+        }
+        const results = await assignScorpionConversations(ids, dryRun);
+        res.json({ dryRun, assignOnly: true, results });
+        return;
+      }
+      const results = await importScorpionComms(body.items as unknown[], dryRun, body.backfillCreated === true);
       res.json({ dryRun, results });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Scorpion comms import failed.' });

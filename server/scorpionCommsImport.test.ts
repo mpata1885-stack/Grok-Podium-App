@@ -85,6 +85,43 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(url.includes(`/tags/${TAG_UID}`), true);
     return new Response(JSON.stringify({ data: { uid: TAG_UID } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
   }
+  if (method === 'GET' && url.includes('/v4/users')) {
+    return new Response(
+      JSON.stringify({
+        data: [
+          { uid: 'user-matt', firstName: 'Matthew', lastName: 'Patalano', locations: [{ uid: PREFERRED_PODIUM_LOCATION_UID }] },
+          { uid: 'user-monica', firstName: 'Monica', lastName: 'Houle', locations: [{ uid: PREFERRED_PODIUM_LOCATION_UID }] },
+          { uid: 'user-jason', firstName: 'Jason', lastName: 'Houle', locations: [{ uid: PREFERRED_PODIUM_LOCATION_UID }] },
+        ],
+        metadata: {},
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  if (url.includes('/assignees')) {
+    if (method === 'GET') {
+      return new Response(JSON.stringify({ data: { assignees: [{ uid: 'user-existing' }] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    const parsed = JSON.parse(body) as { assigneeUids?: string[] };
+    assert.equal(parsed.assigneeUids?.includes('user-existing'), true);
+    assert.equal(parsed.assigneeUids?.includes('user-matt'), true);
+    assert.equal(parsed.assigneeUids?.includes('user-monica'), true);
+    return new Response(JSON.stringify({ data: { assigneeUids: parsed.assigneeUids } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  if (method === 'PUT' && url.includes('/v4/conversations/')) {
+    const parsed = JSON.parse(body) as { closed?: boolean };
+    assert.equal(parsed.closed, false);
+    return new Response(JSON.stringify({ data: { closed: false } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   if (method === 'GET' && url.includes('/v4/conversations/') && !url.includes('/notes')) {
     const uid = decodeURIComponent(url.split('/v4/conversations/')[1] || '');
     return new Response(
@@ -329,6 +366,8 @@ assert.equal(created.json.results?.[0]?.status, 'created');
 assert.equal(created.json.results?.[0]?.podiumContactUid, createdUidByPhone.get('+15085550144'));
 assert.equal(created.json.results?.[0]?.noteStatus, 'added');
 assert.equal(created.json.results?.[0]?.importStatus, 'imported');
+assert.equal(created.json.results?.[0]?.assignStatus, 'assigned');
+assert.equal(created.json.results?.[0]?.openStatus, 'opened');
 assert.equal(
   (created.json.results?.[0]?.messages as Array<{ messageId: string; status: string }> | undefined)?.some(
     (row) => row.messageId === 'comm-1-msg-1' && row.status === 'imported'
@@ -954,6 +993,18 @@ assert.equal(
   'imported'
 );
 delete process.env.SCORPION_IMPORT_TEST_PHONE;
+
+const importsBeforeAssignOnly = requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages')).length;
+const assignOnly = await postImport({
+  assignOnly: true,
+  scorpionIds: ['comm-1'],
+});
+assert.equal(assignOnly.json.results?.[0]?.assignStatus, 'assigned');
+assert.equal(assignOnly.json.results?.[0]?.openStatus, 'opened');
+assert.equal(
+  requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages')).length,
+  importsBeforeAssignOnly
+);
 
 const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
 assert.equal(listed.status, 200);
