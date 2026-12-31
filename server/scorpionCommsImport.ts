@@ -689,32 +689,29 @@ function isHeldCreatedBackfill(item: Pick<ScorpionCommItem, 'scorpionId' | 'name
   );
 }
 
-export function scorpionSourceLabel(type: string): string {
-  const key = type.trim().toLowerCase().replace(/[_-]+/g, ' ');
-  if (key === 'form' || key === 'website' || key === 'website form' || key === 'web form') return 'Website form';
-  if (key === 'text' || key === 'sms' || key === 'message') return 'Text';
-  if (key === 'thumbtack') return 'Thumbtack';
-  if (key === 'lsa' || key === 'google lsa' || key === 'google') return 'Google LSA';
-  if (key === 'email') return 'Email';
-  if (key === 'chat' || key === 'ai' || key === 'ai chat' || key === 'webchat') return 'AI chat';
-  if (key === 'appointment' || key === 'appointment request' || key === 'booking') return 'Appointment request';
-  return type.trim() || 'Scorpion';
+export function scorpionHeaderIncludesTime(): boolean {
+  const raw = String(process.env.SCORPION_HEADER_INCLUDE_TIME ?? 'true').trim().toLowerCase();
+  return raw !== 'false' && raw !== '0' && raw !== 'off';
 }
 
 function formatScorpionHeaderTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-US', {
+  const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-  }).format(date);
+    hour12: true,
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
+  return `${value('month')} ${value('day')} ${value('hour')}:${value('minute')} ${value('dayPeriod')}`;
 }
 
-export function formatScorpionImportedBody(sourceType: string, receivedAt: string, body: string): string {
-  const header = `[Via Scorpion: ${scorpionSourceLabel(sourceType)}, ${formatScorpionHeaderTime(receivedAt)}. Customer contacted a different number. Introduce yourself as Monomoy Mechanical]`;
+export function formatScorpionImportedBody(receivedAt: string, body: string): string {
+  const time = scorpionHeaderIncludesTime() ? `${formatScorpionHeaderTime(receivedAt)}. ` : '';
+  const header = `[Via Scorpion: ${time}Customer contacted a different number. Let them know you're from Monomoy Mechanical]`;
   return `${header}\n\n${body}`;
 }
 
@@ -889,7 +886,7 @@ async function importContactMessages(
     try {
       await assertMonomoyLocation();
       const payload: JsonRecord = {
-        body: formatScorpionImportedBody(message.channel || item.type, message.receivedAt, message.body),
+        body: formatScorpionImportedBody(message.receivedAt, message.body),
         channel,
         contactName: identity.name || item.name || 'Scorpion contact',
         direction: 'inbound',

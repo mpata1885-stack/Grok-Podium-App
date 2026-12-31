@@ -20,7 +20,7 @@ process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
 process.env.PODIUM_SCORPION_IMPORT_MESSAGES = 'true';
 
 const { openStore, savePodiumConnection, markConsumedScorpionNoteAttemptsForTests } = await import('./store.ts');
-const { registerScorpionCommsRoutes, buildScorpionContactCreateBody, resetScorpionTagCacheForTests } = await import(
+const { registerScorpionCommsRoutes, buildScorpionContactCreateBody, resetScorpionTagCacheForTests, formatScorpionImportedBody } = await import(
   './scorpionCommsImport.ts'
 );
 const { isPodiumLeadIntakePaused } = await import('./podiumLeadIntake.ts');
@@ -34,6 +34,16 @@ savePodiumConnection({
 });
 
 assert.equal(isPodiumLeadIntakePaused(), true);
+assert.equal(
+  formatScorpionImportedBody('2026-12-30T18:56:00.000Z', 'Need a quote.'),
+  "[Via Scorpion: Dec 30 1:56 PM. Customer contacted a different number. Let them know you're from Monomoy Mechanical]\n\nNeed a quote."
+);
+process.env.SCORPION_HEADER_INCLUDE_TIME = 'false';
+assert.equal(
+  formatScorpionImportedBody('2026-12-30T18:56:00.000Z', 'Need a quote.'),
+  "[Via Scorpion: Customer contacted a different number. Let them know you're from Monomoy Mechanical]\n\nNeed a quote."
+);
+delete process.env.SCORPION_HEADER_INCLUDE_TIME;
 
 const requested: Array<{ method: string; url: string; body: string }> = [];
 const originalFetch = globalThis.fetch;
@@ -177,7 +187,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.ok(parsed.channel?.identifier);
     assert.ok(parsed.publishedAt && !Number.isNaN(Date.parse(parsed.publishedAt)));
     assert.ok(parsed.body);
-    assert.match(String(parsed.body), /^\[Via Scorpion: .+\. Customer contacted a different number\. Introduce yourself as Monomoy Mechanical\]\n\n/);
+    assert.match(
+      String(parsed.body),
+      /^\[Via Scorpion: [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2} [AP]M\. Customer contacted a different number\. Let them know you're from Monomoy Mechanical\]\n\n/
+    );
     if (parsed.channel?.type === 'email') assert.equal((parsed as { subject?: string }).subject, 'Scorpion lead');
     return new Response(JSON.stringify({ data: { uid: 'imported-message-1' } }), {
       status: 200,
@@ -318,7 +331,7 @@ assert.equal(
     (row) =>
       row.method === 'POST' &&
       row.url.endsWith('/v4/import/messages') &&
-      row.body.includes('[Via Scorpion: Website form,') &&
+      row.body.includes("[Via Scorpion: Dec 31 10:00 AM. Customer contacted a different number. Let them know you're from Monomoy Mechanical]") &&
       row.body.includes('Need a boiler quote.')
   ),
   true
@@ -722,7 +735,7 @@ assert.equal(
       row.method === 'POST' &&
       row.url.endsWith('/v4/import/messages') &&
       row.body.includes('Need a furnace tune-up.') &&
-      row.body.includes('[Via Scorpion: Thumbtack,') &&
+      row.body.includes("[Via Scorpion: Dec 31 12:00 PM. Customer contacted a different number. Let them know you're from Monomoy Mechanical]") &&
       row.body.includes('+15085550888') &&
       row.body.includes('Ron Example')
   ),
@@ -758,7 +771,7 @@ assert.equal(
       row.url.endsWith('/v4/import/messages') &&
       row.body.includes('"type":"email"') &&
       row.body.includes('"subject":"Scorpion lead"') &&
-      row.body.includes('[Via Scorpion: Email,')
+      row.body.includes("[Via Scorpion: Dec 31 12:30 PM. Customer contacted a different number. Let them know you're from Monomoy Mechanical]")
   ),
   true
 );
