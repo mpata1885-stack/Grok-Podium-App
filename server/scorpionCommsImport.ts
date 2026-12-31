@@ -652,7 +652,7 @@ async function addScorpionMessageNote(
       body: noteBody,
       senderName: 'Monomoy Mechanical',
     });
-    if (!result.ok) throw new Error(`Podium conversation note failed (${result.status}).`);
+    if (!result.ok) throw new Error(podiumWriteError('Podium conversation note failed', result));
     saveNoteState(item.scorpionId, new Date().toISOString(), '');
     return { noteStatus: 'added' };
   } catch (err) {
@@ -675,6 +675,28 @@ export function isScorpionMessageImportEnabled(): boolean {
 
 function scorpionImportTestPhone(): string {
   return normalizePhoneForPodium(String(process.env.SCORPION_IMPORT_TEST_PHONE || '').trim());
+}
+
+function podiumPublishedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function sanitizePodiumDetail(value: string): string {
+  return value
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, 'Bearer [redacted]')
+    .replace(/"(access_token|refresh_token|token|authorization)"\s*:\s*"[^"]*"/gi, '"$1":"[redacted]"')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400);
+}
+
+function podiumWriteError(prefix: string, result: { status: number; json: JsonRecord }): string {
+  const detail = sanitizePodiumDetail(JSON.stringify(result.json || {}));
+  const message = detail && detail !== '{}' ? `${prefix} (${result.status}): ${detail}` : `${prefix} (${result.status}).`;
+  console.warn(message);
+  return message;
 }
 
 function messageImportAllowed(phone: string): boolean {
@@ -756,6 +778,25 @@ function saveCustomerMessage(
     );
 }
 
+function listStoredErrorMessages(scorpionId: string): ScorpionCustomerMessage[] {
+  const rows = openStore()
+    .prepare(
+      `SELECT message_id, received_at, body, channel, subject
+       FROM scorpion_comm_messages
+       WHERE scorpion_id = ? AND imported_at = '' AND import_status = 'error'`
+    )
+    .all(scorpionId) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    messageId: String(row.message_id || ''),
+    receivedAt: String(row.received_at || ''),
+    body: String(row.body || ''),
+    channel: String(row.channel || ''),
+    subject: String(row.subject || ''),
+    direction: 'inbound',
+    automated: false,
+  }));
+}
+
 function readImportedMessage(messageId: string): { importedAt: string } | null {
   const row = openStore()
     .prepare('SELECT imported_at FROM scorpion_comm_messages WHERE message_id = ?')
@@ -827,11 +868,19 @@ async function importContactMessages(
     };
   }
   const results: NonNullable<ScorpionCommResult['messages']> = [];
+  const testPhone = scorpionImportTestPhone();
+  const retryStoredErrors = Boolean(testPhone && (item.phone === testPhone || stored.phone === testPhone));
+  const messages = [...item.messages];
+  if (retryStoredErrors) {
+    for (const storedMessage of listStoredErrorMessages(item.scorpionId)) {
+      if (!messages.some((message) => message.messageId === storedMessage.messageId)) messages.push(storedMessage);
+    }
+  }
   const identity = dryRun
     ? { name: item.name, phone: item.phone || stored.phone, email: item.email || stored.email }
     : await resolvePodiumImportIdentity(item, stored);
   if (!messageImportAllowed(item.phone || stored.phone) && !messageImportAllowed(identity.phone)) {
-    for (const message of item.messages) {
+    for (const message of messages) {
       if (!dryRun && isCustomerInboundMessage(message)) saveCustomerMessage(item.scorpionId, message, 'stored', '', '');
       results.push({ messageId: message.messageId, status: 'skipped', reason: 'import_disabled' });
     }
@@ -843,7 +892,7 @@ async function importContactMessages(
     };
   }
   if (dryRun) {
-    for (const message of item.messages) {
+    for (const message of messages) {
       results.push({
         messageId: message.messageId,
         status: 'skipped',
@@ -860,7 +909,7 @@ async function importContactMessages(
 
   let imported = 0;
   let failed = 0;
-  for (const message of item.messages) {
+  for (const message of messages) {
     if (!isCustomerInboundMessage(message)) {
       results.push({ messageId: message.messageId, status: 'skipped', reason: 'not_customer_inbound' });
       continue;
@@ -891,17 +940,17 @@ async function importContactMessages(
         contactName: identity.name || item.name || 'Scorpion contact',
         direction: 'inbound',
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
-        publishedAt: new Date(message.receivedAt).toISOString(),
+        publishedAt: podiumPublishedAt(message.receivedAt),
       };
       if (channel.type === 'email') payload.subject = 'Scorpion lead';
       const posted = await podiumRequest('POST', '/import/messages', payload);
-      if (!posted.ok) throw new Error(`Podium message import failed (${posted.status}).`);
+      if (!posted.ok) throw new Error(podiumWriteError('Podium message import failed', posted));
       saveCustomerMessage(item.scorpionId, message, 'imported', '', new Date().toISOString());
       results.push({ messageId: message.messageId, status: 'imported' });
       imported += 1;
     } catch (err) {
       const reason = err instanceof Error ? err.message : 'Podium message import failed.';
-      saveCustomerMessage(item.scorpionId, message, 'error', reason.slice(0, 240), '');
+      saveCustomerMessage(item.scorpionId, message, 'error', reason.slice(0, 500), '');
       results.push({ messageId: message.messageId, status: 'error', reason });
       failed += 1;
     }
