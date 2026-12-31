@@ -52,6 +52,7 @@ let createCount = 0;
 let failNextCreate = false;
 let rateLimitNextGet = false;
 let failNextTag = false;
+let failNextImport = false;
 let createReturnsIdentifierOnly = false;
 const createdUidByPhone = new Map<string, string>();
 const TAG_UID = 'tag-scorpion-1';
@@ -185,7 +186,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(parsed.locationUid, PREFERRED_PODIUM_LOCATION_UID);
     assert.ok(parsed.channel?.type === 'phone' || parsed.channel?.type === 'email');
     assert.ok(parsed.channel?.identifier);
-    assert.ok(parsed.publishedAt && !Number.isNaN(Date.parse(parsed.publishedAt)));
+    assert.match(String(parsed.publishedAt || ''), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.equal(parsed.contactName ? true : false, true);
+    if (failNextImport) {
+      failNextImport = false;
+      return new Response(JSON.stringify({ message: 'publishedAt is invalid', code: 'bad_request' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     assert.ok(parsed.body);
     assert.match(
       String(parsed.body),
@@ -903,6 +912,48 @@ assert.equal(
   requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages')).length,
   importsBeforeRepeat + 1
 );
+
+existingPhones.add('+19780000000');
+process.env.SCORPION_IMPORT_TEST_PHONE = '+19780000000';
+failNextImport = true;
+const failedImport = await postImport({
+  items: [
+    {
+      scorpionId: 'test-retry-1',
+      type: 'text',
+      receivedAt: '2026-12-31T15:30:00-05:00',
+      name: 'Contact Contact',
+      phone: '9780000000',
+      message: 'TEST - Scorpion import test from the app. Please ignore.',
+      messages: [
+        {
+          messageId: 'test-retry-m1',
+          receivedAt: '2026-12-31T15:30:00-05:00',
+          body: 'TEST - Scorpion import test from the app. Please ignore.',
+          channel: 'text',
+        },
+      ],
+    },
+  ],
+});
+assert.equal(failedImport.json.results?.[0]?.importStatus, 'error');
+assert.match(String((failedImport.json.results?.[0]?.messages as Array<{ reason?: string }>)?.[0]?.reason || ''), /publishedAt is invalid/);
+const retriedImport = await postImport({
+  items: [
+    {
+      scorpionId: 'test-retry-1',
+      type: 'text',
+      receivedAt: '2026-12-31T15:30:00-05:00',
+      name: 'Contact Contact',
+      phone: '9780000000',
+    },
+  ],
+});
+assert.equal(
+  (retriedImport.json.results?.[0]?.messages as Array<{ messageId: string; status: string }>).find((row) => row.messageId === 'test-retry-m1')?.status,
+  'imported'
+);
+delete process.env.SCORPION_IMPORT_TEST_PHONE;
 
 const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
 assert.equal(listed.status, 200);
