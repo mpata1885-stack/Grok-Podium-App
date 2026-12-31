@@ -44,7 +44,17 @@ function ScorpionCommCard({ item }: { item: ScorpionCommDisplay }) {
         ) : null}
         {item.address ? <span>{item.address}</span> : null}
       </div>
-      {text ? (
+      {item.messages && item.messages.length > 0 ? (
+        <div className="space-y-1">
+          {item.messages.map((message) => (
+            <div key={message.messageId} className="text-[12px] text-slate-800 whitespace-pre-wrap">
+              <span className="text-[11px] text-slate-500">{formatReceivedAt(message.receivedAt)}</span>
+              {message.channel ? <span className="text-[11px] text-slate-500"> · {message.channel}</span> : null}
+              <div>{message.body}</div>
+            </div>
+          ))}
+        </div>
+      ) : text ? (
         <div className="text-[12px] text-slate-800 whitespace-pre-wrap">
           {shown}
           {long ? (
@@ -148,7 +158,7 @@ export const ThirdPartyLeadsView: React.FC<ThirdPartyLeadsViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return scorpionComms.filter((item) => {
       if (!q) return true;
-      return [item.name, item.phone, item.email, item.address, item.type, item.message, item.summary].join(' ').toLowerCase().includes(q);
+      return [item.name, item.phone, item.email, item.address, item.type, item.message, item.summary, ...(item.messages || []).map((message) => message.body)].join(' ').toLowerCase().includes(q);
     });
   }, [scorpionComms, searchQuery, sourceTab]);
 

@@ -175,6 +175,22 @@ export function openStore(): DatabaseSync {
   ensureColumn(db, 'scorpion_comms', 'note_attempted_at', "TEXT NOT NULL DEFAULT ''");
   markConsumedScorpionNoteAttempts(db);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS scorpion_comm_messages (
+      message_id TEXT PRIMARY KEY,
+      scorpion_id TEXT NOT NULL,
+      received_at TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL DEFAULT '',
+      channel TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL DEFAULT '',
+      import_status TEXT NOT NULL DEFAULT '',
+      import_error TEXT NOT NULL DEFAULT '',
+      imported_at TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_scorpion_comm_messages_scorpion
+      ON scorpion_comm_messages (scorpion_id);
+  `);
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_internet
       ON angi_processed_messages (internet_message_id);
     CREATE INDEX IF NOT EXISTS idx_scorpion_processed_messages_internet

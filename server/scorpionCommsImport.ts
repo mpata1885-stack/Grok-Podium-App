@@ -32,6 +32,18 @@ export interface ScorpionCommItem {
   address: string;
   summary: string;
   message: string;
+  messages: ScorpionCustomerMessage[];
+  explicitMessages: boolean;
+}
+
+export interface ScorpionCustomerMessage {
+  messageId: string;
+  receivedAt: string;
+  body: string;
+  channel: string;
+  subject: string;
+  direction: string;
+  automated: boolean;
 }
 
 export interface ScorpionCommResult {
@@ -42,6 +54,9 @@ export interface ScorpionCommResult {
   tagError?: string;
   noteStatus?: 'added' | 'already' | 'skipped' | 'error';
   noteReason?: string;
+  importStatus?: 'imported' | 'partial' | 'skipped' | 'error';
+  importReason?: string;
+  messages?: Array<{ messageId: string; status: 'imported' | 'already' | 'skipped' | 'error'; reason?: string }>;
 }
 
 interface StoredComm {
@@ -126,7 +141,45 @@ export function parseScorpionCommItem(value: unknown): ScorpionCommItem | null {
     address: text(item.address),
     summary: text(item.summary),
     message: typeof item.message === 'string' ? item.message : '',
+    messages: parseCustomerMessages(item, stableScorpionId(item), receivedAt),
+    explicitMessages: Array.isArray(item.messages),
   };
+}
+
+function parseCustomerMessages(item: JsonRecord, scorpionId: string, receivedAt: string): ScorpionCustomerMessage[] {
+  const rawMessages = Array.isArray(item.messages) ? item.messages : null;
+  if (!rawMessages) {
+    const body = typeof item.message === 'string' ? item.message : '';
+    if (!body.trim()) return [];
+    return [{
+      messageId: scorpionId,
+      receivedAt,
+      body,
+      channel: text(item.type) || 'other',
+      subject: '',
+      direction: 'inbound',
+      automated: false,
+    }];
+  }
+  const parsed: ScorpionCustomerMessage[] = [];
+  for (const raw of rawMessages) {
+    const row = asRecord(raw);
+    const body = typeof row.body === 'string' ? row.body : '';
+    const messageReceivedAt = text(row.receivedAt) || receivedAt;
+    if (!body.trim() || Number.isNaN(Date.parse(messageReceivedAt))) continue;
+    const messageId = text(row.messageId) || crypto.createHash('sha256').update(`${scorpionId}|${messageReceivedAt}|${body}`).digest('hex');
+    const sender = `${text(row.sender)} ${text(row.from)} ${text(row.author)}`.toLowerCase();
+    parsed.push({
+      messageId,
+      receivedAt: messageReceivedAt,
+      body,
+      channel: text(row.channel) || text(item.type) || 'other',
+      subject: text(row.subject),
+      direction: text(row.direction).toLowerCase() || 'inbound',
+      automated: row.automated === true || sender.includes('messaging assistant'),
+    });
+  }
+  return parsed;
 }
 
 function readStored(scorpionId: string): StoredComm | null {
@@ -584,14 +637,8 @@ async function addScorpionMessageNote(
   dryRun: boolean
 ): Promise<{ noteStatus: 'added' | 'already' | 'skipped' | 'error'; noteReason?: string }> {
   const stored = readStored(item.scorpionId);
-  if (stored?.noteAddedAt || stored?.noteAttemptedAt) return { noteStatus: 'already' };
-  const noteBody = formatScorpionMessageNote({
-    type: item.type || stored?.type || 'other',
-    receivedAt: item.receivedAt || stored?.receivedAt || '',
-    message: item.message || stored?.message || '',
-    summary: item.summary || stored?.summary || '',
-  });
-  if (!noteBody) return { noteStatus: 'skipped', noteReason: 'empty_message' };
+  if (stored?.noteAddedAt) return { noteStatus: 'already' };
+  const noteBody = `Imported from Scorpion (${item.type || stored?.type || 'other'})`;
   if (!isScorpionMessageNotesEnabled()) return { noteStatus: 'skipped', noteReason: 'notes_disabled' };
   if (dryRun) return { noteStatus: 'skipped', noteReason: 'dry_run' };
   try {
@@ -613,6 +660,234 @@ async function addScorpionMessageNote(
     saveNoteState(item.scorpionId, '', reason.slice(0, 240));
     return { noteStatus: 'error', noteReason: reason };
   }
+}
+
+const HELD_CREATED_BACKFILL = [
+  { scorpionId: 'msg-form-2026-12-30T13:56:00-05:00-7743686812', name: 'Ian Silva', phone: '+17743686812' },
+  { scorpionId: 'msg-form-2026-12-30T11:48:00-05:00-5086486182', name: 'Jose Pereira', phone: '+15086486182' },
+  { scorpionId: 'msg-thumbtack-2026-12-31T10:04:00-05:00-2136864655', name: 'Ron Anderson', phone: '+12136864655' },
+];
+
+export function isScorpionMessageImportEnabled(): boolean {
+  const raw = String(process.env.PODIUM_SCORPION_IMPORT_MESSAGES ?? 'false').trim().toLowerCase();
+  return raw === 'true' || raw === '1' || raw === 'on';
+}
+
+function scorpionImportTestPhone(): string {
+  return normalizePhoneForPodium(String(process.env.SCORPION_IMPORT_TEST_PHONE || '').trim());
+}
+
+function messageImportAllowed(phone: string): boolean {
+  if (isScorpionMessageImportEnabled()) return true;
+  const testPhone = scorpionImportTestPhone();
+  return Boolean(testPhone && phone && phone === testPhone);
+}
+
+function isHeldCreatedBackfill(item: Pick<ScorpionCommItem, 'scorpionId' | 'name' | 'phone'>): boolean {
+  return HELD_CREATED_BACKFILL.some(
+    (row) => row.scorpionId === item.scorpionId || (row.name === item.name && row.phone === item.phone)
+  );
+}
+
+function isCustomerInboundMessage(message: ScorpionCustomerMessage): boolean {
+  if (message.automated) return false;
+  if (message.direction && message.direction !== 'inbound') return false;
+  return Boolean(message.body.trim());
+}
+
+function saveCustomerMessage(
+  scorpionId: string,
+  message: ScorpionCustomerMessage,
+  importStatus: string,
+  importError: string,
+  importedAt: string
+): void {
+  openStore()
+    .prepare(
+      `INSERT INTO scorpion_comm_messages (
+        message_id, scorpion_id, received_at, body, channel, subject, import_status, import_error, imported_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(message_id) DO UPDATE SET
+        body = excluded.body,
+        channel = excluded.channel,
+        subject = excluded.subject,
+        import_status = excluded.import_status,
+        import_error = excluded.import_error,
+        imported_at = CASE WHEN scorpion_comm_messages.imported_at != '' THEN scorpion_comm_messages.imported_at ELSE excluded.imported_at END,
+        updated_at = excluded.updated_at`
+    )
+    .run(
+      message.messageId,
+      scorpionId,
+      message.receivedAt,
+      message.body,
+      message.channel,
+      message.subject,
+      importStatus,
+      importError,
+      importedAt,
+      Date.now()
+    );
+}
+
+function readImportedMessage(messageId: string): { importedAt: string } | null {
+  const row = openStore()
+    .prepare('SELECT imported_at FROM scorpion_comm_messages WHERE message_id = ?')
+    .get(messageId) as { imported_at: string } | undefined;
+  if (!row) return null;
+  return { importedAt: row.imported_at || '' };
+}
+
+function listMessagesFor(scorpionId: string): Array<Record<string, unknown>> {
+  const rows = openStore()
+    .prepare(
+      `SELECT message_id, received_at, body, channel, subject, import_status, import_error, imported_at
+       FROM scorpion_comm_messages WHERE scorpion_id = ? ORDER BY received_at ASC`
+    )
+    .all(scorpionId) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    messageId: String(row.message_id || ''),
+    receivedAt: String(row.received_at || ''),
+    body: String(row.body || ''),
+    channel: String(row.channel || ''),
+    subject: String(row.subject || ''),
+    importStatus: String(row.import_status || ''),
+    importError: String(row.import_error || ''),
+    importedAt: String(row.imported_at || ''),
+  }));
+}
+
+async function resolvePodiumImportIdentity(
+  item: ScorpionCommItem,
+  stored: StoredComm
+): Promise<{ name: string; phone: string; email: string }> {
+  const identifiers = [item.phone || stored.phone, item.email || stored.email].filter(Boolean);
+  for (const identifier of identifiers) {
+    const payload = await loadContactByIdentifier(identifier);
+    if (!payload) continue;
+    const contact = contactRecord(payload);
+    const ids = identifiersFromContact(payload);
+    return {
+      name: text(contact.name) || item.name || stored.phone || 'Scorpion contact',
+      phone: ids.phones[0] || item.phone || stored.phone,
+      email: ids.emails[0] || item.email || stored.email,
+    };
+  }
+  return {
+    name: item.name || 'Scorpion contact',
+    phone: item.phone || stored.phone,
+    email: item.email || stored.email,
+  };
+}
+
+async function importContactMessages(
+  item: ScorpionCommItem,
+  dryRun: boolean,
+  backfillCreated: boolean
+): Promise<Pick<ScorpionCommResult, 'importStatus' | 'importReason' | 'messages' | 'noteStatus' | 'noteReason'>> {
+  const stored = readStored(item.scorpionId);
+  if (!stored || (stored.status !== 'created' && stored.status !== 'existing')) {
+    return { importStatus: 'skipped', importReason: 'not_imported_contact', noteStatus: 'skipped', noteReason: 'not_imported_contact' };
+  }
+  const existingContact = stored.status === 'existing';
+  const noteSkip = existingContact
+    ? { noteStatus: 'skipped' as const, noteReason: 'existing contact' }
+    : null;
+  if (isHeldCreatedBackfill(item) && !backfillCreated && !item.explicitMessages) {
+    return {
+      importStatus: 'skipped',
+      importReason: 'held_for_explicit_backfill',
+      ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'held_for_explicit_backfill' }),
+    };
+  }
+  const results: NonNullable<ScorpionCommResult['messages']> = [];
+  const identity = dryRun
+    ? { name: item.name, phone: item.phone || stored.phone, email: item.email || stored.email }
+    : await resolvePodiumImportIdentity(item, stored);
+  if (!messageImportAllowed(item.phone || stored.phone) && !messageImportAllowed(identity.phone)) {
+    for (const message of item.messages) {
+      if (!dryRun && isCustomerInboundMessage(message)) saveCustomerMessage(item.scorpionId, message, 'stored', '', '');
+      results.push({ messageId: message.messageId, status: 'skipped', reason: 'import_disabled' });
+    }
+    return {
+      importStatus: 'skipped',
+      importReason: 'import_disabled',
+      messages: results,
+      ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'import_disabled' }),
+    };
+  }
+  if (dryRun) {
+    for (const message of item.messages) {
+      results.push({
+        messageId: message.messageId,
+        status: 'skipped',
+        reason: isCustomerInboundMessage(message) ? 'dry_run' : 'not_customer_inbound',
+      });
+    }
+    return {
+      importStatus: 'skipped',
+      importReason: 'dry_run',
+      messages: results,
+      ...(noteSkip || { noteStatus: 'skipped' as const, noteReason: 'dry_run' }),
+    };
+  }
+
+  let imported = 0;
+  let failed = 0;
+  for (const message of item.messages) {
+    if (!isCustomerInboundMessage(message)) {
+      results.push({ messageId: message.messageId, status: 'skipped', reason: 'not_customer_inbound' });
+      continue;
+    }
+    if (Date.parse(message.receivedAt) < scorpionCommsCutoffMs()) {
+      results.push({ messageId: message.messageId, status: 'skipped', reason: 'before_cutoff' });
+      continue;
+    }
+    const existing = readImportedMessage(message.messageId);
+    if (existing?.importedAt) {
+      results.push({ messageId: message.messageId, status: 'already' });
+      continue;
+    }
+    const channel = identity.phone
+      ? { type: 'phone', identifier: identity.phone }
+      : { type: 'email', identifier: identity.email };
+    if (!channel.identifier) {
+      saveCustomerMessage(item.scorpionId, message, 'error', 'missing_channel', '');
+      results.push({ messageId: message.messageId, status: 'error', reason: 'missing_channel' });
+      failed += 1;
+      continue;
+    }
+    try {
+      await assertMonomoyLocation();
+      const payload: JsonRecord = {
+        body: message.body,
+        channel,
+        contactName: identity.name || item.name || 'Scorpion contact',
+        direction: 'inbound',
+        locationUid: PREFERRED_PODIUM_LOCATION_UID,
+        publishedAt: new Date(message.receivedAt).toISOString(),
+      };
+      if (message.subject) payload.subject = message.subject;
+      const posted = await podiumRequest('POST', '/import/messages', payload);
+      if (!posted.ok) throw new Error(`Podium message import failed (${posted.status}).`);
+      saveCustomerMessage(item.scorpionId, message, 'imported', '', new Date().toISOString());
+      results.push({ messageId: message.messageId, status: 'imported' });
+      imported += 1;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Podium message import failed.';
+      saveCustomerMessage(item.scorpionId, message, 'error', reason.slice(0, 240), '');
+      results.push({ messageId: message.messageId, status: 'error', reason });
+      failed += 1;
+    }
+  }
+
+  const note = existingContact
+    ? { noteStatus: 'skipped' as const, noteReason: 'existing contact' }
+    : imported > 0 || stored.noteAddedAt
+      ? await addScorpionMessageNote(item, false)
+      : { noteStatus: 'skipped' as const, noteReason: 'no_imported_messages' };
+  const importStatus = failed > 0 ? (imported > 0 ? 'partial' : 'error') : imported > 0 ? 'imported' : 'skipped';
+  return { importStatus, messages: results, ...note };
 }
 
 export function listScorpionComms(): Array<Record<string, unknown>> {
@@ -638,12 +913,14 @@ export function listScorpionComms(): Array<Record<string, unknown>> {
     podiumContactUid: String(row.podium_contact_uid || ''),
     noteAddedAt: String(row.note_added_at || ''),
     noteError: String(row.note_error || ''),
+    messages: listMessagesFor(String(row.scorpion_id || '')),
   }));
 }
 
 export async function importScorpionComms(
   rawItems: unknown[],
-  dryRun = false
+  dryRun = false,
+  backfillCreated = false
 ): Promise<ScorpionCommResult[]> {
   const results: ScorpionCommResult[] = [];
   const batchSeen = new Map<string, ScorpionCommResult>();
@@ -668,13 +945,21 @@ export async function importScorpionComms(
     const stored = readStored(item.scorpionId);
     if (stored && stored.status !== 'error') {
       if (!dryRun) updateStoredMessage(item.scorpionId, item.message);
+      const imported =
+        stored.status === 'created' || stored.status === 'existing'
+          ? await importContactMessages(item, dryRun, backfillCreated)
+          : {
+              noteStatus: 'skipped' as const,
+              noteReason: 'already imported',
+              importStatus: 'skipped' as const,
+              importReason: 'already imported',
+            };
       results.push({
         scorpionId: item.scorpionId,
         status: stored.status === 'created' || stored.status === 'existing' ? (stored.status as ScorpionCommStatus) : 'duplicate',
         podiumContactUid: stored.podiumContactUid || undefined,
         ...(stored.tagError ? { tagError: stored.tagError } : {}),
-        noteStatus: 'skipped',
-        noteReason: stored.status === 'existing' ? 'existing contact' : 'already imported',
+        ...imported,
       });
       continue;
     }
@@ -751,10 +1036,19 @@ export async function importScorpionComms(
       const existingUid = await findExistingContact(item);
       if (existingUid) {
         if (!dryRun) writeStored(item, 'existing', existingUid, '');
+        const imported = dryRun
+          ? {
+              noteStatus: 'skipped' as const,
+              noteReason: 'existing contact',
+              importStatus: 'skipped' as const,
+              importReason: 'dry_run',
+            }
+          : await importContactMessages(item, false, backfillCreated);
         const result = {
           scorpionId: item.scorpionId,
           status: 'existing' as const,
           podiumContactUid: existingUid,
+          ...imported,
           noteStatus: 'skipped' as const,
           noteReason: 'existing contact',
         };
@@ -795,13 +1089,13 @@ export async function importScorpionComms(
         }
       }
       writeStored(item, 'created', uid, '', tagError.slice(0, 240));
-      const note = await addScorpionMessageNote(item, false);
+      const imported = await importContactMessages(item, false, backfillCreated);
       const result = {
         scorpionId: item.scorpionId,
         status: 'created' as const,
         podiumContactUid: uid,
         ...(tagError ? { tagError } : {}),
-        ...note,
+        ...imported,
       };
       if (key) batchSeen.set(key, result);
       results.push(result);
@@ -833,7 +1127,7 @@ export function registerScorpionCommsRoutes(app: Express): void {
     }
     try {
       const dryRun = body.dryRun === true;
-      const results = await importScorpionComms(body.items, dryRun);
+      const results = await importScorpionComms(body.items, dryRun, body.backfillCreated === true);
       res.json({ dryRun, results });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Scorpion comms import failed.' });

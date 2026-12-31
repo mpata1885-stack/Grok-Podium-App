@@ -811,6 +811,15 @@ export interface ScorpionCommDisplay {
   podiumContactUid: string;
   noteAddedAt: string;
   noteError: string;
+  messages?: Array<{
+    messageId: string;
+    receivedAt: string;
+    body: string;
+    channel: string;
+    subject: string;
+    importStatus: string;
+    importedAt: string;
+  }>;
 }
 
 export async function fetchScorpionComms(): Promise<ScorpionCommDisplay[]> {

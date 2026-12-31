@@ -17,6 +17,7 @@ process.env.SCORPION_COMMS_PODIUM_DELAY_MS = '0';
 process.env.PODIUM_API_BASE = 'https://api.podium.com/v4';
 process.env.PODIUM_CLIENT_ID = 'test-client-id';
 process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
+process.env.PODIUM_SCORPION_IMPORT_MESSAGES = 'true';
 
 const { openStore, savePodiumConnection, markConsumedScorpionNoteAttemptsForTests } = await import('./store.ts');
 const { registerScorpionCommsRoutes, buildScorpionContactCreateBody, resetScorpionTagCacheForTests } = await import(
@@ -147,10 +148,30 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     return new Response(JSON.stringify({ message: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
   }
+  if (method === 'POST' && url.endsWith('/v4/import/messages')) {
+    const parsed = JSON.parse(body) as {
+      body?: string;
+      channel?: { type?: string; identifier?: string };
+      contactName?: string;
+      direction?: string;
+      locationUid?: string;
+      publishedAt?: string;
+    };
+    assert.equal(parsed.direction, 'inbound');
+    assert.equal(parsed.locationUid, PREFERRED_PODIUM_LOCATION_UID);
+    assert.ok(parsed.channel?.type === 'phone' || parsed.channel?.type === 'email');
+    assert.ok(parsed.channel?.identifier);
+    assert.ok(parsed.publishedAt && !Number.isNaN(Date.parse(parsed.publishedAt)));
+    assert.ok(parsed.body);
+    return new Response(JSON.stringify({ data: { uid: 'imported-message-1' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   if (method === 'POST' && url.includes('/v4/conversations/') && url.endsWith('/notes')) {
     const parsed = JSON.parse(body) as { body?: string; senderName?: string };
     assert.equal(parsed.senderName, 'Monomoy Mechanical');
-    assert.match(String(parsed.body || ''), /^Scorpion message \(/);
+    assert.match(String(parsed.body || ''), /^Imported from Scorpion \(/);
     return new Response(JSON.stringify({ data: { uid: 'note-1' } }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -247,12 +268,43 @@ const created = await postImport({
       email: 'pat@example.com',
       address: '12 Main Street, Hyannis, MA',
       summary: 'Boiler estimate',
+      message: 'Need a boiler quote.',
+      messages: [
+        {
+          messageId: 'comm-1-msg-1',
+          receivedAt: '2026-12-31T15:00:00.000Z',
+          body: 'Need a boiler quote.',
+          channel: 'form',
+        },
+        {
+          messageId: 'comm-1-auto',
+          receivedAt: '2026-12-31T15:01:00.000Z',
+          body: 'Thanks, we will follow up.',
+          channel: 'form',
+          automated: true,
+        },
+      ],
     },
   ],
 });
 assert.equal(created.json.results?.[0]?.status, 'created');
 assert.equal(created.json.results?.[0]?.podiumContactUid, createdUidByPhone.get('+15085550144'));
 assert.equal(created.json.results?.[0]?.noteStatus, 'added');
+assert.equal(created.json.results?.[0]?.importStatus, 'imported');
+assert.equal(
+  (created.json.results?.[0]?.messages as Array<{ messageId: string; status: string }> | undefined)?.some(
+    (row) => row.messageId === 'comm-1-msg-1' && row.status === 'imported'
+  ),
+  true
+);
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages') && row.body.includes('Need a boiler quote.')),
+  true
+);
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages') && row.body.includes('Thanks, we will follow up.')),
+  false
+);
 const createCall = requested.find(
   (row) => row.method === 'POST' && row.url.endsWith('/v4/contacts') && row.body.includes('+15085550144')
 );
@@ -283,8 +335,7 @@ const again = await postImport({
   ],
 });
 assert.equal(again.json.results?.[0]?.status, 'created');
-assert.equal(again.json.results?.[0]?.noteStatus, 'skipped');
-assert.equal(again.json.results?.[0]?.noteReason, 'already imported');
+assert.equal(again.json.results?.[0]?.noteStatus, 'already');
 assert.equal(createCount, 2);
 
 const existing = await postImport({
@@ -303,6 +354,17 @@ assert.equal(existing.json.results?.[0]?.status, 'existing');
 assert.equal(existing.json.results?.[0]?.podiumContactUid, 'contact-existing');
 assert.equal(existing.json.results?.[0]?.noteStatus, 'skipped');
 assert.equal(existing.json.results?.[0]?.noteReason, 'existing contact');
+assert.equal(existing.json.results?.[0]?.importStatus, 'imported');
+assert.equal(
+  requested.some(
+    (row) =>
+      row.method === 'POST' &&
+      row.url.endsWith('/v4/import/messages') &&
+      row.body.includes('Called about a furnace.') &&
+      row.body.includes('+15085550100')
+  ),
+  true
+);
 assert.equal(
   requested.some((row) => row.method === 'POST' && row.url.includes('/v4/conversations/conv-existing/notes')),
   false
@@ -456,7 +518,6 @@ const tagRetried = await postImport({
 });
 assert.equal(tagRetried.json.results?.[0]?.status, 'created');
 assert.ok(tagRetried.json.results?.[0]?.tagError);
-assert.equal(tagRetried.json.results?.[0]?.noteReason, 'already imported');
 assert.equal(createCount, createsBeforeTagRetry);
 assert.equal(requested.filter((row) => row.method === 'POST' && row.url.includes('/tags/')).length, tagPostsBeforeRetry);
 
@@ -476,6 +537,8 @@ assert.deepEqual(
     address: '12 Main Street',
     summary: '',
     message: '',
+    messages: [],
+    explicitMessages: false,
   }, TAG_UID).tags,
   [TAG_UID]
 );
@@ -601,8 +664,7 @@ const backfill = await postImport({
   ],
 });
 assert.equal(backfill.json.results?.[0]?.status, 'created');
-assert.equal(backfill.json.results?.[0]?.noteStatus, 'skipped');
-assert.equal(backfill.json.results?.[0]?.noteReason, 'already imported');
+assert.equal(backfill.json.results?.[0]?.noteStatus, 'already');
 assert.equal(createCount, createsBeforeBackfill);
 const storedMessage = openStore()
   .prepare('SELECT message, note_added_at FROM scorpion_comms WHERE scorpion_id = ?')
@@ -631,8 +693,24 @@ assert.equal(mismatch.json.results?.[0]?.status, 'existing');
 assert.equal(mismatch.json.results?.[0]?.podiumContactUid, 'contact-mismatch');
 assert.equal(mismatch.json.results?.[0]?.noteStatus, 'skipped');
 assert.equal(mismatch.json.results?.[0]?.noteReason, 'existing contact');
+assert.equal(mismatch.json.results?.[0]?.importStatus, 'imported');
+assert.equal(
+  requested.some(
+    (row) =>
+      row.method === 'POST' &&
+      row.url.endsWith('/v4/import/messages') &&
+      row.body.includes('Need a furnace tune-up.') &&
+      row.body.includes('+15085550888') &&
+      row.body.includes('Ron Example')
+  ),
+  true
+);
 assert.equal(
   requested.some((row) => row.method === 'POST' && row.url.includes('/v4/conversations/conv-mismatch/notes')),
+  false
+);
+assert.equal(
+  requested.some((row) => row.method !== 'GET' && row.url.includes('/v4/contacts/') && row.url.includes('mismatch')),
   false
 );
 
@@ -690,13 +768,90 @@ const ianRetry = await postImport({
   ],
 });
 assert.equal(ianRetry.json.results?.[0]?.noteStatus, 'skipped');
-assert.equal(ianRetry.json.results?.[0]?.noteReason, 'already imported');
+assert.equal(ianRetry.json.results?.[0]?.importReason, 'held_for_explicit_backfill');
 assert.equal(requested.filter((row) => row.method === 'POST' && row.url.includes('/notes')).length, notesBeforeIanRetry);
+
+const ianBackfill = await postImport({
+  backfillCreated: true,
+  items: [
+    {
+      scorpionId: 'msg-form-2026-12-30T13:56:00-05:00-7743686812',
+      type: 'form',
+      receivedAt: '2026-12-30T13:56:00-05:00',
+      name: 'Ian Silva',
+      phone: '7743686812',
+      messages: [
+        {
+          messageId: 'ian-msg-1',
+          receivedAt: '2026-12-30T13:56:00-05:00',
+          body: 'Looking for a plumbing job.',
+        },
+        {
+          messageId: 'ian-old',
+          receivedAt: '2026-12-29T13:56:00-05:00',
+          body: 'Too old to import.',
+        },
+      ],
+    },
+  ],
+});
+assert.equal(
+  (ianBackfill.json.results?.[0]?.messages as Array<{ messageId: string; status: string; reason?: string }>).find((row) => row.messageId === 'ian-msg-1')?.status,
+  'imported'
+);
+assert.equal(
+  (ianBackfill.json.results?.[0]?.messages as Array<{ messageId: string; status: string; reason?: string }>).find((row) => row.messageId === 'ian-old')?.reason,
+  'before_cutoff'
+);
+
+const importsBeforeRepeat = requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages')).length;
+const repeatMessage = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-1',
+      type: 'form',
+      receivedAt: '2026-12-31T15:00:00.000Z',
+      name: 'Pat Customer',
+      phone: '5085550144',
+      messages: [
+        {
+          messageId: 'comm-1-msg-1',
+          receivedAt: '2026-12-31T15:00:00.000Z',
+          body: 'Need a boiler quote.',
+        },
+        {
+          messageId: 'comm-1-msg-2',
+          receivedAt: '2026-12-31T16:00:00.000Z',
+          body: 'Following up on the boiler.',
+        },
+      ],
+    },
+  ],
+});
+assert.equal(repeatMessage.json.results?.[0]?.status, 'created');
+assert.equal(
+  (repeatMessage.json.results?.[0]?.messages as Array<{ messageId: string; status: string }>).find((row) => row.messageId === 'comm-1-msg-1')?.status,
+  'already'
+);
+assert.equal(
+  (repeatMessage.json.results?.[0]?.messages as Array<{ messageId: string; status: string }>).find((row) => row.messageId === 'comm-1-msg-2')?.status,
+  'imported'
+);
+assert.equal(
+  requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages')).length,
+  importsBeforeRepeat + 1
+);
 
 const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
 assert.equal(listed.status, 200);
-const listedJson = (await listed.json()) as { items?: Array<{ scorpionId: string; message: string; type: string }> };
+const listedJson = (await listed.json()) as {
+  items?: Array<{ scorpionId: string; message: string; type: string; messages?: Array<{ messageId: string }> }>;
+};
 assert.equal(listedJson.items?.some((row) => row.scorpionId === 'comm-1' && row.message === 'Need a boiler quote this week.'), true);
+assert.equal(
+  listedJson.items?.some((row) => row.scorpionId === 'comm-1' && row.messages?.some((message) => message.messageId === 'comm-1-msg-2')),
+  true
+);
 assert.equal(listedJson.items?.some((row) => row.type === 'call' || row.scorpionId === 'stored-call'), false);
 assert.equal(
   (openStore().prepare('SELECT status FROM scorpion_comms WHERE scorpion_id = ?').get('stored-call') as { status: string }).status,
