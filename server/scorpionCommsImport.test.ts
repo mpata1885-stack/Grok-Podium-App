@@ -73,6 +73,34 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(url.includes(`/tags/${TAG_UID}`), true);
     return new Response(JSON.stringify({ data: { uid: TAG_UID } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
   }
+  if (method === 'GET' && url.includes('/v4/conversations/') && !url.includes('/notes')) {
+    const uid = decodeURIComponent(url.split('/v4/conversations/')[1] || '');
+    return new Response(
+      JSON.stringify({
+        data: {
+          uid,
+          locationUid: PREFERRED_PODIUM_LOCATION_UID,
+          channel: { type: 'phone', identifier: '+15085550100' },
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  if (method === 'GET' && url.includes('/v4/conversations?')) {
+    return new Response(
+      JSON.stringify({
+        data: [
+          {
+            uid: 'conv-mismatch',
+            locationUid: PREFERRED_PODIUM_LOCATION_UID,
+            channel: { type: 'phone', identifier: '+15085550888' },
+          },
+        ],
+        metadata: {},
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
   if (method === 'GET' && url.includes('/v4/contacts/')) {
     if (rateLimitNextGet) {
       rateLimitNextGet = false;
@@ -92,7 +120,27 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (existingPhones.has(identifier) || identifier === 'existing@example.com') {
       return new Response(
         JSON.stringify({
-          data: { uid: 'contact-existing', name: 'Existing Person', conversations: [{ uid: 'conv-existing' }] },
+          data: {
+            uid: 'contact-existing',
+            name: 'Existing Person',
+            phoneNumbers: ['+15085550100'],
+            emails: ['existing@example.com'],
+            conversations: [{ uid: 'conv-existing' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (identifier === 'mismatch@example.com') {
+      return new Response(
+        JSON.stringify({
+          data: {
+            uid: 'contact-mismatch',
+            name: 'Ron Example',
+            phoneNumbers: ['+15085550888'],
+            emails: ['mismatch@example.com'],
+            conversations: [],
+          },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -165,7 +213,7 @@ const before = await postImport({
   items: [
     {
       scorpionId: 'old-1',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-29T20:00:00.000Z',
       name: 'Old Call',
       phone: '5085550199',
@@ -179,7 +227,7 @@ const dec30 = await postImport({
   items: [
     {
       scorpionId: 'dec30-1',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-30T15:00:00.000Z',
       name: 'Dec 30 Call',
       phone: '5085550122',
@@ -276,7 +324,7 @@ const batch = await postImport({
     },
     {
       scorpionId: 'batch-2',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-31T17:05:00.000Z',
       name: 'Batch Two',
       phone: '5085550166',
@@ -291,7 +339,7 @@ const skipped = await postImport({
   items: [
     {
       scorpionId: 'no-contact',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-31T18:00:00.000Z',
       name: 'No Phone',
     },
@@ -427,7 +475,7 @@ const noUid = await postImport({
   items: [
     {
       scorpionId: 'nouid-1',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-31T21:00:00.000Z',
       name: 'No Uid',
       phone: '5085550133',
@@ -471,7 +519,7 @@ const recovered = await postImport({
   items: [
     {
       scorpionId: 'stuck-1',
-      type: 'call',
+      type: 'form',
       receivedAt: '2026-12-31T18:38:00.000Z',
       name: 'Stuck Person',
       phone: '5083613487',
@@ -555,10 +603,63 @@ assert.equal(
   notesBeforeBackfill
 );
 
+const mismatch = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-mismatch',
+      type: 'thumbtack',
+      receivedAt: '2026-12-31T17:00:00.000Z',
+      name: 'Ron Example',
+      phone: '2136864655',
+      email: 'mismatch@example.com',
+      message: 'Need a furnace tune-up.',
+    },
+  ],
+});
+assert.equal(mismatch.json.results?.[0]?.status, 'existing');
+assert.equal(mismatch.json.results?.[0]?.podiumContactUid, 'contact-mismatch');
+assert.equal(mismatch.json.results?.[0]?.noteStatus, 'added');
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.includes('/v4/conversations/conv-mismatch/notes')),
+  true
+);
+
+const callItem = await postImport({
+  items: [
+    {
+      scorpionId: 'call-hidden',
+      type: 'call',
+      receivedAt: '2026-12-31T18:00:00.000Z',
+      name: 'Call Person',
+      phone: '5085550191',
+      summary: 'Called about heat',
+    },
+  ],
+});
+assert.equal(callItem.json.results?.[0]?.status, 'skipped');
+assert.equal(callItem.json.results?.[0]?.reason, 'call_excluded');
+assert.equal(
+  openStore().prepare('SELECT scorpion_id FROM scorpion_comms WHERE scorpion_id = ?').get('call-hidden'),
+  undefined
+);
+
+openStore()
+  .prepare(
+    `INSERT INTO scorpion_comms (
+      scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, updated_at
+    ) VALUES (?, 'call', ?, ?, ?, '', '', '', 'existing', 'contact-call', '', ?)`
+  )
+  .run('stored-call', '2026-12-31T12:00:00.000Z', 'Stored Call', '+15085550191', Date.now());
+
 const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
 assert.equal(listed.status, 200);
-const listedJson = (await listed.json()) as { items?: Array<{ scorpionId: string; message: string }> };
+const listedJson = (await listed.json()) as { items?: Array<{ scorpionId: string; message: string; type: string }> };
 assert.equal(listedJson.items?.some((row) => row.scorpionId === 'comm-1' && row.message === 'Need a boiler quote this week.'), true);
+assert.equal(listedJson.items?.some((row) => row.type === 'call' || row.scorpionId === 'stored-call'), false);
+assert.equal(
+  (openStore().prepare('SELECT status FROM scorpion_comms WHERE scorpion_id = ?').get('stored-call') as { status: string }).status,
+  'existing'
+);
 
 server.close();
 console.log('scorpionCommsImport tests passed');

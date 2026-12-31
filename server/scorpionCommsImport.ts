@@ -10,7 +10,6 @@ import {
   getValidPodiumAccessToken,
   isCurrentPodiumLocationBlocked,
   isPodiumSessionConnected,
-  resolvePodiumConversationUid,
   resolvePodiumLocationUid,
 } from './podium.ts';
 import { getMeta, openStore, setMeta } from './store.ts';
@@ -429,27 +428,135 @@ export function formatScorpionMessageNote(item: Pick<ScorpionCommItem, 'type' | 
   return `Scorpion message (${item.type}, ${formatReceivedAtEt(item.receivedAt)}):\n${body}`;
 }
 
-function conversationUidFromContact(payload: JsonRecord): string {
+function isScorpionCallType(type: string): boolean {
+  return type.trim().toLowerCase() === 'call';
+}
+
+function phoneDigits(value: string): string {
+  const digits = value.replace(/\D+/g, '');
+  return digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+}
+
+function conversationUidFromContact(payload: JsonRecord): string[] {
   const data = asRecord(payload.data);
   const conversations = Array.isArray(data.conversations)
     ? data.conversations
     : Array.isArray(payload.conversations)
       ? payload.conversations
       : [];
+  const uids: string[] = [];
   for (const entry of conversations) {
     const uid = text(asRecord(entry).uid) || text(entry);
-    if (uid) return uid;
+    if (uid && !uids.includes(uid)) uids.push(uid);
   }
-  return '';
+  return uids;
 }
 
-async function findConversationUid(item: Pick<ScorpionCommItem, 'phone' | 'email'>): Promise<string> {
-  const identifiers = [item.phone, item.email].filter(Boolean);
-  for (const identifier of identifiers) {
-    const result = await podiumRequest('GET', `/contacts/${encodeURIComponent(identifier)}`);
-    if (!result.ok) continue;
-    const uid = conversationUidFromContact(result.json);
-    if (uid) return uid;
+function contactRecord(payload: JsonRecord): JsonRecord {
+  const data = asRecord(payload.data);
+  return Object.keys(data).length > 0 ? data : payload;
+}
+
+function identifiersFromContact(payload: JsonRecord): { phones: string[]; emails: string[] } {
+  const contact = contactRecord(payload);
+  const phones = new Set<string>();
+  const emails = new Set<string>();
+  const addPhone = (value: unknown) => {
+    const normalized = normalizePhoneForPodium(text(value));
+    if (normalized) phones.add(normalized);
+  };
+  const addEmail = (value: unknown) => {
+    const email = text(value).toLowerCase();
+    if (email.includes('@')) emails.add(email);
+  };
+  for (const phone of Array.isArray(contact.phoneNumbers) ? contact.phoneNumbers : []) addPhone(phone);
+  for (const email of Array.isArray(contact.emails) ? contact.emails : []) addEmail(email);
+  for (const channel of Array.isArray(contact.channels) ? contact.channels : []) {
+    const row = asRecord(channel);
+    const identifier = text(row.identifier);
+    if (identifier.includes('@')) addEmail(identifier);
+    else addPhone(identifier);
+  }
+  return { phones: [...phones], emails: [...emails] };
+}
+
+async function loadContactByIdentifier(identifier: string): Promise<JsonRecord | null> {
+  if (!identifier) return null;
+  const result = await podiumRequest('GET', `/contacts/${encodeURIComponent(identifier)}`);
+  if (!result.ok) return null;
+  return result.json;
+}
+
+async function conversationIsMonomoy(conversationUid: string): Promise<boolean> {
+  const result = await podiumRequest('GET', `/conversations/${encodeURIComponent(conversationUid)}`);
+  if (!result.ok) return false;
+  const conversation = contactRecord(result.json);
+  const locationUid = text(conversation.locationUid) || text(asRecord(conversation.location).uid);
+  if (!locationUid) return true;
+  return locationUid === PREFERRED_PODIUM_LOCATION_UID && !isBlockedPodiumLocation(locationUid);
+}
+
+function conversationMatchesIdentifiers(
+  conversation: JsonRecord,
+  phones: Set<string>,
+  emails: Set<string>
+): boolean {
+  const locationUid = text(conversation.locationUid) || text(asRecord(conversation.location).uid);
+  if (locationUid && (locationUid !== PREFERRED_PODIUM_LOCATION_UID || isBlockedPodiumLocation(locationUid))) {
+    return false;
+  }
+  const channel = asRecord(conversation.channel);
+  const identifier = text(channel.identifier);
+  if (!identifier) return false;
+  if (identifier.includes('@')) return emails.has(identifier.toLowerCase());
+  const digits = phoneDigits(identifier);
+  if (!digits) return false;
+  for (const phone of phones) {
+    if (phoneDigits(phone) === digits) return true;
+  }
+  return false;
+}
+
+async function findConversationUid(input: {
+  phone: string;
+  email: string;
+  extraPhones?: string[];
+  extraEmails?: string[];
+}): Promise<string> {
+  const lookupIds = [input.phone, input.email, ...(input.extraPhones || []), ...(input.extraEmails || [])].filter(
+    (value, index, all) => Boolean(value) && all.indexOf(value) === index
+  );
+  const phones = new Set<string>([input.phone, ...(input.extraPhones || [])].filter(Boolean));
+  const emails = new Set<string>([input.email, ...(input.extraEmails || [])].map((value) => value.toLowerCase()).filter(Boolean));
+
+  for (const identifier of lookupIds) {
+    const payload = await loadContactByIdentifier(identifier);
+    if (!payload) continue;
+    const fromContact = identifiersFromContact(payload);
+    for (const phone of fromContact.phones) phones.add(phone);
+    for (const email of fromContact.emails) emails.add(email);
+    for (const conversationUid of conversationUidFromContact(payload)) {
+      if (await conversationIsMonomoy(conversationUid)) return conversationUid;
+    }
+  }
+
+  let cursor = '';
+  for (let page = 0; page < 40; page += 1) {
+    const path = cursor
+      ? `/conversations?cursor=${encodeURIComponent(cursor)}`
+      : `/conversations?limit=100&locationUid=${encodeURIComponent(PREFERRED_PODIUM_LOCATION_UID)}&order=desc`;
+    const result = await podiumRequest('GET', path);
+    if (!result.ok) break;
+    const rows = Array.isArray(result.json.data) ? result.json.data.map(asRecord) : [];
+    for (const conversation of rows) {
+      if (!conversationMatchesIdentifiers(conversation, phones, emails)) continue;
+      const uid = text(conversation.uid);
+      if (uid) return uid;
+    }
+    const metadata = asRecord(result.json.metadata);
+    const next = text(metadata.nextCursor) || text(metadata.cursor) || text(result.json.nextCursor);
+    if (!next || rows.length === 0) break;
+    cursor = next;
   }
   return '';
 }
@@ -477,16 +584,10 @@ async function addScorpionMessageNote(
   if (dryRun) return { noteStatus: 'skipped', noteReason: 'dry_run' };
   try {
     await assertMonomoyLocation();
-    const conversationUid =
-      (await findConversationUid({
-        phone: item.phone || stored?.phone || '',
-        email: item.email || stored?.email || '',
-      })) ||
-      (await resolvePodiumConversationUid({
-        contactUid: stored?.podiumContactUid || '',
-        phone: item.phone || stored?.phone || '',
-        email: item.email || stored?.email || '',
-      }));
+    const conversationUid = await findConversationUid({
+      phone: item.phone || stored?.phone || '',
+      email: item.email || stored?.email || '',
+    });
     if (!conversationUid) throw new Error('No Podium conversation exists yet for an internal note.');
     const result = await podiumRequest('POST', `/conversations/${encodeURIComponent(conversationUid)}/notes`, {
       body: noteBody,
@@ -507,6 +608,7 @@ export function listScorpionComms(): Array<Record<string, unknown>> {
     .prepare(
       `SELECT scorpion_id, type, received_at, name, phone, email, address, summary, message, status, podium_contact_uid, note_added_at, note_error
        FROM scorpion_comms
+       WHERE lower(type) != 'call'
        ORDER BY received_at DESC, updated_at DESC`
     )
     .all() as Array<Record<string, unknown>>;
@@ -538,6 +640,16 @@ export async function importScorpionComms(
     const item = parseScorpionCommItem(raw);
     if (!item) {
       results.push({ scorpionId: '', status: 'skipped', reason: 'invalid_item' });
+      continue;
+    }
+    if (isScorpionCallType(item.type)) {
+      results.push({
+        scorpionId: item.scorpionId,
+        status: 'skipped',
+        reason: 'call_excluded',
+        noteStatus: 'skipped',
+        noteReason: 'call_excluded',
+      });
       continue;
     }
 

@@ -126,7 +126,14 @@ export const ThirdPartyLeadsView: React.FC<ThirdPartyLeadsViewProps> = ({
     let cancelled = false;
     void fetchScorpionComms()
       .then((items) => {
-        if (!cancelled) setScorpionComms(items.filter((item) => item.status === 'created' || item.status === 'existing'));
+        if (!cancelled) {
+          setScorpionComms(
+            items.filter(
+              (item) =>
+                (item.status === 'created' || item.status === 'existing') && item.type.trim().toLowerCase() !== 'call'
+            )
+          );
+        }
       })
       .catch(() => {
         if (!cancelled) setScorpionComms([]);
