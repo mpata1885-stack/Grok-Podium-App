@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import {
+  BLOCKED_PODIUM_LOCATION_UID,
+  PREFERRED_PODIUM_LOCATION_UID,
+} from './podiumLocationGuard.ts';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorpion-comms-'));
+process.env.DATA_DIR = dataDir;
+process.env.SCORPION_IMPORT_TOKEN = 'test-import-token';
+process.env.PODIUM_CREATE_SCORPION_CONTACTS = 'true';
+process.env.SCORPION_COMMS_PODIUM_DELAY_MS = '0';
+process.env.PODIUM_API_BASE = 'https://api.podium.com/v4';
+process.env.PODIUM_CLIENT_ID = 'test-client-id';
+process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
+
+const { openStore, savePodiumConnection } = await import('./store.ts');
+const { registerScorpionCommsRoutes, buildScorpionContactCreateBody } = await import('./scorpionCommsImport.ts');
+const { isPodiumLeadIntakePaused } = await import('./podiumLeadIntake.ts');
+
+openStore();
+savePodiumConnection({
+  accessToken: 'test-token',
+  refreshToken: 'test-refresh',
+  expiresAt: Date.now() + 60 * 60 * 1000,
+  locationUid: PREFERRED_PODIUM_LOCATION_UID,
+});
+
+assert.equal(isPodiumLeadIntakePaused(), true);
+
+const requested: Array<{ method: string; url: string; body: string }> = [];
+const originalFetch = globalThis.fetch;
+const existingPhones = new Set(['+15085550100']);
+let createCount = 0;
+let failNextCreate = false;
+let rateLimitNextGet = false;
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  const method = String(init?.method || 'GET').toUpperCase();
+  const body = typeof init?.body === 'string' ? init.body : '';
+  requested.push({ method, url, body });
+  assert.equal(url.includes(BLOCKED_PODIUM_LOCATION_UID), false);
+  assert.equal(body.includes(BLOCKED_PODIUM_LOCATION_UID), false);
+
+  if (url.includes('/v4/locations')) {
+    return new Response(JSON.stringify({ data: [{ uid: PREFERRED_PODIUM_LOCATION_UID, name: 'Monomoy Mechanical' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  if (method === 'GET' && url.includes('/v4/contacts/')) {
+    if (rateLimitNextGet) {
+      rateLimitNextGet = false;
+      return new Response(JSON.stringify({ message: 'rate limited' }), {
+        status: 429,
+        headers: { 'Retry-After': 'Wed, 21 Oct 2015 07:28:00 GMT' },
+      });
+    }
+    const identifier = decodeURIComponent(url.split('/v4/contacts/')[1] || '');
+    if (existingPhones.has(identifier) || identifier === 'existing@example.com') {
+      return new Response(JSON.stringify({ data: { uid: 'contact-existing', name: 'Existing Person' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ message: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (method === 'POST' && url.endsWith('/v4/contacts')) {
+    if (failNextCreate) {
+      failNextCreate = false;
+      return new Response(JSON.stringify({ message: 'nope' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    }
+    createCount += 1;
+    const parsed = JSON.parse(body) as { phoneNumber?: string; locations?: string[] };
+    assert.deepEqual(parsed.locations, [PREFERRED_PODIUM_LOCATION_UID]);
+    if (parsed.phoneNumber) existingPhones.add(parsed.phoneNumber);
+    return new Response(JSON.stringify({ data: { uid: `contact-created-${createCount}` } }), {
+      status: 202,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  return new Response(JSON.stringify({ error: `unexpected ${method} ${url}` }), { status: 404 });
+}) as typeof fetch;
+
+const app = express();
+app.use(express.json());
+registerScorpionCommsRoutes(app);
+const server = http.createServer(app);
+await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+const address = server.address();
+if (!address || typeof address === 'string') throw new Error('Test server did not bind a port.');
+const baseUrl = `http://127.0.0.1:${address.port}`;
+
+async function postImport(body: unknown, token = 'test-import-token') {
+  const response = await originalFetch(`${baseUrl}/api/scorpion-comms/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Import-Token': token },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, json: (await response.json()) as { results?: Array<Record<string, unknown>>; error?: string } };
+}
+
+const missing = await postImport({ items: [] }, '');
+assert.equal(missing.status, 401);
+const wrong = await postImport({ items: [] }, 'wrong');
+assert.equal(wrong.status, 401);
+
+const before = await postImport({
+  items: [
+    {
+      scorpionId: 'old-1',
+      type: 'call',
+      receivedAt: '2026-12-30T20:00:00.000Z',
+      name: 'Old Call',
+      phone: '5085550199',
+    },
+  ],
+});
+assert.equal(before.json.results?.[0]?.status, 'skipped');
+assert.equal(requested.some((row) => row.url.includes('/contacts/')), false);
+
+const created = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-1',
+      type: 'form',
+      receivedAt: '2026-12-31T15:00:00.000Z',
+      name: 'Pat Customer',
+      phone: '5085550144',
+      email: 'pat@example.com',
+      address: '12 Main Street, Hyannis, MA',
+      summary: 'Boiler estimate',
+    },
+  ],
+});
+assert.equal(created.json.results?.[0]?.status, 'created');
+assert.equal(created.json.results?.[0]?.podiumContactUid, 'contact-created-1');
+const createCall = requested.find((row) => row.method === 'POST' && row.url.endsWith('/v4/contacts'));
+assert.ok(createCall);
+assert.deepEqual(JSON.parse(createCall!.body), {
+  name: 'Pat Customer',
+  locations: [PREFERRED_PODIUM_LOCATION_UID],
+  phoneNumber: '+15085550144',
+  email: 'pat@example.com',
+  address: { addressLine1: '12 Main Street, Hyannis, MA' },
+});
+
+const again = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-1',
+      type: 'form',
+      receivedAt: '2026-12-31T15:00:00.000Z',
+      name: 'Pat Customer',
+      phone: '5085550144',
+    },
+  ],
+});
+assert.equal(again.json.results?.[0]?.status, 'duplicate');
+assert.equal(createCount, 1);
+
+const existing = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-existing',
+      type: 'text',
+      receivedAt: '2026-12-31T16:00:00.000Z',
+      name: 'Existing Person',
+      phone: '5085550100',
+    },
+  ],
+});
+assert.equal(existing.json.results?.[0]?.status, 'existing');
+assert.equal(existing.json.results?.[0]?.podiumContactUid, 'contact-existing');
+assert.equal(
+  requested.filter((row) => row.method === 'POST' && row.url.endsWith('/v4/contacts')).length,
+  1
+);
+assert.equal(
+  requested.some((row) => row.method !== 'GET' && row.method !== 'POST' && row.url.includes('/v4/contacts')),
+  false
+);
+
+const batch = await postImport({
+  items: [
+    {
+      scorpionId: 'batch-1',
+      type: 'chat',
+      receivedAt: '2026-12-31T17:00:00.000Z',
+      name: 'Batch One',
+      phone: '5085550166',
+    },
+    {
+      scorpionId: 'batch-2',
+      type: 'call',
+      receivedAt: '2026-12-31T17:05:00.000Z',
+      name: 'Batch Two',
+      phone: '5085550166',
+    },
+  ],
+});
+assert.equal(batch.json.results?.[0]?.status, 'created');
+assert.equal(batch.json.results?.[1]?.status, 'duplicate');
+assert.equal(createCount, 2);
+
+const skipped = await postImport({
+  items: [
+    {
+      scorpionId: 'no-contact',
+      type: 'call',
+      receivedAt: '2026-12-31T18:00:00.000Z',
+      name: 'No Phone',
+    },
+  ],
+});
+assert.equal(skipped.json.results?.[0]?.status, 'skipped');
+
+const postsBeforeDryRun = requested.filter((row) => row.method === 'POST').length;
+const dry = await postImport({
+  dryRun: true,
+  items: [
+    {
+      scorpionId: 'dry-1',
+      type: 'lsa',
+      receivedAt: '2026-12-31T18:30:00.000Z',
+      name: 'Dry Run',
+      phone: '5085550177',
+    },
+  ],
+});
+assert.equal(dry.json.results?.[0]?.status, 'created');
+assert.equal(dry.json.results?.[0]?.reason, 'dry_run');
+assert.equal(requested.filter((row) => row.method === 'POST').length, postsBeforeDryRun);
+
+failNextCreate = true;
+const failed = await postImport({
+  items: [
+    {
+      scorpionId: 'retry-1',
+      type: 'appointment',
+      receivedAt: '2026-12-31T19:00:00.000Z',
+      name: 'Retry Person',
+      email: 'retry@example.com',
+    },
+  ],
+});
+assert.equal(failed.json.results?.[0]?.status, 'error');
+const retried = await postImport({
+  items: [
+    {
+      scorpionId: 'retry-1',
+      type: 'appointment',
+      receivedAt: '2026-12-31T19:00:00.000Z',
+      name: 'Retry Person',
+      email: 'retry@example.com',
+    },
+  ],
+});
+assert.equal(retried.json.results?.[0]?.status, 'created');
+
+rateLimitNextGet = true;
+const limited = await postImport({
+  items: [
+    {
+      scorpionId: 'rate-1',
+      type: 'thumbtack',
+      receivedAt: '2026-12-31T19:30:00.000Z',
+      name: 'Rate Person',
+      phone: '5085550188',
+    },
+  ],
+});
+assert.equal(limited.json.results?.[0]?.status, 'created');
+
+process.env.PODIUM_CREATE_SCORPION_CONTACTS = 'false';
+const disabled = await postImport({
+  items: [
+    {
+      scorpionId: 'off-1',
+      type: 'email',
+      receivedAt: '2026-12-31T20:00:00.000Z',
+      name: 'Disabled',
+      email: 'disabled@example.com',
+    },
+  ],
+});
+assert.equal(disabled.json.results?.[0]?.status, 'skipped');
+assert.equal(disabled.json.results?.[0]?.reason, 'create_disabled');
+
+assert.deepEqual(
+  buildScorpionContactCreateBody({
+    scorpionId: 'x',
+    type: 'form',
+    receivedAt: '2026-12-31T15:00:00.000Z',
+    name: 'Pat Customer',
+    phone: '+15085550144',
+    email: 'pat@example.com',
+    address: '12 Main Street',
+    summary: '',
+  }).locations,
+  [PREFERRED_PODIUM_LOCATION_UID]
+);
+
+server.close();
+console.log('scorpionCommsImport tests passed');
