@@ -132,6 +132,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (identifier === 'email-only@example.com') {
+      return new Response(
+        JSON.stringify({
+          data: {
+            uid: 'contact-email-only',
+            name: 'Email Only',
+            phoneNumbers: [],
+            emails: ['email-only@example.com'],
+            conversations: [{ uid: 'conv-email-only' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
     if (identifier === 'mismatch@example.com') {
       return new Response(
         JSON.stringify({
@@ -163,6 +177,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.ok(parsed.channel?.identifier);
     assert.ok(parsed.publishedAt && !Number.isNaN(Date.parse(parsed.publishedAt)));
     assert.ok(parsed.body);
+    assert.match(String(parsed.body), /^\[Via Scorpion: .+\. Customer contacted a different number\. Introduce yourself as Monomoy Mechanical\]\n\n/);
+    if (parsed.channel?.type === 'email') assert.equal((parsed as { subject?: string }).subject, 'Scorpion lead');
     return new Response(JSON.stringify({ data: { uid: 'imported-message-1' } }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -298,7 +314,13 @@ assert.equal(
   true
 );
 assert.equal(
-  requested.some((row) => row.method === 'POST' && row.url.endsWith('/v4/import/messages') && row.body.includes('Need a boiler quote.')),
+  requested.some(
+    (row) =>
+      row.method === 'POST' &&
+      row.url.endsWith('/v4/import/messages') &&
+      row.body.includes('[Via Scorpion: Website form,') &&
+      row.body.includes('Need a boiler quote.')
+  ),
   true
 );
 assert.equal(
@@ -700,6 +722,7 @@ assert.equal(
       row.method === 'POST' &&
       row.url.endsWith('/v4/import/messages') &&
       row.body.includes('Need a furnace tune-up.') &&
+      row.body.includes('[Via Scorpion: Thumbtack,') &&
       row.body.includes('+15085550888') &&
       row.body.includes('Ron Example')
   ),
@@ -712,6 +735,32 @@ assert.equal(
 assert.equal(
   requested.some((row) => row.method !== 'GET' && row.url.includes('/v4/contacts/') && row.url.includes('mismatch')),
   false
+);
+
+const emailOnly = await postImport({
+  items: [
+    {
+      scorpionId: 'comm-email',
+      type: 'email',
+      receivedAt: '2026-12-31T17:30:00.000Z',
+      name: 'Email Only',
+      email: 'email-only@example.com',
+      message: 'Please email me the estimate.',
+    },
+  ],
+});
+assert.equal(emailOnly.json.results?.[0]?.status, 'existing');
+assert.equal(emailOnly.json.results?.[0]?.importStatus, 'imported');
+assert.equal(
+  requested.some(
+    (row) =>
+      row.method === 'POST' &&
+      row.url.endsWith('/v4/import/messages') &&
+      row.body.includes('"type":"email"') &&
+      row.body.includes('"subject":"Scorpion lead"') &&
+      row.body.includes('[Via Scorpion: Email,')
+  ),
+  true
 );
 
 const callItem = await postImport({

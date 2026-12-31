@@ -689,6 +689,35 @@ function isHeldCreatedBackfill(item: Pick<ScorpionCommItem, 'scorpionId' | 'name
   );
 }
 
+export function scorpionSourceLabel(type: string): string {
+  const key = type.trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (key === 'form' || key === 'website' || key === 'website form' || key === 'web form') return 'Website form';
+  if (key === 'text' || key === 'sms' || key === 'message') return 'Text';
+  if (key === 'thumbtack') return 'Thumbtack';
+  if (key === 'lsa' || key === 'google lsa' || key === 'google') return 'Google LSA';
+  if (key === 'email') return 'Email';
+  if (key === 'chat' || key === 'ai' || key === 'ai chat' || key === 'webchat') return 'AI chat';
+  if (key === 'appointment' || key === 'appointment request' || key === 'booking') return 'Appointment request';
+  return type.trim() || 'Scorpion';
+}
+
+function formatScorpionHeaderTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function formatScorpionImportedBody(sourceType: string, receivedAt: string, body: string): string {
+  const header = `[Via Scorpion: ${scorpionSourceLabel(sourceType)}, ${formatScorpionHeaderTime(receivedAt)}. Customer contacted a different number. Introduce yourself as Monomoy Mechanical]`;
+  return `${header}\n\n${body}`;
+}
+
 function isCustomerInboundMessage(message: ScorpionCustomerMessage): boolean {
   if (message.automated) return false;
   if (message.direction && message.direction !== 'inbound') return false;
@@ -860,14 +889,14 @@ async function importContactMessages(
     try {
       await assertMonomoyLocation();
       const payload: JsonRecord = {
-        body: message.body,
+        body: formatScorpionImportedBody(message.channel || item.type, message.receivedAt, message.body),
         channel,
         contactName: identity.name || item.name || 'Scorpion contact',
         direction: 'inbound',
         locationUid: PREFERRED_PODIUM_LOCATION_UID,
         publishedAt: new Date(message.receivedAt).toISOString(),
       };
-      if (message.subject) payload.subject = message.subject;
+      if (channel.type === 'email') payload.subject = 'Scorpion lead';
       const posted = await podiumRequest('POST', '/import/messages', payload);
       if (!posted.ok) throw new Error(`Podium message import failed (${posted.status}).`);
       saveCustomerMessage(item.scorpionId, message, 'imported', '', new Date().toISOString());
