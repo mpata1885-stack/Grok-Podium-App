@@ -172,6 +172,8 @@ export function openStore(): DatabaseSync {
   ensureColumn(db, 'scorpion_comms', 'message', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'scorpion_comms', 'note_added_at', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'scorpion_comms', 'note_error', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'scorpion_comms', 'note_attempted_at', "TEXT NOT NULL DEFAULT ''");
+  markConsumedScorpionNoteAttempts(db);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_angi_processed_messages_internet
       ON angi_processed_messages (internet_message_id);
@@ -189,6 +191,30 @@ function tableColumns(database: DatabaseSync, table: string): Set<string> {
 function ensureColumn(database: DatabaseSync, table: string, column: string, definition: string): void {
   if (tableColumns(database, table).has(column)) return;
   database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+export function markConsumedScorpionNoteAttemptsForTests(): void {
+  markConsumedScorpionNoteAttempts(openStore());
+}
+
+function markConsumedScorpionNoteAttempts(database: DatabaseSync): void {
+  const attemptedAt = '2026-12-31T20:16:45.000Z';
+  database
+    .prepare(
+      `UPDATE scorpion_comms
+       SET note_attempted_at = CASE WHEN note_attempted_at = '' THEN ? ELSE note_attempted_at END,
+           note_error = CASE WHEN note_error = '' AND note_added_at = '' THEN 'Note attempt already used.' ELSE note_error END
+       WHERE scorpion_id IN (?, ?, ?)
+          OR (name = 'Ian Silva' AND phone = '+17743686812')
+          OR (name = 'Jose Pereira' AND phone = '+15086486182')
+          OR (name = 'Ron Anderson' AND phone = '+12136864655')`
+    )
+    .run(
+      attemptedAt,
+      'msg-form-2026-12-30T13:56:00-05:00-7743686812',
+      'msg-form-2026-12-30T11:48:00-05:00-5086486182',
+      'msg-thumbtack-2026-12-31T10:04:00-05:00-2136864655'
+    );
 }
 
 export function closeStore(): void {

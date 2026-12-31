@@ -18,7 +18,7 @@ process.env.PODIUM_API_BASE = 'https://api.podium.com/v4';
 process.env.PODIUM_CLIENT_ID = 'test-client-id';
 process.env.PODIUM_CLIENT_SECRET = 'test-client-secret';
 
-const { openStore, savePodiumConnection } = await import('./store.ts');
+const { openStore, savePodiumConnection, markConsumedScorpionNoteAttemptsForTests } = await import('./store.ts');
 const { registerScorpionCommsRoutes, buildScorpionContactCreateBody, resetScorpionTagCacheForTests } = await import(
   './scorpionCommsImport.ts'
 );
@@ -252,6 +252,7 @@ const created = await postImport({
 });
 assert.equal(created.json.results?.[0]?.status, 'created');
 assert.equal(created.json.results?.[0]?.podiumContactUid, createdUidByPhone.get('+15085550144'));
+assert.equal(created.json.results?.[0]?.noteStatus, 'added');
 const createCall = requested.find(
   (row) => row.method === 'POST' && row.url.endsWith('/v4/contacts') && row.body.includes('+15085550144')
 );
@@ -282,7 +283,8 @@ const again = await postImport({
   ],
 });
 assert.equal(again.json.results?.[0]?.status, 'created');
-assert.equal(again.json.results?.[0]?.noteStatus, 'already');
+assert.equal(again.json.results?.[0]?.noteStatus, 'skipped');
+assert.equal(again.json.results?.[0]?.noteReason, 'already imported');
 assert.equal(createCount, 2);
 
 const existing = await postImport({
@@ -299,7 +301,12 @@ const existing = await postImport({
 });
 assert.equal(existing.json.results?.[0]?.status, 'existing');
 assert.equal(existing.json.results?.[0]?.podiumContactUid, 'contact-existing');
-assert.equal(existing.json.results?.[0]?.noteStatus, 'added');
+assert.equal(existing.json.results?.[0]?.noteStatus, 'skipped');
+assert.equal(existing.json.results?.[0]?.noteReason, 'existing contact');
+assert.equal(
+  requested.some((row) => row.method === 'POST' && row.url.includes('/v4/conversations/conv-existing/notes')),
+  false
+);
 assert.equal(
   requested.some((row) => row.method === 'POST' && row.url.includes('/contacts/') && row.url.includes('5085550100') && row.url.includes('/tags/')),
   false
@@ -435,6 +442,7 @@ const tagFailed = await postImport({
 assert.equal(tagFailed.json.results?.[0]?.status, 'created');
 assert.ok(tagFailed.json.results?.[0]?.tagError);
 const createsBeforeTagRetry = createCount;
+const tagPostsBeforeRetry = requested.filter((row) => row.method === 'POST' && row.url.includes('/tags/')).length;
 const tagRetried = await postImport({
   items: [
     {
@@ -447,8 +455,10 @@ const tagRetried = await postImport({
   ],
 });
 assert.equal(tagRetried.json.results?.[0]?.status, 'created');
-assert.equal(tagRetried.json.results?.[0]?.tagError, undefined);
+assert.ok(tagRetried.json.results?.[0]?.tagError);
+assert.equal(tagRetried.json.results?.[0]?.noteReason, 'already imported');
 assert.equal(createCount, createsBeforeTagRetry);
+assert.equal(requested.filter((row) => row.method === 'POST' && row.url.includes('/tags/')).length, tagPostsBeforeRetry);
 
 resetScorpionTagCacheForTests();
 process.env.PODIUM_SCORPION_TAG_UID = 'tag-override';
@@ -591,7 +601,8 @@ const backfill = await postImport({
   ],
 });
 assert.equal(backfill.json.results?.[0]?.status, 'created');
-assert.equal(backfill.json.results?.[0]?.noteStatus, 'already');
+assert.equal(backfill.json.results?.[0]?.noteStatus, 'skipped');
+assert.equal(backfill.json.results?.[0]?.noteReason, 'already imported');
 assert.equal(createCount, createsBeforeBackfill);
 const storedMessage = openStore()
   .prepare('SELECT message, note_added_at FROM scorpion_comms WHERE scorpion_id = ?')
@@ -618,10 +629,11 @@ const mismatch = await postImport({
 });
 assert.equal(mismatch.json.results?.[0]?.status, 'existing');
 assert.equal(mismatch.json.results?.[0]?.podiumContactUid, 'contact-mismatch');
-assert.equal(mismatch.json.results?.[0]?.noteStatus, 'added');
+assert.equal(mismatch.json.results?.[0]?.noteStatus, 'skipped');
+assert.equal(mismatch.json.results?.[0]?.noteReason, 'existing contact');
 assert.equal(
   requested.some((row) => row.method === 'POST' && row.url.includes('/v4/conversations/conv-mismatch/notes')),
-  true
+  false
 );
 
 const callItem = await postImport({
@@ -650,6 +662,36 @@ openStore()
     ) VALUES (?, 'call', ?, ?, ?, '', '', '', 'existing', 'contact-call', '', ?)`
   )
   .run('stored-call', '2026-12-31T12:00:00.000Z', 'Stored Call', '+15085550191', Date.now());
+
+openStore()
+  .prepare(
+    `INSERT INTO scorpion_comms (
+      scorpion_id, type, received_at, name, phone, email, address, summary, status, podium_contact_uid, error, note_error, updated_at
+    ) VALUES (?, 'form', ?, 'Ian Silva', '+17743686812', '', '', '', 'created', 'contact-ian', '', 'No Podium conversation exists yet for an internal note.', ?)`
+  )
+  .run('msg-form-2026-12-30T13:56:00-05:00-7743686812', '2026-12-30T13:56:00-05:00', Date.now());
+markConsumedScorpionNoteAttemptsForTests();
+const ian = openStore()
+  .prepare('SELECT note_attempted_at, note_error FROM scorpion_comms WHERE scorpion_id = ?')
+  .get('msg-form-2026-12-30T13:56:00-05:00-7743686812') as { note_attempted_at: string; note_error: string };
+assert.ok(ian.note_attempted_at);
+assert.equal(ian.note_error, 'No Podium conversation exists yet for an internal note.');
+const notesBeforeIanRetry = requested.filter((row) => row.method === 'POST' && row.url.includes('/notes')).length;
+const ianRetry = await postImport({
+  items: [
+    {
+      scorpionId: 'msg-form-2026-12-30T13:56:00-05:00-7743686812',
+      type: 'form',
+      receivedAt: '2026-12-30T13:56:00-05:00',
+      name: 'Ian Silva',
+      phone: '7743686812',
+      message: 'Retry should not post a note.',
+    },
+  ],
+});
+assert.equal(ianRetry.json.results?.[0]?.noteStatus, 'skipped');
+assert.equal(ianRetry.json.results?.[0]?.noteReason, 'already imported');
+assert.equal(requested.filter((row) => row.method === 'POST' && row.url.includes('/notes')).length, notesBeforeIanRetry);
 
 const listed = await originalFetch(`${baseUrl}/api/scorpion-comms`);
 assert.equal(listed.status, 200);

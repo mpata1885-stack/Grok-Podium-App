@@ -55,6 +55,7 @@ interface StoredComm {
   message: string;
   noteAddedAt: string;
   noteError: string;
+  noteAttemptedAt: string;
   type: string;
   receivedAt: string;
   summary: string;
@@ -130,7 +131,7 @@ export function parseScorpionCommItem(value: unknown): ScorpionCommItem | null {
 
 function readStored(scorpionId: string): StoredComm | null {
   const row = openStore()
-    .prepare('SELECT scorpion_id, status, podium_contact_uid, tag_error, phone, email, error, message, note_added_at, note_error, type, received_at, summary FROM scorpion_comms WHERE scorpion_id = ?')
+    .prepare('SELECT scorpion_id, status, podium_contact_uid, tag_error, phone, email, error, message, note_added_at, note_error, note_attempted_at, type, received_at, summary FROM scorpion_comms WHERE scorpion_id = ?')
     .get(scorpionId) as
     | {
         scorpion_id: string;
@@ -143,6 +144,7 @@ function readStored(scorpionId: string): StoredComm | null {
         message: string;
         note_added_at: string;
         note_error: string;
+        note_attempted_at: string;
         type: string;
         received_at: string;
         summary: string;
@@ -160,6 +162,7 @@ function readStored(scorpionId: string): StoredComm | null {
     message: row.message || '',
     noteAddedAt: row.note_added_at || '',
     noteError: row.note_error || '',
+    noteAttemptedAt: row.note_attempted_at || '',
     type: row.type || '',
     receivedAt: row.received_at || '',
     summary: row.summary || '',
@@ -563,8 +566,17 @@ async function findConversationUid(input: {
 
 function saveNoteState(scorpionId: string, noteAddedAt: string, noteError: string): void {
   openStore()
-    .prepare('UPDATE scorpion_comms SET note_added_at = ?, note_error = ?, updated_at = ? WHERE scorpion_id = ?')
-    .run(noteAddedAt, noteError, Date.now(), scorpionId);
+    .prepare(
+      'UPDATE scorpion_comms SET note_added_at = ?, note_error = ?, note_attempted_at = ?, updated_at = ? WHERE scorpion_id = ?'
+    )
+    .run(noteAddedAt, noteError, new Date().toISOString(), Date.now(), scorpionId);
+}
+
+function updateStoredMessage(scorpionId: string, message: string): void {
+  if (!message) return;
+  openStore()
+    .prepare('UPDATE scorpion_comms SET message = ?, updated_at = ? WHERE scorpion_id = ?')
+    .run(message, Date.now(), scorpionId);
 }
 
 async function addScorpionMessageNote(
@@ -572,7 +584,7 @@ async function addScorpionMessageNote(
   dryRun: boolean
 ): Promise<{ noteStatus: 'added' | 'already' | 'skipped' | 'error'; noteReason?: string }> {
   const stored = readStored(item.scorpionId);
-  if (stored?.noteAddedAt) return { noteStatus: 'already' };
+  if (stored?.noteAddedAt || stored?.noteAttemptedAt) return { noteStatus: 'already' };
   const noteBody = formatScorpionMessageNote({
     type: item.type || stored?.type || 'other',
     receivedAt: item.receivedAt || stored?.receivedAt || '',
@@ -654,43 +666,16 @@ export async function importScorpionComms(
     }
 
     const stored = readStored(item.scorpionId);
-    if (stored && stored.status === 'created' && stored.tagError && stored.podiumContactUid) {
-      if (dryRun) {
-        const note = await addScorpionMessageNote(item, true);
-        results.push({
-          scorpionId: item.scorpionId,
-          status: 'created',
-          podiumContactUid: stored.podiumContactUid,
-          tagError: stored.tagError,
-          reason: 'dry_run',
-          ...note,
-        });
-        continue;
-      }
-      try {
-        await assertMonomoyLocation();
-        await applyScorpionTag(
-          { phone: item.phone || stored.phone, email: item.email || stored.email },
-          stored.podiumContactUid
-        );
-        writeStored(item, 'created', stored.podiumContactUid, '', '');
-        const note = await addScorpionMessageNote(item, false);
-        results.push({
-          scorpionId: item.scorpionId,
-          status: 'created',
-          podiumContactUid: stored.podiumContactUid,
-          ...note,
-        });
-      } catch (err) {
-        const tagError = err instanceof Error ? err.message : 'Podium tag apply failed.';
-        writeStored(item, 'created', stored.podiumContactUid, '', tagError.slice(0, 240));
-        results.push({
-          scorpionId: item.scorpionId,
-          status: 'created',
-          podiumContactUid: stored.podiumContactUid,
-          tagError,
-        });
-      }
+    if (stored && stored.status !== 'error') {
+      if (!dryRun) updateStoredMessage(item.scorpionId, item.message);
+      results.push({
+        scorpionId: item.scorpionId,
+        status: stored.status === 'created' || stored.status === 'existing' ? (stored.status as ScorpionCommStatus) : 'duplicate',
+        podiumContactUid: stored.podiumContactUid || undefined,
+        ...(stored.tagError ? { tagError: stored.tagError } : {}),
+        noteStatus: 'skipped',
+        noteReason: stored.status === 'existing' ? 'existing contact' : 'already imported',
+      });
       continue;
     }
     if (stored && stored.status === 'error' && isMissingCreateUidError(stored.error)) {
@@ -721,13 +706,13 @@ export async function importScorpionComms(
           tagError = err instanceof Error ? err.message : 'Podium tag apply failed.';
         }
         writeStored(item, 'created', recoveredUid, '', tagError.slice(0, 240));
-        const note = await addScorpionMessageNote(item, false);
         results.push({
           scorpionId: item.scorpionId,
           status: 'created',
           podiumContactUid: recoveredUid,
           ...(tagError ? { tagError } : {}),
-          ...note,
+          noteStatus: 'skipped',
+          noteReason: 'already imported',
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Podium contact recovery failed.';
@@ -736,29 +721,6 @@ export async function importScorpionComms(
       }
       continue;
     }
-    if (stored && stored.status !== 'error' && !(stored.status === 'created' && stored.tagError)) {
-      if (item.message && !dryRun) {
-        writeStored(
-          { ...item, message: item.message },
-          stored.status,
-          stored.podiumContactUid,
-          stored.error,
-          stored.tagError
-        );
-      }
-      const note =
-        stored.status === 'created' || stored.status === 'existing'
-          ? await addScorpionMessageNote(item, dryRun)
-          : { noteStatus: 'skipped' as const, noteReason: stored.status };
-      results.push({
-        scorpionId: item.scorpionId,
-        status: stored.status === 'created' || stored.status === 'existing' ? stored.status : 'duplicate',
-        podiumContactUid: stored.podiumContactUid || undefined,
-        ...note,
-      });
-      continue;
-    }
-
     if (Date.parse(item.receivedAt) < scorpionCommsCutoffMs()) {
       if (!dryRun) writeStored(item, 'skipped', '', 'before_cutoff');
       results.push({ scorpionId: item.scorpionId, status: 'skipped', reason: 'before_cutoff' });
@@ -789,8 +751,13 @@ export async function importScorpionComms(
       const existingUid = await findExistingContact(item);
       if (existingUid) {
         if (!dryRun) writeStored(item, 'existing', existingUid, '');
-        const note = await addScorpionMessageNote(item, dryRun);
-        const result = { scorpionId: item.scorpionId, status: 'existing' as const, podiumContactUid: existingUid, ...note };
+        const result = {
+          scorpionId: item.scorpionId,
+          status: 'existing' as const,
+          podiumContactUid: existingUid,
+          noteStatus: 'skipped' as const,
+          noteReason: 'existing contact',
+        };
         if (key) batchSeen.set(key, result);
         results.push(result);
         continue;
@@ -801,7 +768,13 @@ export async function importScorpionComms(
         continue;
       }
       if (dryRun) {
-        const result = { scorpionId: item.scorpionId, status: 'created' as const, reason: 'dry_run' };
+        const result = {
+          scorpionId: item.scorpionId,
+          status: 'created' as const,
+          reason: 'dry_run',
+          noteStatus: 'skipped' as const,
+          noteReason: 'dry_run',
+        };
         if (key) batchSeen.set(key, result);
         results.push(result);
         continue;
